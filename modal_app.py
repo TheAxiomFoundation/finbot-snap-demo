@@ -49,12 +49,15 @@ def _verify_sha256(data: bytes, expected: str, label: str) -> str:
 
 
 def _load_verified_manifest(manifest_bytes: bytes, corpus_sha: str, manifest_sha256: str) -> dict:
+    import json
+
     _verify_sha256(manifest_bytes, manifest_sha256, "manifest.json")
     manifest = json.loads(manifest_bytes.decode("utf-8"))
-    if manifest.get("corpus", {}).get("sha") != corpus_sha:
+    corpus = manifest.get("corpus") if isinstance(manifest, dict) else None
+    if not isinstance(corpus, dict) or corpus.get("sha") != corpus_sha:
         raise RuntimeError("corpus sha mismatch vs artifacts.lock.json")
-    if manifest.get("corpus", {}).get("dirty"):
-        raise RuntimeError("refusing a release built from a dirty corpus checkout")
+    if corpus.get("dirty") is not False:
+        raise RuntimeError("refusing a release built from a dirty or unattested corpus checkout")
     return manifest
 
 
@@ -63,19 +66,29 @@ def fetch_artifacts(base: str, corpus_sha: str, manifest_sha256: str) -> None:
     compiled artifact listed in the release manifest. Runs via
     Image.run_function — explicit RuntimeError checks rather than assert so
     python -O cannot strip integrity verification."""
+    import os
     import pathlib
     import urllib.request
+
+    def _write_atomic(target: pathlib.Path, payload: bytes) -> None:
+        tmp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+        tmp.write_bytes(payload)
+        try:
+            tmp.replace(target)
+        except Exception:
+            tmp.unlink(missing_ok=True)
+            raise
 
     artifacts_dir = pathlib.Path("/opt/artifacts")
     artifacts_dir.mkdir(parents=True, exist_ok=True)
     manifest_bytes = urllib.request.urlopen(base + "/manifest.json").read()
     manifest = _load_verified_manifest(manifest_bytes, corpus_sha, manifest_sha256)
-    (artifacts_dir / "manifest.json").write_bytes(manifest_bytes)
+    _write_atomic(artifacts_dir / "manifest.json", manifest_bytes)
     for program in manifest["programs"]:
         name = program["artifact"]
         data = urllib.request.urlopen(base + "/" + name).read()
         _verify_sha256(data, program["artifact_sha256"], name)
-        (artifacts_dir / name).write_bytes(data)
+        _write_atomic(artifacts_dir / name, data)
     print(f"fetched {len(manifest['programs'])} verified artifacts")
 
 

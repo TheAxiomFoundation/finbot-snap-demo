@@ -26,7 +26,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { promises as fs } from "node:fs";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import YAML from "yaml";
 
@@ -36,6 +36,7 @@ import {
   type ManifestProgram,
   loadVerifiedManifestSync,
   readVerifiedFileSync,
+  resolveContainedPath,
   verifyDirectoryTreeSha256,
 } from "../src/lib/artifact-integrity";
 import { ASSUMED_MEMBER_SLOTS } from "../src/lib/assumed-slots";
@@ -421,23 +422,38 @@ function ensureCorpusCheckout(
   lock: Pick<ArtifactLock, "repo" | "corpus_sha" | "corpus_tree_sha256">
 ): string {
   const repoName = lock.repo.split("/")[1];
-  const dir = path.join(CACHE_DIR, `${repoName}-${lock.corpus_sha}`);
+  const expectedTopDir = `${repoName}-${lock.corpus_sha}`;
+  const dir = path.join(CACHE_DIR, expectedTopDir);
   if (existsSync(dir)) {
     verifyDirectoryTreeSha256(dir, lock.corpus_tree_sha256, `cached corpus checkout ${dir}`);
     return dir;
   }
   console.log(`==> downloading corpus tarball @ ${lock.corpus_sha.slice(0, 12)}`);
-  const tarPath = path.join(CACHE_DIR, `${repoName}-${lock.corpus_sha}.tar.gz`);
-  execFileSync("mkdir", ["-p", CACHE_DIR]);
-  execFileSync("curl", [
-    "-sL",
-    `https://codeload.github.com/${lock.repo}/tar.gz/${lock.corpus_sha}`,
-    "-o", tarPath,
-  ]);
-  execFileSync("tar", ["-xzf", tarPath, "-C", CACHE_DIR]);
-  if (!existsSync(dir)) throw new Error(`tarball extraction did not produce ${dir}`);
-  verifyDirectoryTreeSha256(dir, lock.corpus_tree_sha256, `extracted corpus checkout ${dir}`);
-  return dir;
+  mkdirSync(CACHE_DIR, { recursive: true });
+  const staging = mkdtempSync(path.join(CACHE_DIR, ".corpus-staging-"));
+  try {
+    const tarPath = path.join(staging, `${expectedTopDir}.tar.gz`);
+    execFileSync("curl", [
+      "-sSfL",
+      `https://codeload.github.com/${lock.repo}/tar.gz/${lock.corpus_sha}`,
+      "-o", tarPath,
+    ]);
+    const extractDir = path.join(staging, "extract");
+    mkdirSync(extractDir, { recursive: true });
+    execFileSync("tar", ["-xzf", tarPath, "-C", extractDir]);
+    const extractedEntries = readdirSync(extractDir);
+    if (extractedEntries.length !== 1 || extractedEntries[0] !== expectedTopDir) {
+      throw new Error(
+        `unexpected tarball top-level entries: ${JSON.stringify(extractedEntries)}`
+      );
+    }
+    const stagedDir = path.join(extractDir, expectedTopDir);
+    verifyDirectoryTreeSha256(stagedDir, lock.corpus_tree_sha256, `extracted corpus checkout ${dir}`);
+    renameSync(stagedDir, dir);
+    return dir;
+  } finally {
+    rmSync(staging, { recursive: true, force: true });
+  }
 }
 
 /** Walk every rulespec YAML in the corpus and map legal-id prefixes
@@ -571,30 +587,31 @@ function analyzeProgram(
   }
 
   // -- acknowledged_incomplete + fixtures from the program spec ---------------
-  const specFile = path.join(corpusDir, manifestProgram.spec_path);
-  let acknowledgedIncomplete: string[] = [];
+  const specFile = resolveContainedPath(corpusDir, manifestProgram.spec_path, "corpus checkout");
+  const specRaw = readVerifiedFileSync(
+    specFile,
+    manifestProgram.spec_sha256,
+    manifestProgram.spec_path
+  ).toString("utf8");
+  const spec = YAML.parse(specRaw) as {
+    acknowledged_incomplete?: string[];
+    scope?: Record<string, string[]>;
+  };
+  const acknowledgedIncomplete = spec.acknowledged_incomplete ?? [];
   const fixtureCandidates: string[] = [];
-  if (existsSync(specFile)) {
-    const specRaw = manifestProgram.spec_sha256
-      ? readVerifiedFileSync(specFile, manifestProgram.spec_sha256, manifestProgram.spec_path).toString("utf8")
-      : readFileSync(specFile, "utf8");
-    const spec = YAML.parse(specRaw) as {
-      acknowledged_incomplete?: string[];
-      scope?: Record<string, string[]>;
-    };
-    acknowledgedIncomplete = spec.acknowledged_incomplete ?? [];
-    // Composition-style fixtures (full coherent scenarios) sit beside scope
-    // entries that look like fiscal-year compositions, in the jurisdiction dir.
-    for (const entries of Object.values(spec.scope ?? {})) {
-      if (!Array.isArray(entries)) continue;
-      for (const entry of entries) {
-        if (typeof entry !== "string" || !/fy-\d{4}/.test(entry)) continue;
-        const fixture = path.join(corpusDir, manifestProgram.jurisdiction, `${entry}.test.yaml`);
-        if (existsSync(fixture)) fixtureCandidates.push(fixture);
-      }
+  // Composition-style fixtures (full coherent scenarios) sit beside scope
+  // entries that look like fiscal-year compositions, in the jurisdiction dir.
+  for (const entries of Object.values(spec.scope ?? {})) {
+    if (!Array.isArray(entries)) continue;
+    for (const entry of entries) {
+      if (typeof entry !== "string" || !/fy-\d{4}/.test(entry)) continue;
+      const fixture = resolveContainedPath(
+        corpusDir,
+        path.join(manifestProgram.jurisdiction, `${entry}.test.yaml`),
+        "corpus checkout"
+      );
+      if (existsSync(fixture)) fixtureCandidates.push(fixture);
     }
-  } else {
-    warn(`spec file missing in corpus checkout: ${manifestProgram.spec_path}`);
   }
 
   // -- Relation related-entity inference (3-signal vote) ---------------------

@@ -32,11 +32,22 @@ function releaseAssetUrl(lock: ArtifactLock, asset: string): string {
   return `https://github.com/${lock.repo}/releases/download/${lock.release_tag}/${asset}`;
 }
 
-async function fileSha256(p: string): Promise<string | null> {
+async function readFileIfPresent(p: string): Promise<Buffer | null> {
   try {
-    return sha256Hex(await fs.readFile(p));
+    return await fs.readFile(p);
   } catch {
     return null;
+  }
+}
+
+async function writeAtomic(targetPath: string, data: Buffer): Promise<void> {
+  const tmpPath = `${targetPath}.${process.pid}.${Date.now()}.tmp`;
+  await fs.writeFile(tmpPath, data);
+  try {
+    await fs.rename(tmpPath, targetPath);
+  } catch (err) {
+    await fs.unlink(tmpPath).catch(() => {});
+    throw err;
   }
 }
 
@@ -53,15 +64,15 @@ async function main() {
   console.log(`==> release ${lock.release_tag} from ${lock.repo}`);
   const manifestPath = path.join(ARTIFACTS_DIR, "manifest.json");
   const expectedManifestSha = normalizeSha256(lock.manifest_sha256, "artifacts.lock.json manifest_sha256");
-  let manifestBuf: Buffer;
-  if ((await fileSha256(manifestPath)) === expectedManifestSha) {
-    manifestBuf = await fs.readFile(manifestPath);
+  const existingManifest = await readFileIfPresent(manifestPath);
+  let manifest: Manifest;
+  if (existingManifest && sha256Hex(existingManifest) === expectedManifestSha) {
+    manifest = parseVerifiedManifest(existingManifest, lock, "manifest.json");
   } else {
-    manifestBuf = await download(releaseAssetUrl(lock, "manifest.json"));
-    verifyBufferSha256(manifestBuf, expectedManifestSha, "manifest.json");
-    await fs.writeFile(manifestPath, manifestBuf);
+    const manifestBuf = await download(releaseAssetUrl(lock, "manifest.json"));
+    manifest = parseVerifiedManifest(manifestBuf, lock, "manifest.json");
+    await writeAtomic(manifestPath, manifestBuf);
   }
-  const manifest = parseVerifiedManifest(manifestBuf, lock, "manifest.json");
 
   let downloaded = 0;
   let skipped = 0;
@@ -71,12 +82,13 @@ async function main() {
     // Compiled artifact — sha256-verified against the verified manifest.
     const expectedArtifactSha = normalizeSha256(program.artifact_sha256, program.artifact);
     const artifactPath = path.join(ARTIFACTS_DIR, program.artifact);
-    if ((await fileSha256(artifactPath)) === expectedArtifactSha) {
+    const existingArtifact = await readFileIfPresent(artifactPath);
+    if (existingArtifact && sha256Hex(existingArtifact) === expectedArtifactSha) {
       skipped++;
     } else {
       const buf = await download(releaseAssetUrl(lock, program.artifact));
       verifyBufferSha256(buf, expectedArtifactSha, program.artifact);
-      await fs.writeFile(artifactPath, buf);
+      await writeAtomic(artifactPath, buf);
       downloaded++;
       console.log(`  fetched ${program.artifact}`);
     }
@@ -88,10 +100,11 @@ async function main() {
       `artifacts.lock.json rulespec_yaml_sha256[${yamlName}]`
     );
     const yamlPath = path.join(ARTIFACTS_DIR, yamlName);
-    if ((await fileSha256(yamlPath)) !== expectedYamlSha) {
+    const existingYaml = await readFileIfPresent(yamlPath);
+    if (!existingYaml || sha256Hex(existingYaml) !== expectedYamlSha) {
       const buf = await download(releaseAssetUrl(lock, yamlName));
       verifyBufferSha256(buf, expectedYamlSha, yamlName);
-      await fs.writeFile(yamlPath, buf);
+      await writeAtomic(yamlPath, buf);
       console.log(`  fetched ${yamlName}`);
     }
   }

@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   rmSync,
   statSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -12,13 +13,18 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import artifactsLock from "../../artifacts.lock.json";
 import {
   type ArtifactLock,
   computeDirectoryTreeSha256,
   loadVerifiedManifest,
   loadVerifiedManifestSync,
+  parseVerifiedManifest,
   readVerifiedFile,
   readVerifiedFileSync,
+  readVerifiedRulespecYaml,
+  readVerifiedRulespecYamlSync,
+  resolveContainedPath,
   sha256Hex,
   verifyDirectoryTreeSha256,
 } from "./artifact-integrity";
@@ -168,8 +174,59 @@ describe("artifact integrity same-name-swap rejection", () => {
       expect(() => verifyDirectoryTreeSha256(corpusDir, pinnedTreeSha)).toThrow(
         /corpus tree sha256 mismatch/
       );
+
+      // Symlinked corpus root directory itself fails closed.
+      const linkDir = path.join(dir, "corpus-link");
+      symlinkSync(corpusDir, linkDir);
+      expect(() => computeDirectoryTreeSha256(linkDir)).toThrow(/real directory/);
+
+      // readVerifiedRulespecYaml[Sync] verifies against lock.rulespec_yaml_sha256.
+      const lock = { rulespec_yaml_sha256: { "us-co-snap.rulespec.yaml": yamlSha } };
+      writeFileSync(yamlFile, origYaml);
+      expect(readVerifiedRulespecYamlSync(dir, "us-co-snap", lock).toString("utf8")).toContain("v1");
+      expect((await readVerifiedRulespecYaml(dir, "us-co-snap", lock)).toString("utf8")).toContain(
+        "v1"
+      );
+      swapPreservingSizeAndMtime(yamlFile, swapYaml);
+      expect(() => readVerifiedRulespecYamlSync(dir, "us-co-snap", lock)).toThrow(/sha256 mismatch/);
+      await expect(readVerifiedRulespecYaml(dir, "us-co-snap", lock)).rejects.toThrow(
+        /sha256 mismatch/
+      );
+      expect(() => readVerifiedRulespecYamlSync(dir, "missing-slug", lock)).toThrow(
+        /missing or non-string sha256 pin/
+      );
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("enforces strict dirty=false, path containment, and valid pins in committed artifacts.lock.json", () => {
+    const missingDirty = Buffer.from(
+      JSON.stringify({
+        format_version: 1,
+        corpus: { repo: "TheAxiomFoundation/rulespec-us", sha: "a".repeat(40) },
+        programs: [],
+      })
+    );
+    expect(() =>
+      parseVerifiedManifest(missingDirty, {
+        corpus_sha: "a".repeat(40),
+        manifest_sha256: sha256Hex(missingDirty),
+      })
+    ).toThrow(/dirty or unattested/);
+
+    expect(() => resolveContainedPath("/tmp/corpus", "../escape.yaml", "corpus")).toThrow(
+      /refusing path outside/
+    );
+
+    const lock = artifactsLock as ArtifactLock;
+    expect(lock.manifest_sha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(lock.corpus_tree_sha256).toMatch(/^[0-9a-f]{64}$/);
+    const yamlEntries = Object.entries(lock.rulespec_yaml_sha256);
+    expect(yamlEntries.length).toBeGreaterThan(100);
+    for (const [name, digest] of yamlEntries) {
+      expect(name.endsWith(".rulespec.yaml")).toBe(true);
+      expect(digest).toMatch(/^[0-9a-f]{64}$/);
     }
   });
 });

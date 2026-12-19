@@ -189,7 +189,18 @@ async function artifactPath(slug: string): Promise<string> {
   if (!program) {
     throw new Error(`compiled artifact ${filename} is not listed in verified manifest.json`);
   }
-  await readVerifiedFile(p, program.artifact_sha256, filename);
+  try {
+    await readVerifiedFile(p, program.artifact_sha256, filename);
+  } catch (err) {
+    const code =
+      err && typeof err === "object" && "code" in err
+        ? (err as { code?: unknown }).code
+        : undefined;
+    if (code === "ENOENT") {
+      throw new Error(`compiled artifact not found: ${p}. Run \`bun run artifacts:fetch\`.`);
+    }
+    throw err;
+  }
   return p;
 }
 

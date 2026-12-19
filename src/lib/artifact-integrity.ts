@@ -99,10 +99,48 @@ export function parseVerifiedManifest(
       `corpus sha mismatch: manifest says ${manifest.corpus?.sha}, lock pins ${lock.corpus_sha}`
     );
   }
-  if (manifest.corpus?.dirty) {
-    throw new Error("refusing a release built from a dirty corpus checkout");
+  if (manifest.corpus?.dirty !== false) {
+    throw new Error("refusing a release built from a dirty or unattested corpus checkout");
   }
   return manifest;
+}
+
+export function readVerifiedRulespecYamlSync(
+  artifactsDir: string,
+  slug: string,
+  lock: Pick<ArtifactLock, "rulespec_yaml_sha256">
+): Buffer {
+  const yamlName = `${slug}.rulespec.yaml`;
+  const expected = normalizeSha256(
+    lock.rulespec_yaml_sha256?.[yamlName],
+    `artifacts.lock.json rulespec_yaml_sha256[${yamlName}]`
+  );
+  return readVerifiedFileSync(path.join(artifactsDir, yamlName), expected, yamlName);
+}
+
+export async function readVerifiedRulespecYaml(
+  artifactsDir: string,
+  slug: string,
+  lock: Pick<ArtifactLock, "rulespec_yaml_sha256">
+): Promise<Buffer> {
+  const yamlName = `${slug}.rulespec.yaml`;
+  const expected = normalizeSha256(
+    lock.rulespec_yaml_sha256?.[yamlName],
+    `artifacts.lock.json rulespec_yaml_sha256[${yamlName}]`
+  );
+  return readVerifiedFile(path.join(artifactsDir, yamlName), expected, yamlName);
+}
+
+export function resolveContainedPath(rootDir: string, relativePath: string, label: string): string {
+  const resolvedRoot = path.resolve(rootDir);
+  const resolvedTarget = path.resolve(resolvedRoot, relativePath);
+  if (
+    resolvedTarget !== resolvedRoot &&
+    !resolvedTarget.startsWith(`${resolvedRoot}${path.sep}`)
+  ) {
+    throw new Error(`refusing path outside ${label}: ${relativePath}`);
+  }
+  return resolvedTarget;
 }
 
 export function loadVerifiedManifestSync(
@@ -129,6 +167,10 @@ export async function loadVerifiedManifest(
  * symlinks and non-regular entries.
  */
 export function computeDirectoryTreeSha256(rootDir: string): string {
+  const rootStat = lstatSync(rootDir);
+  if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
+    throw new Error(`pinned corpus root must be a real directory (not a symlink): ${rootDir}`);
+  }
   const entries: Array<[string, string]> = [];
   const walk = (dir: string, prefix: string) => {
     const names = readdirSync(dir);
