@@ -31,6 +31,13 @@ import path from "node:path";
 import YAML from "yaml";
 
 import { classifyAnnualParameter, groupAnnualUpdates, type AnnualParameter } from "../src/lib/annual-updates";
+import {
+  type ArtifactLock,
+  type ManifestProgram,
+  loadVerifiedManifestSync,
+  readVerifiedFileSync,
+  verifyDirectoryTreeSha256,
+} from "../src/lib/artifact-integrity";
 import { ASSUMED_MEMBER_SLOTS } from "../src/lib/assumed-slots";
 import type { CatalogAnnualUpdate } from "../src/lib/catalog";
 import { CATALOG_OVERLAY, GLOBAL_DEFAULT_OVERRIDES } from "../src/lib/catalog-overlay";
@@ -410,10 +417,15 @@ function defaultFor(dtype: CatalogInputSlot["dtype"], periodStart: string): bool
 // Corpus checkout (tarball at the pinned sha)
 // ---------------------------------------------------------------------------
 
-function ensureCorpusCheckout(lock: { repo: string; corpus_sha: string }): string {
+function ensureCorpusCheckout(
+  lock: Pick<ArtifactLock, "repo" | "corpus_sha" | "corpus_tree_sha256">
+): string {
   const repoName = lock.repo.split("/")[1];
   const dir = path.join(CACHE_DIR, `${repoName}-${lock.corpus_sha}`);
-  if (existsSync(dir)) return dir;
+  if (existsSync(dir)) {
+    verifyDirectoryTreeSha256(dir, lock.corpus_tree_sha256, `cached corpus checkout ${dir}`);
+    return dir;
+  }
   console.log(`==> downloading corpus tarball @ ${lock.corpus_sha.slice(0, 12)}`);
   const tarPath = path.join(CACHE_DIR, `${repoName}-${lock.corpus_sha}.tar.gz`);
   execFileSync("mkdir", ["-p", CACHE_DIR]);
@@ -424,6 +436,7 @@ function ensureCorpusCheckout(lock: { repo: string; corpus_sha: string }): strin
   ]);
   execFileSync("tar", ["-xzf", tarPath, "-C", CACHE_DIR]);
   if (!existsSync(dir)) throw new Error(`tarball extraction did not produce ${dir}`);
+  verifyDirectoryTreeSha256(dir, lock.corpus_tree_sha256, `extracted corpus checkout ${dir}`);
   return dir;
 }
 
@@ -505,17 +518,6 @@ function mineFixture(fixturePath: string): Map<string, { dtype: CatalogInputSlot
 // Per-program analysis
 // ---------------------------------------------------------------------------
 
-interface ManifestProgram {
-  jurisdiction: string;
-  program_id: string;
-  period: string;
-  spec_path: string;
-  outputs: string[];
-  artifact: string;
-  artifact_sha256: string;
-  counts: { derived: number; parameters: number; relations: number };
-}
-
 interface DerivedRule {
   id: string | null;
   name: string;
@@ -545,7 +547,11 @@ function analyzeProgram(
 ): CatalogProgram {
   const slug = manifestProgram.artifact.replace(/\.compiled\.json$/, "");
   const artifact = JSON.parse(
-    readFileSync(path.join(ARTIFACTS_DIR, manifestProgram.artifact), "utf8")
+    readVerifiedFileSync(
+      path.join(ARTIFACTS_DIR, manifestProgram.artifact),
+      manifestProgram.artifact_sha256,
+      manifestProgram.artifact
+    ).toString("utf8")
   );
   const program = artifact.program as {
     module?: { summary?: string };
@@ -569,7 +575,10 @@ function analyzeProgram(
   let acknowledgedIncomplete: string[] = [];
   const fixtureCandidates: string[] = [];
   if (existsSync(specFile)) {
-    const spec = YAML.parse(readFileSync(specFile, "utf8")) as {
+    const specRaw = manifestProgram.spec_sha256
+      ? readVerifiedFileSync(specFile, manifestProgram.spec_sha256, manifestProgram.spec_path).toString("utf8")
+      : readFileSync(specFile, "utf8");
+    const spec = YAML.parse(specRaw) as {
       acknowledged_incomplete?: string[];
       scope?: Record<string, string[]>;
     };
@@ -1974,17 +1983,8 @@ function analyzeProgram(
 // ---------------------------------------------------------------------------
 
 async function main() {
-  const lock = JSON.parse(readFileSync(path.join(ROOT, "artifacts.lock.json"), "utf8")) as {
-    repo: string;
-    release_tag: string;
-    corpus_sha: string;
-  };
-  const manifest = JSON.parse(
-    readFileSync(path.join(ARTIFACTS_DIR, "manifest.json"), "utf8")
-  ) as { corpus: { sha: string }; programs: ManifestProgram[] };
-  if (manifest.corpus.sha !== lock.corpus_sha) {
-    throw new Error("manifest/lock corpus sha mismatch — run `bun run artifacts:fetch` first");
-  }
+  const lock = JSON.parse(readFileSync(path.join(ROOT, "artifacts.lock.json"), "utf8")) as ArtifactLock;
+  const manifest = loadVerifiedManifestSync(ARTIFACTS_DIR, lock);
 
   const corpusDir = ensureCorpusCheckout(lock);
   const warnings: string[] = [];

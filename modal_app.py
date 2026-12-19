@@ -30,30 +30,53 @@ ENGINE_REF = LOCK["engine"]["ref"]
 RELEASE_REPO = LOCK["repo"]
 RELEASE_TAG = LOCK["release_tag"]
 CORPUS_SHA = LOCK["corpus_sha"]
+MANIFEST_SHA256 = LOCK["manifest_sha256"]
 
 RELEASE_BASE = f"https://github.com/{RELEASE_REPO}/releases/download/{RELEASE_TAG}"
 
-def fetch_artifacts(base: str, corpus_sha: str) -> None:
-    """Build-time step: download every compiled artifact listed in the
-    release manifest and verify its sha256. Runs via Image.run_function —
-    a real Python function, not a shell one-liner (the previous `python3 -c
-    {script!r}` form broke on /bin/sh quoting of the script's inner quotes)."""
+
+def _verify_sha256(data: bytes, expected: str, label: str) -> str:
     import hashlib
-    import json
+    import re
+
+    normalized = expected.strip().lower() if isinstance(expected, str) else ""
+    if not re.fullmatch(r"[0-9a-f]{64}", normalized):
+        raise RuntimeError(f"invalid sha256 pin for {label}: {expected!r}")
+    actual = hashlib.sha256(data).hexdigest()
+    if actual != normalized:
+        raise RuntimeError(f"sha256 mismatch for {label}: expected {normalized}, got {actual}")
+    return actual
+
+
+def _load_verified_manifest(manifest_bytes: bytes, corpus_sha: str, manifest_sha256: str) -> dict:
+    _verify_sha256(manifest_bytes, manifest_sha256, "manifest.json")
+    manifest = json.loads(manifest_bytes.decode("utf-8"))
+    if manifest.get("corpus", {}).get("sha") != corpus_sha:
+        raise RuntimeError("corpus sha mismatch vs artifacts.lock.json")
+    if manifest.get("corpus", {}).get("dirty"):
+        raise RuntimeError("refusing a release built from a dirty corpus checkout")
+    return manifest
+
+
+def fetch_artifacts(base: str, corpus_sha: str, manifest_sha256: str) -> None:
+    """Build-time step: download and SHA-256 verify manifest.json and every
+    compiled artifact listed in the release manifest. Runs via
+    Image.run_function — explicit RuntimeError checks rather than assert so
+    python -O cannot strip integrity verification."""
     import pathlib
     import urllib.request
 
-    pathlib.Path("/opt/artifacts").mkdir(parents=True, exist_ok=True)
-    manifest = json.load(urllib.request.urlopen(base + "/manifest.json"))
-    assert manifest["corpus"]["sha"] == corpus_sha, "corpus sha mismatch vs artifacts.lock.json"
-    json.dump(manifest, open("/opt/artifacts/manifest.json", "w"))
+    artifacts_dir = pathlib.Path("/opt/artifacts")
+    artifacts_dir.mkdir(parents=True, exist_ok=True)
+    manifest_bytes = urllib.request.urlopen(base + "/manifest.json").read()
+    manifest = _load_verified_manifest(manifest_bytes, corpus_sha, manifest_sha256)
+    (artifacts_dir / "manifest.json").write_bytes(manifest_bytes)
     for program in manifest["programs"]:
         name = program["artifact"]
         data = urllib.request.urlopen(base + "/" + name).read()
-        digest = hashlib.sha256(data).hexdigest()
-        assert digest == program["artifact_sha256"], f"sha256 mismatch for {name}"
-        open("/opt/artifacts/" + name, "wb").write(data)
-    print(f"fetched {len(manifest['programs'])} artifacts")
+        _verify_sha256(data, program["artifact_sha256"], name)
+        (artifacts_dir / name).write_bytes(data)
+    print(f"fetched {len(manifest['programs'])} verified artifacts")
 
 
 image = (
@@ -79,7 +102,7 @@ image = (
         "/root/artifacts.lock.json",
         copy=True,
     )
-    .run_function(fetch_artifacts, args=(RELEASE_BASE, CORPUS_SHA))
+    .run_function(fetch_artifacts, args=(RELEASE_BASE, CORPUS_SHA, MANIFEST_SHA256))
     .pip_install("fastapi>=0.109", "uvicorn>=0.27", "pydantic>=2.0")
 )
 
@@ -105,10 +128,20 @@ def web():
     from fastapi.middleware.cors import CORSMiddleware
 
     BIN = "/opt/axiom-rules-engine/target/release/axiom-rules-engine"
-    ARTIFACTS = {
-        path.name.removesuffix(".compiled.json"): str(path)
-        for path in sorted(Path("/opt/artifacts").glob("*.compiled.json"))
-    }
+    ARTIFACTS_DIR = Path("/opt/artifacts")
+    manifest = _load_verified_manifest(
+        (ARTIFACTS_DIR / "manifest.json").read_bytes(),
+        CORPUS_SHA,
+        MANIFEST_SHA256,
+    )
+    ARTIFACTS: dict[str, tuple[str, str]] = {}
+    for entry in manifest["programs"]:
+        filename = entry["artifact"]
+        slug = filename.removesuffix(".compiled.json")
+        artifact_path = ARTIFACTS_DIR / filename
+        expected_sha = entry["artifact_sha256"]
+        _verify_sha256(artifact_path.read_bytes(), expected_sha, filename)
+        ARTIFACTS[slug] = (str(artifact_path), expected_sha)
 
     api = FastAPI(title="Axiom Engine", version="0.2.0")
 
@@ -131,7 +164,7 @@ def web():
             "engine_ref": ENGINE_REF,
             "programs": {
                 slug: {"artifact": path, "exists": Path(path).exists()}
-                for slug, path in ARTIFACTS.items()
+                for slug, (path, _) in ARTIFACTS.items()
             },
         }
 
@@ -148,8 +181,14 @@ def web():
         if not isinstance(engine_request, dict):
             raise HTTPException(status_code=400, detail="missing or invalid `request` body")
 
+        artifact_path, expected_sha = ARTIFACTS[program]
+        try:
+            _verify_sha256(Path(artifact_path).read_bytes(), expected_sha, f"{program}.compiled.json")
+        except (OSError, RuntimeError) as err:
+            raise HTTPException(status_code=500, detail=f"artifact verification failed: {err}")
+
         proc = subprocess.run(
-            [BIN, "run-compiled", "--artifact", ARTIFACTS[program]],
+            [BIN, "run-compiled", "--artifact", artifact_path],
             input=json.dumps(engine_request),
             text=True,
             capture_output=True,

@@ -13,12 +13,20 @@ import { spawn } from "node:child_process";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 
+import {
+  type ArtifactLock,
+  loadVerifiedManifest,
+  readVerifiedFile,
+} from "./artifact-integrity";
+
 const ROOT = path.resolve(process.cwd());
 const BINARY =
   process.env.AXIOM_RULES_ENGINE_BINARY ||
   path.join(ROOT, "engine/axiom-rules-engine/target/release/axiom-rules-engine");
 const ARTIFACTS_DIR =
   process.env.AXIOM_ARTIFACTS_DIR || path.join(ROOT, "engine/artifacts");
+const LOCK_PATH =
+  process.env.AXIOM_ARTIFACTS_LOCK_PATH || path.join(ROOT, "artifacts.lock.json");
 
 export type FactScalar = boolean | number | string;
 
@@ -173,13 +181,16 @@ async function ensureBinary(): Promise<void> {
 }
 
 async function artifactPath(slug: string): Promise<string> {
-  const p = path.join(ARTIFACTS_DIR, `${slug}.compiled.json`);
-  try {
-    await fs.access(p, fs.constants.R_OK);
-    return p;
-  } catch {
-    throw new Error(`compiled artifact not found: ${p}. Run \`bun run engine:build\`.`);
+  const filename = `${slug}.compiled.json`;
+  const p = path.join(ARTIFACTS_DIR, filename);
+  const lock = JSON.parse(await fs.readFile(LOCK_PATH, "utf8")) as ArtifactLock;
+  const manifest = await loadVerifiedManifest(ARTIFACTS_DIR, lock);
+  const program = manifest.programs.find((entry) => entry.artifact === filename);
+  if (!program) {
+    throw new Error(`compiled artifact ${filename} is not listed in verified manifest.json`);
   }
+  await readVerifiedFile(p, program.artifact_sha256, filename);
+  return p;
 }
 
 /** Run a compiled artifact against a built request. Throws on engine error.
