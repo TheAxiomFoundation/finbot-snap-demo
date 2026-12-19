@@ -1,5 +1,5 @@
 {
- "_comment": "Oracle cases: identical households expressed for both engines. pe_values are frozen from scripts/oracle-pe.py (policyengine_us); scripts/test-oracle.ts asserts our engine matches within tolerance. Population-scale agreement for these programs is separately established in axiom-oracles (co/ca/az/ny SNAP 100% match on Enhanced CPS; FIIT ~99.5%) \u2014 these cases pin the app's request-builder layer to the same numbers on concrete households.",
+ "_comment": "Oracle cases: identical households expressed for both engines. pe_values are frozen from scripts/oracle-pe.py (policyengine_us 1.774.5, period 2026-07, frozen 2026-10-20); scripts/test-oracle.ts asserts our engine matches within tolerance. Population-scale agreement for these programs is tracked separately in axiom-oracles — these cases pin the app's request-builder layer on concrete households.",
  "pe_version": "1.774.5",
  "period": "2026-07",
  "cases": [

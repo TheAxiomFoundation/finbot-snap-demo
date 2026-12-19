@@ -12,6 +12,7 @@ import * as coverage from "./coverage";
 import { programCoverageStatuses, summarizeCoverage } from "./coverage";
 import { legalIdToUrl } from "./legal-links";
 import { MODEL_PROVIDER } from "./model-label";
+import { PIN_AS_OF_LINE } from "./pin-stamp";
 import { formatValue } from "./money";
 
 function loadComponent<T>(filename: string, modules: Record<string, unknown>): T {
@@ -192,14 +193,14 @@ describe("catalog coverage in tool cards", () => {
 });
 
 describe("compact session notice", () => {
-  const { SessionNotice } = loadComponent<{ SessionNotice: (props: { modelLabel: string; coverage: ReturnType<typeof summarizeCoverage> }) => React.ReactElement }>("SessionNotice.tsx", {
+  const { SessionNotice } = loadComponent<{ SessionNotice: (props: { modelLabel: string; coverage: ReturnType<typeof summarizeCoverage>; pinAsOf: string }) => React.ReactElement }>("SessionNotice.tsx", {
     "react/jsx-runtime": jsxRuntime,
     "next/link": { default: ({ href, children }: { href: string; children: React.ReactNode }) => jsxRuntime.jsx("a", { href, children }) },
     "@/lib/coverage": coverage, "@/lib/model-label": { MODEL_PROVIDER },
   });
 
   it("keeps the AI and estimate disclosure visible and analytics details collapsed", () => {
-    const html = renderToStaticMarkup(SessionNotice({ modelLabel: "GPT-5.5", coverage: summarizeCoverage(getCatalog().programs) }));
+    const html = renderToStaticMarkup(SessionNotice({ modelLabel: "GPT-6 Luna", coverage: summarizeCoverage(getCatalog().programs), pinAsOf: PIN_AS_OF_LINE }));
     const visible = html.split("<details")[0];
     expect(visible).toContain("Replies come from an AI (OpenAI");
     expect(visible).toContain("not a person or a government agency");
@@ -214,5 +215,6 @@ describe("compact session notice", () => {
     expect(html).toContain("chat errors masked");
     expect(html).toContain("console recording is disabled");
     expect(html).toContain("may appear in server error logs");
+    expect(html).toContain(PIN_AS_OF_LINE);
   });
 });
