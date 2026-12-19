@@ -7,6 +7,7 @@ import { getCatalog, getProgram } from "@/lib/catalog";
 import { programDisclosures } from "@/lib/catalog-overlay";
 import { citationUrl } from "@/lib/citations";
 import { programCoverageStatus } from "@/lib/coverage";
+import { PIN_ENGINE_REF, PIN_ENGINE_REPO, PIN_RELEASE_DATE } from "@/lib/pin-stamp";
 import { defaultPeriodFor } from "@/lib/request-builder";
 
 interface PageProps {
@@ -61,6 +62,15 @@ export default async function ProgramPage({ params }: PageProps) {
           rel="noreferrer"
         >
           spec @ {catalog.corpus_sha.slice(0, 12)}
+        </a>{" "}
+        · as of {PIN_RELEASE_DATE} · axiom-rules-engine{" "}
+        <a
+          className="cite"
+          href={`https://github.com/${PIN_ENGINE_REPO}/commit/${PIN_ENGINE_REF}`}
+          target="_blank"
+          rel="noreferrer"
+        >
+          {PIN_ENGINE_REF.slice(0, 8)}
         </a>
       </p>
 

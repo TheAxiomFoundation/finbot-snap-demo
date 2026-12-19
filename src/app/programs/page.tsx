@@ -5,6 +5,7 @@ import { annualUpdateNoticesAt, periodStartDate } from "@/lib/annual-updates";
 import { getCatalog } from "@/lib/catalog";
 import { programDisclosures } from "@/lib/catalog-overlay";
 import { jurisdictionCoverageStatus, programCoverageStatus } from "@/lib/coverage";
+import { PIN_ENGINE_REF, PIN_ENGINE_REPO, PIN_RELEASE_DATE } from "@/lib/pin-stamp";
 import { defaultPeriodFor } from "@/lib/request-builder";
 
 export const metadata: Metadata = {
@@ -40,14 +41,23 @@ export default function ProgramsPage() {
         errors, and outputs marked incomplete are flagged in their program specs as not fully encoded.
       </p>
       <p className="mono" style={{ fontSize: 12, color: "#6b7280", marginBottom: 24 }}>
-        release {catalog.release_tag} · corpus{" "}
+        As of {PIN_RELEASE_DATE}: rulespec-us {catalog.release_tag} (
         <a
           className="cite"
           href={`https://github.com/${catalog.repo}/tree/${catalog.corpus_sha}`}
           target="_blank"
           rel="noreferrer"
         >
-          {catalog.corpus_sha.slice(0, 12)}
+          {catalog.corpus_sha.slice(0, 8)}
+        </a>
+        ), axiom-rules-engine{" "}
+        <a
+          className="cite"
+          href={`https://github.com/${PIN_ENGINE_REPO}/commit/${PIN_ENGINE_REF}`}
+          target="_blank"
+          rel="noreferrer"
+        >
+          {PIN_ENGINE_REF.slice(0, 8)}
         </a>{" "}
         · {catalog.programs.length} programs · {jurisdictions.length} jurisdictions
       </p>

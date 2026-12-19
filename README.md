@@ -1,6 +1,6 @@
 # Chatbot demo
 
-Live demo at [axiom.org/chatbot](https://axiom.org/chatbot): an OpenAI model (GPT-5.5 by default) that answers benefit and tax questions by calling the [Axiom rules engine](https://github.com/TheAxiomFoundation/axiom-rules-engine), with an optional side-by-side against the same model without tools. The app is fully **catalog-driven**: it can answer questions and run calculations for a deliberate allowlist of 34 programs from the pinned [rulespec-us](https://github.com/TheAxiomFoundation/rulespec-us) `program-artifacts` release (SNAP, TANF, federal and state income tax, payroll tax, and more; `/programs` lists the served programs).
+Live demo at [axiom.org/chatbot](https://axiom.org/chatbot): an OpenAI model (`gpt-6-luna` by default) that answers benefit and tax questions by calling the [Axiom rules engine](https://github.com/TheAxiomFoundation/axiom-rules-engine), with an optional side-by-side against the same model without tools. The app is fully **catalog-driven**: it can answer questions and run calculations for a deliberate allowlist of 34 programs from the pinned [rulespec-us](https://github.com/TheAxiomFoundation/rulespec-us) `program-artifacts` release (SNAP, TANF, federal and state income tax, payroll tax, and more; `/programs` lists the served programs). As of Oct 9, 2026: rulespec-us program-artifacts-16a667719019 (16a66771), axiom-rules-engine 98af0dce.
 
 The grounded side's system prompt requires every dollar amount to come from an `axiom-rules-engine` compute against sha256-verified compiled artifacts, never from model recall. That is an instruction, not a runtime guarantee; `bun run eval:llm` checks that the figures in a reply appear in that turn's tool results.
 
@@ -62,7 +62,7 @@ bun run dev
 
 When rulespec-us publishes a new `program-artifacts-<sha>` release:
 
-1. Update `release_tag` + `corpus_sha` in `artifacts.lock.json` (and `engine.ref` if the engine moved).
+1. Update `release_tag` + `corpus_sha` in `artifacts.lock.json` (and `engine.ref` if the engine moved), record the verified pin date in `src/lib/pin-stamp.ts`, and update the `As of` line in `README.md`.
 2. `bun run artifacts:fetch` — downloads and sha256-verifies the new artifacts.
 3. `bun run catalog:generate` — regenerates `src/lib/generated/catalog.json`; **review the coverage report and warnings** it prints (new programs, relation-inference fallbacks, period-coverage gaps).
 4. `bun run test:smoke` — every program must compute green with pure defaults.
@@ -89,7 +89,7 @@ bun run test:oracle         # engine vs frozen PolicyEngine values on identical 
 bun run eval:llm            # end-to-end LLM answers vs engine/oracle ground truth (needs dev server + OPENAI_API_KEY)
 ```
 
-`test:oracle` compares the request-builder path against PolicyEngine (policyengine-us) on identical households — SNAP in NY/CO/CA/AZ and federal income tax/CTC — with the PolicyEngine side frozen in `scripts/oracle-cases.json` (refresh via `python3 scripts/oracle-pe.py --update`). Population-scale Axiom↔PolicyEngine agreement is tracked separately in [axiom-oracles](https://github.com/TheAxiomFoundation/axiom-oracles).
+`test:oracle` compares the request-builder path against PolicyEngine (`policyengine-us`) on identical households — SNAP in NY/CO/CA/AZ and federal income tax/CTC — with the PolicyEngine side frozen in `scripts/oracle-cases.json` (PolicyEngine-US 1.774.5, period July 2026, frozen Oct 20, 2026; refresh via `python3 scripts/oracle-pe.py --update`). Population-scale Axiom↔PolicyEngine agreement is tracked separately in [axiom-oracles](https://github.com/TheAxiomFoundation/axiom-oracles).
 
 ## Deployment
 

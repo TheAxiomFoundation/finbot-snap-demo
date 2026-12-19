@@ -11,9 +11,11 @@ import { MODEL_PROVIDER } from "@/lib/model-label";
 export function SessionNotice({
   modelLabel,
   coverage,
+  pinAsOf,
 }: {
   modelLabel: string;
   coverage: CoverageSummary;
+  pinAsOf: string;
 }) {
   return (
     <section id="about-this-assistant" className="session-notice" aria-label="About this assistant">
@@ -34,6 +36,7 @@ export function SessionNotice({
           </p>
           <p>
             {coverage.total} encoded programs: {coverageSentence(coverage)}. {incompleteSentence(coverage)}{" "}
+            {pinAsOf}{" "}
             <Link href="/programs">See coverage by state and program</Link>.
           </p>
           <p>

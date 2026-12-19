@@ -10,10 +10,12 @@ export function FinBotPage({
   modelLabel,
   coverage,
   programCoverage,
+  pinAsOf,
 }: {
   modelLabel: string;
   coverage: CoverageSummary;
   programCoverage: ProgramCoverageStatuses;
+  pinAsOf: string;
 }) {
   return (
     <>
@@ -67,7 +69,7 @@ export function FinBotPage({
           </p>
         </div>
 
-        <SessionNotice modelLabel={modelLabel} coverage={coverage} />
+        <SessionNotice modelLabel={modelLabel} coverage={coverage} pinAsOf={pinAsOf} />
 
         <Chat programCoverage={programCoverage} />
       </main>

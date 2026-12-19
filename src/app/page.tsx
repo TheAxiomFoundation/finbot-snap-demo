@@ -5,6 +5,7 @@ import { getCatalog } from "@/lib/catalog";
 import { programCoverageStatuses, summarizeCoverage } from "@/lib/coverage";
 import { FINBOT_MODEL_NAME } from "@/lib/model";
 import { modelDisplayName } from "@/lib/model-label";
+import { PIN_AS_OF_LINE } from "@/lib/pin-stamp";
 import { FinBotPage } from "@/components/FinBotPage";
 
 export const metadata: Metadata = PAGE_METADATA;
@@ -14,5 +15,5 @@ export default function Page() {
   // Vercel applies a changed FINBOT_MODEL only to new deployments, and a
   // new release pin means a new catalog and a new build.
   const coverage = summarizeCoverage(getCatalog().programs, (p) => p.display_name);
-  return <FinBotPage modelLabel={modelDisplayName(FINBOT_MODEL_NAME)} coverage={coverage} programCoverage={programCoverageStatuses(getCatalog().programs)} />;
+  return <FinBotPage modelLabel={modelDisplayName(FINBOT_MODEL_NAME)} coverage={coverage} programCoverage={programCoverageStatuses(getCatalog().programs)} pinAsOf={PIN_AS_OF_LINE} />;
 }
