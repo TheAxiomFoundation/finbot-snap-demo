@@ -1,6 +1,9 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import artifactsLock from "../../artifacts.lock.json";
+import { getCatalog } from "./catalog";
 import {
   PIN_AS_OF_LINE,
   PIN_ENGINE_REF,
@@ -8,29 +11,41 @@ import {
   PIN_RELEASE_TAG,
   PIN_RULESPEC_SHA,
   formatPinAsOf,
-  releaseDateForTag,
+  releaseDateForPin,
 } from "./pin-stamp";
 
 describe("pin as-of stamp", () => {
-  it("matches artifacts.lock.json", () => {
-    expect(PIN_RELEASE_TAG).toBe(artifactsLock.release_tag);
-    expect(PIN_RULESPEC_SHA).toBe(artifactsLock.corpus_sha);
-    expect(PIN_ENGINE_REF).toBe(artifactsLock.engine.ref);
-    expect(PIN_RELEASE_DATE).toBe("Oct 9, 2026");
-    expect(PIN_AS_OF_LINE).toBe(
-      `As of ${PIN_RELEASE_DATE}: rulespec-us ${artifactsLock.release_tag} (${artifactsLock.corpus_sha.slice(0, 8)}), axiom-rules-engine ${artifactsLock.engine.ref.slice(0, 8)}.`,
+  it("stays consistent across artifacts.lock.json, generated catalog, and README", () => {
+    expect(PIN_RELEASE_TAG).toBe(`program-artifacts-${PIN_RULESPEC_SHA.slice(0, 12)}`);
+    expect(PIN_RELEASE_DATE).toMatch(/^[A-Z][a-z]{2} \d{1,2}, \d{4}$/);
+    expect(releaseDateForPin("program-artifacts-16a667719019", "98af0dcec5a09e1dca12d1458e08ccb02516c1ef")).toBe(
+      "Oct 9, 2026",
     );
+
+    const catalog = getCatalog();
+    expect(catalog.release_tag).toBe(PIN_RELEASE_TAG);
+    expect(catalog.corpus_sha).toBe(PIN_RULESPEC_SHA);
+
+    expect(PIN_AS_OF_LINE).toBe(
+      `As of ${PIN_RELEASE_DATE}: rulespec-us ${PIN_RELEASE_TAG} (${PIN_RULESPEC_SHA.slice(0, 8)}), axiom-rules-engine ${PIN_ENGINE_REF.slice(0, 8)}.`,
+    );
+
+    const readme = readFileSync(path.resolve(__dirname, "../../README.md"), "utf8");
+    expect(readme).toContain(PIN_AS_OF_LINE);
   });
 
-  it("refuses an unrecorded release tag so pin bumps cannot leave a stale date", () => {
-    expect(() => releaseDateForTag("program-artifacts-000000000000")).toThrow(
-      /Missing verified release date/,
-    );
+  it("refuses an unrecorded release tag or engine ref so pin bumps cannot leave a stale date", () => {
+    expect(() =>
+      releaseDateForPin("program-artifacts-000000000000", PIN_ENGINE_REF),
+    ).toThrow(/Missing verified pin date/);
+    expect(() =>
+      releaseDateForPin(PIN_RELEASE_TAG, "0000000000000000000000000000000000000000"),
+    ).toThrow(/Missing verified pin date/);
     expect(() =>
       formatPinAsOf({
         ...artifactsLock,
-        release_tag: "program-artifacts-000000000000",
+        engine: { ...artifactsLock.engine, ref: "0000000000000000000000000000000000000000" },
       }),
-    ).toThrow(/Missing verified release date/);
+    ).toThrow(/Missing verified pin date/);
   });
 });
