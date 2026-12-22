@@ -108,6 +108,14 @@ export const CATALOG_OVERLAY: Record<string, ProgramOverlay> = {
   "us-tn-snap": {
     notes: ["Axiom's Tennessee SNAP encoding takes categorical eligibility as an unchecked input, which this assistant can't set."],
   },
+  "us-oasdi-wage-tax": {
+    // 26 USC 3121(a)(1) stops taxable wages at the contribution and benefit
+    // base, which SSA set at $184,500 for 2026 (90 FR 49047). The limit applies
+    // to each employer's wages. Its rule is encoded for single payments, and
+    // 3101(a) doesn't read it (rulespec-us#951), so $250,000 gives $15,500
+    // where the tax is $11,439.
+    notes: ["Axiom doesn't apply the wage limit on Social Security tax yet ($184,500 from each employer in 2026). Count wages only up to that limit, or the amount comes out too high."],
+  },
   "us-fiit": {
     // Manifest order puts breakdown components after the headline figure and
     // the `_tax`-suffix heuristic would land on alternative_minimum_tax.
