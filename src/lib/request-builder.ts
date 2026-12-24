@@ -1174,7 +1174,7 @@ export function buildRequest(options: BuildOptions): BuiltRequest {
   const disclosedAssumptions = [...assumedMembers].filter(isDisclosed);
   for (const [assumption, members] of [...statedFalseMembers].filter(isDisclosed)) {
     notes.push(
-      `Set ${assumption.slot}=false for member(s) ${members.join(", ")}: a noncitizen immigration status was stated for them and U.S. citizenship was not. Disclose this in Assumptions and invite the user to correct it.`
+      `Set ${assumption.slot}=false for member(s) ${members.join(", ")}: a noncitizen immigration status was stated for them and member_is_us_citizen was not. Disclose this in Assumptions and invite the user to correct it.`
     );
   }
 
