@@ -42,7 +42,7 @@ export function payPeriodInstruction(): string {
   const states = PAY_PERIOD_RULES.map(
     (rule) => `${rule.state} SNAP (\`${rule.program}\`): weekly × ${rule.weekly}, every two weeks × ${rule.biweekly} (${rule.source})`,
   ).join("; ");
-  return `Weekly pay to monthly income: use the factor of the state whose program you run. ${states}. For every other program: weekly × ${DEFAULT_WEEKLY_FACTOR}. When you compare states, convert the pay for each one separately.`;
+  return `Weekly pay to monthly income: the factor depends on the program you run. ${states}. For every other program, those states' own other programs included: weekly × ${DEFAULT_WEEKLY_FACTOR}. When you compare programs, convert the pay for each one separately.`;
 }
 
 /** The factors a reply may show for the programs it ran. A turn that ran none

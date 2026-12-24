@@ -28,13 +28,14 @@ it("tells the model each state's factor, and 4.33 for the rest", () => {
   expect(buildSystemPrompt()).toContain(line);
   expect(line).toContain("Alabama SNAP (`us-al-snap`): weekly × 4.3, every two weeks × 2.15");
   expect(line).toContain("Colorado SNAP (`us-co-snap`): weekly × 4.3, every two weeks × 2.15");
-  expect(line).toContain("For every other program: weekly × 4.33.");
+  expect(line).toContain("For every other program, those states' own other programs included: weekly × 4.33.");
 });
 
 it("knows the programs of a turn from its tool calls", () => {
   expect(programsCalled([{ args: { program: "us-co-snap" } }, { args: { program: "us-co-snap" } }, { args: null }, { args: { search: "x" } }])).toEqual(["us-co-snap"]);
   expect(payPeriodFactors(["us-co-snap"])).toEqual([4.3, 2.15]);
   expect(payPeriodFactors(["us-ny-snap"])).toEqual([4.33]);
+  expect(payPeriodFactors(["us-co-tanf"])).toEqual([4.33]);
   expect(payPeriodFactors(["us-co-snap", "us-ny-snap"])).toEqual([4.3, 2.15, 4.33]);
   expect(payPeriodFactors([])).toEqual([4.33, 4.3, 2.15]);
 });

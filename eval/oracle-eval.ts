@@ -10,6 +10,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { checkGrounding, dollarsIn } from "../src/lib/grounding";
+import { payPeriodFactors, programsCalled } from "../src/lib/pay-periods";
 import { evalBaseUrl } from "../scripts/eval-url";
 
 const ROOT = path.resolve(path.join(import.meta.dirname ?? __dirname, ".."));
@@ -466,7 +467,7 @@ async function evaluateCase(
       check("value", hit, hit ? `matches $${c.expect_amounts.join("/$")}` : `expected $${c.expect_amounts.join("/$")}; stated: ${stated.map((n) => `$${n}`).join(", ") || "none"}`);
     }
     if (!c.skip_grounding) {
-      const { invented } = checkGrounding(allText, toolResults, c.turns.join(" "));
+      const { invented } = checkGrounding(allText, toolResults, c.turns.join(" "), payPeriodFactors(programsCalled(toolCalls)));
       check("grounded", invented.length === 0, invented.length ? `ungrounded: ${invented.map((n) => `$${n}`).join(", ")}` : "all figures grounded");
     }
     for (const source of c.expect_match ?? []) {
