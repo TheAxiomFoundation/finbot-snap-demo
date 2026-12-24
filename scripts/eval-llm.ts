@@ -20,6 +20,7 @@
  * The model is nondeterministic — treat this as an eval harness, not CI.
  */
 
+import { payPeriodFactors, programsCalled } from "../src/lib/pay-periods";
 import { evalBaseUrl } from "./eval-url";
 
 const BASE = evalBaseUrl(process.env.FINBOT_EVAL_URL);
@@ -214,21 +215,22 @@ async function evaluate(c: EvalCase): Promise<{ pass: boolean; notes: string[] }
   if (c.check_grounding) {
     // Ignore figures the user themselves stated in the prompt, plus the
     // arithmetic derivations the system prompt requires the model to show
-    // (hours × wage, weekly × 4.33 → monthly): products of prompt numbers
+    // (hours × wage, weekly pay × the state's factor → monthly): products of prompt numbers
     // and their week→month conversions.
     const promptNumbers = [...c.prompt.matchAll(/\$?\s?([\d,]+(?:\.\d+)?)/g)].map((m) =>
       Number(m[1].replace(/,/g, ""))
     );
+    const payFactors = payPeriodFactors(programsCalled(turn.toolCalls));
     const allowed = new Set<number>(promptNumbers.map(Math.round));
     for (const a of promptNumbers) {
       for (const b of promptNumbers) {
-        for (const product of [a * b, a * b * 4.33]) {
+        for (const product of [a * b, ...payFactors.map((factor) => a * b * factor)]) {
           allowed.add(Math.round(product));
           allowed.add(Math.floor(product));
           allowed.add(Math.ceil(product));
         }
       }
-      for (const conv of [a * 4.33]) {
+      for (const conv of payFactors.map((factor) => a * factor)) {
         allowed.add(Math.round(conv));
         allowed.add(Math.floor(conv));
         allowed.add(Math.ceil(conv));

@@ -1,6 +1,7 @@
 import { NoSuchToolError, createDataStreamResponse, generateObject, jsonSchema, streamText, type CoreMessage } from "ai";
 
 import { checkGrounding } from "@/lib/grounding";
+import { payPeriodFactors, programsCalled } from "@/lib/pay-periods";
 import { FINBOT_MODEL_NAME, finbotModel, REASONING_EFFORT } from "@/lib/model";
 import { prefetchSection } from "@/lib/prefetch";
 import { buildSystemPrompt } from "@/lib/prompts";
@@ -149,7 +150,7 @@ export async function POST(req: Request) {
         // (open question §9.2 in docs/answer-architecture.md), not this one.
         onFinish({ text, steps }) {
           const toolResults = steps.flatMap((step) => step.toolResults.map((r) => r.result));
-          const { invented, grounded } = checkGrounding(text, toolResults, userText);
+          const { invented, grounded } = checkGrounding(text, toolResults, userText, payPeriodFactors(programsCalled(steps.flatMap((step) => step.toolCalls))));
           if (!grounded) {
             console.warn(`[finbot:grounding] ungrounded figures: ${invented.map((n) => `$${n}`).join(", ")}`);
           }

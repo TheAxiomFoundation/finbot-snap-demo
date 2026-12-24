@@ -7,6 +7,8 @@
  * both the eval and the live route call, so the two never drift apart.
  */
 
+import { DEFAULT_WEEKLY_FACTOR } from "./pay-periods";
+
 export function dollarsIn(text: string): number[] {
   return [...text.matchAll(/\$\s?([\d,]+)(?:\.\d+)?/g)].map((m) => Number(m[1].replace(/,/g, "")));
 }
@@ -52,18 +54,18 @@ export function withDerivedCombinations(grounded: Set<number>): Set<number> {
   return out;
 }
 
-export function derivableFromPrompt(prompt: string): Set<number> {
+export function derivableFromPrompt(prompt: string, payFactors: readonly number[] = [DEFAULT_WEEKLY_FACTOR]): Set<number> {
   const numbers = [...prompt.matchAll(/\$?\s?([\d,]+(?:\.\d+)?)/g)].map((m) => Number(m[1].replace(/,/g, "")));
   const allowed = new Set<number>(numbers.map(Math.round));
   for (const a of numbers) {
     for (const b of numbers) {
-      for (const p of [a * b, a * b * 4.33]) {
+      for (const p of [a * b, ...payFactors.map((factor) => a * b * factor)]) {
         allowed.add(Math.round(p));
         allowed.add(Math.floor(p));
         allowed.add(Math.ceil(p));
       }
     }
-    for (const c of [a * 4.33, a * 12, a / 12]) {
+    for (const c of [...payFactors.map((factor) => a * factor), a * 12, a / 12]) {
       allowed.add(Math.round(c));
       allowed.add(Math.floor(c));
       allowed.add(Math.ceil(c));
@@ -82,10 +84,10 @@ export interface GroundingCheck {
  *  `promptText` (or a simple derived combination of either) — or be zero.
  *  Non-blocking by design: callers log/annotate `invented`, they don't use
  *  it to withhold the reply. */
-export function checkGrounding(text: string, toolResults: unknown[], promptText: string): GroundingCheck {
+export function checkGrounding(text: string, toolResults: unknown[], promptText: string, payFactors?: readonly number[]): GroundingCheck {
   const stated = dollarsIn(text);
   const grounded = withDerivedCombinations(numbersInResults(toolResults));
-  const derivable = derivableFromPrompt(promptText);
+  const derivable = derivableFromPrompt(promptText, payFactors);
   const invented = stated.filter((n) => !grounded.has(n) && !derivable.has(n) && n !== 0);
   return { stated, invented, grounded: invented.length === 0 };
 }
