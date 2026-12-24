@@ -15,6 +15,8 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
+import { evalBaseUrl } from "../scripts/eval-url";
+
 /** Same extraction as src/lib/grounding.ts — kept local so this harness
  *  doesn't depend on the runtime verifier. */
 function dollarsIn(text: string): number[] {
@@ -22,7 +24,7 @@ function dollarsIn(text: string): number[] {
 }
 
 const ROOT = path.resolve(path.join(import.meta.dirname ?? __dirname, ".."));
-const BASE = process.env.FINBOT_EVAL_URL ?? "http://localhost:3947/gallery/chatbot";
+const BASE = evalBaseUrl(process.env.FINBOT_EVAL_URL, 3947);
 const RUNS = Number(process.argv[2] ?? 3);
 const ONLY = process.argv[3]?.split(",");
 const CONCURRENCY = Number(process.env.PRESET_CONCURRENCY ?? 4);
