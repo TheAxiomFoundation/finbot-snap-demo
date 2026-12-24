@@ -420,7 +420,8 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
             unit: meta.unit,
             value: value?.value ?? null,
             // With a members list: the gates this value counts members
-            // through, per member, read like compute's.
+            // through, or the looked-up gate itself (`value` is member 1's),
+            // per member, read like compute's.
             ...(shaped.member_checks && { member_checks: shaped.member_checks }),
             ...(meta.semantics === "judgment" && (meta.requires || value?.requires_any) && {
               ...(requires && { requires }),
