@@ -10,9 +10,10 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { checkGrounding, dollarsIn } from "../src/lib/grounding";
+import { evalBaseUrl } from "../scripts/eval-url";
 
 const ROOT = path.resolve(path.join(import.meta.dirname ?? __dirname, ".."));
-const BASE = process.env.FINBOT_EVAL_URL ?? "http://localhost:3947";
+const BASE = evalBaseUrl(process.env.FINBOT_EVAL_URL, 3947);
 /** Comma-separated case ids to run (default: every case). */
 const ONLY = process.env.FINBOT_EVAL_CASES?.split(",").map((id) => id.trim()).filter(Boolean);
 /** Runs per case; with more than one, transcripts are `<case>-r<N>.md`. */
