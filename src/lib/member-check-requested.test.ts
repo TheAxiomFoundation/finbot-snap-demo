@@ -22,6 +22,7 @@ const runCompiled = vi.mocked(engine.runCompiled);
 const actualRun = runCompiled.getMockImplementation()!;
 
 afterEach(() => {
+  vi.restoreAllMocks();
   runCompiled.mockReset();
   runCompiled.mockImplementation(actualRun);
 });
@@ -128,6 +129,26 @@ describe("results for a member gate that is also a requested output, canned resp
       { member: 1, checks: [expect.objectContaining({ name: GATE, value: "holds" })] },
       { member: 2, checks: [expect.objectContaining({ name: GATE, value: "not_holds" })] },
     ]);
+  });
+
+  it("a lookup of the gate says the others weren't checked when their run fails", async () => {
+    // FL, 2025-01: member 1's citizenship failure short-circuits the work
+    // rules, and member 2 reaches one with no parameter value then.
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    cannedEngine(fl);
+    const canned = runCompiled.getMockImplementation()!;
+    runCompiled.mockImplementationOnce(canned).mockRejectedValueOnce(new Error("parameter `x` has no value for key `0`"));
+    const result = await computeProgram(mixed(fl, { outputsOverride: [GATE] }));
+    expect(output(result, GATE)).toBe("holds");
+    expect(result.member_checks).toBeUndefined();
+    const unchecked = result.applied.notes.filter((n) => n.includes("first listed person only"));
+    expect(unchecked).toEqual([expect.stringContaining(GATE)]);
+    expect(JSON.stringify(result)).not.toContain("no value for key");
+
+    // No such note when the run succeeds.
+    cannedEngine(fl);
+    const checked = await computeProgram(mixed(fl, { outputsOverride: [GATE] }));
+    expect(checked.applied.notes.some((n) => n.includes("first listed person only"))).toBe(false);
   });
 
   it("a lookup of the gate with one member or none runs once, as its value says it all", async () => {

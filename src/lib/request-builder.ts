@@ -336,7 +336,8 @@ export interface BuiltRequest {
   /** Member instance ids the gates are queried at, in member order. */
   memberCheckIds: string[];
   /** "counted" on a lookup with a members list: shapeResult reports only
-   *  the gates the looked-up outputs count members through. */
+   *  the gates the looked-up outputs count members through, and any gate
+   *  that is itself looked up. */
   memberChecksScope: "all" | "counted";
   /** Per member instance, in order: the member relations it is linked
    *  through, whether it carries a filer role (RETURN_SCOPED_MEMBER_FACTS;
@@ -2001,7 +2002,8 @@ export async function computeProgram(options: BuildOptions): Promise<ShapedResul
  *  members is confirmed with one more run (confirmCountWarning). A lookup of
  *  a gate itself reads member 1, so with more members listed that gate is
  *  checked at each of them too. Null when there is no gate to check, or when
- *  the checked run fails or gives different outputs. */
+ *  the checked run fails or gives different outputs; a note then says a
+ *  looked-up gate's value covers member 1 only. */
 async function lookupMemberChecks(
   options: BuildOptions,
   built: BuiltRequest,
@@ -2013,8 +2015,8 @@ async function lookupMemberChecks(
   for (const result of response.results) Object.assign(trace, result.trace ?? {});
   const gates = memberGates(program);
   const counted = countedGates(program, trace, built.requested, gates);
-  const several = (options.members?.length ?? 0) > 1;
-  const memberChecks = gates.filter((g) => counted.has(g.name) || (several && built.requested.includes(g))).map((g) => g.name);
+  const lookedUp = (options.members?.length ?? 0) > 1 ? gates.filter((g) => built.requested.includes(g)) : [];
+  const memberChecks = gates.filter((g) => counted.has(g.name) || lookedUp.includes(g)).map((g) => g.name);
   if (memberChecks.length === 0) return null;
   try {
     const checkedBuilt = buildRequest({ ...options, memberChecks });
@@ -2028,6 +2030,11 @@ async function lookupMemberChecks(
     console.error("[finbot] lookup member checks changed the outputs; kept the plain lookup:", program.slug, values(shaped), values(checked));
   } catch (err) {
     console.error("[finbot] lookup member checks failed; kept the plain lookup:", err, "program:", program.slug);
+  }
+  for (const gate of lookedUp) {
+    shaped.applied.notes.push(
+      `WARNING: the ${gate.name} value is for the first listed person only. The other listed people could not be checked, so say so and don't apply this value to them.`
+    );
   }
   return null;
 }

@@ -377,7 +377,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
 
     lookup_value: tool({
       description:
-        "Read a single encoded output — a threshold, limit, deduction amount, or any intermediate value — by name. Routes the query to the right entity automatically. Facts still apply: size-indexed values (income limits, maximum allotments) need the relevant count input from describe_program. A value read through a count of qualifying members (a credit maximum indexed by qualifying children) needs members[], and its member_checks show whether each member counted.",
+        "Read a single encoded output — a threshold, limit, deduction amount, or any intermediate value — by name. Routes the query to the right entity automatically. Facts still apply: size-indexed values (income limits, maximum allotments) need the relevant count input from describe_program. A value read through a count of qualifying members (a credit maximum indexed by qualifying children) needs members[], and its member_checks show whether each member counted. Looking up a member check itself (snap_member_eligible) with two or more members[] returns member_checks for every listed member; the top-level value is the first person's.",
       parameters: z.object({
         program: z.string().describe("Program slug from list_programs."),
         output: z.string().describe("Output name (or legal id) exactly as returned by describe_program or list_programs search."),
