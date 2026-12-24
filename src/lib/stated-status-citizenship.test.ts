@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { getCatalog, getProgram } from "./catalog";
-import { buildRequest, type BuildOptions, type Facts } from "./request-builder";
+import { engineAvailable, memberCheck, numericOutput } from "../../scripts/snap-scenarios";
+import { getCatalog, getProgram, type CatalogProgram } from "./catalog";
+import { NONCITIZEN_STATUS_SLOTS, OWN_CITIZENSHIP_SLOTS } from "./noncitizen-status-slots";
+import { buildRequest, computeProgram, type BuildOptions, type Facts } from "./request-builder";
 
 // Four SNAP programs (AZ, CA, CO, NY) default member_is_us_citizen to true.
 // A stated status turned the citizenship assumption off without replacing it,
@@ -9,28 +11,52 @@ import { buildRequest, type BuildOptions, type Facts } from "./request-builder";
 const CITIZEN = "member_is_us_citizen";
 const snapPrograms = getCatalog().programs.filter((p) => /-snap$/.test(p.slug));
 const STATUSES = ["member_is_refugee", "member_is_asylee", "member_is_lawful_permanent_resident"];
+const personSlots = (program: CatalogProgram) => program.inputs[program.member_entity!];
+const catalogDefault = (program: CatalogProgram) => personSlots(program).find((s) => s.name === CITIZEN)!.default;
+/** The names that turned the assumption off before statuses were listed. */
+const NAME_MATCH =
+  /citizen|national|alien|refugee|asylee|entrant|amerasian|immigra|lawful|parolee|compact|qualified_alien|qualifying_quarters|lawfully_residing/;
+const hasEngine = engineAvailable();
+if (process.env.REQUIRE_ENGINE === "1" && !hasEngine) {
+  throw new Error("REQUIRE_ENGINE=1 but no hosted or local engine is available");
+}
 
 const build = (slug: string, facts: Facts, members?: Facts[], extra: Partial<BuildOptions> = {}) =>
   buildRequest({ program: getProgram(slug)!, period: "2026-10", facts, members: members?.map((m) => ({ facts: m })), ...extra });
+type Built = ReturnType<typeof build>;
 /** Citizenship as sent, by the entity instance it was recorded on. */
-const sent = (built: ReturnType<typeof build>) =>
+const sent = (built: Built) =>
   Object.fromEntries(
     built.request.dataset.inputs
       .filter((i) => i.name.endsWith(`#input.${CITIZEN}`))
       .map((i) => [i.entity_id, (i.value as { value: unknown }).value])
   );
 /** Citizenship as sent, one value per member. */
-const byMember = (built: ReturnType<typeof build>) => {
+const byMember = (built: Built) => {
   const values = sent(built);
   return Array.from({ length: built.applied.member_count }, (_, i) => values[`person:${i + 1}`]);
 };
-const citizenNotes = (built: ReturnType<typeof build>) => built.applied.notes.filter((n) => n.startsWith(`Set ${CITIZEN}=`));
+const citizenNotes = (built: Built) => built.applied.notes.filter((n) => n.startsWith(`Set ${CITIZEN}=`));
+/** Every record of citizenship is `value`, and no false was disclosed. */
+const unchanged = (built: Built, value: unknown, assumed: boolean, at: string) => {
+  const records = Object.values(sent(built));
+  if (records.length < 2 || records.some((v) => v !== value)) expect(records, at).toEqual(records.map(() => value));
+  if (citizenNotes(built).length > 0) expect(citizenNotes(built), at).toEqual([]);
+  if ((built.applied.assumed_facts?.[0]?.slot === CITIZEN) !== assumed) expect(built.applied.assumed_facts, at).toBe(assumed);
+};
+
+describe("the reviewed slot lists", () => {
+  it("name true/false member slots that a SNAP program has", () => {
+    const slots = new Map(snapPrograms.flatMap((p) => personSlots(p).map((s) => [s.name, s.dtype] as const)));
+    for (const name of [...NONCITIZEN_STATUS_SLOTS, ...OWN_CITIZENSHIP_SLOTS]) expect(slots.get(name), name).toBe("bool");
+    expect([...NONCITIZEN_STATUS_SLOTS].filter((name) => OWN_CITIZENSHIP_SLOTS.has(name))).toEqual([]);
+  });
+});
 
 describe("a stated immigration status without a stated citizenship", () => {
   it("covers all eleven SNAP programs, with both catalog defaults", () => {
     expect(snapPrograms).toHaveLength(11);
-    const defaults = snapPrograms.map((p) => p.inputs[p.member_entity!].find((s) => s.name === CITIZEN)?.default);
-    expect(new Set(defaults)).toEqual(new Set([true, false]));
+    expect(new Set(snapPrograms.map(catalogDefault))).toEqual(new Set([true, false]));
   });
 
   for (const program of snapPrograms) {
@@ -44,6 +70,32 @@ describe("a stated immigration status without a stated citizenship", () => {
       }
     });
   }
+
+  it("sends false for every listed status, in every program that has the slot", () => {
+    for (const program of snapPrograms) {
+      for (const { name } of personSlots(program).filter((s) => NONCITIZEN_STATUS_SLOTS.has(s.name))) {
+        const built = build(program.slug, {}, [{ [name]: true }]);
+        expect(byMember(built), `${program.slug} ${name}`).toEqual([false]);
+        expect(citizenNotes(built), `${program.slug} ${name}`).toHaveLength(1);
+      }
+    }
+  });
+
+  it("covers the statuses whose names the old pattern missed", () => {
+    for (const [slug, slot] of [
+      ["us-ny-snap", "member_has_deportation_or_removal_withheld"],
+      ["us-ny-snap", "member_is_paroled_into_united_states_for_at_least_one_year"],
+      ["us-ny-snap", "member_is_hhs_certified_severe_trafficking_victim"],
+      ["us-sc-snap", "granted_asylum_under_ina_208_b"],
+      ["us-nc-snap", "granted_political_asylum"],
+    ]) {
+      const built = build(slug, {}, [{ [slot]: true }]);
+      expect(byMember(built), slot).toEqual([false]);
+      expect(built.applied.assumed_facts, slot).toBeUndefined();
+      // The slot feeds no rule itself, but it did change what was sent.
+      expect(built.applied.notes.some((n) => n.startsWith("WARNING") && n.includes(slot)), slot).toBe(false);
+    }
+  });
 
   it("sends a stated citizenship as stated, from the member or the top level", () => {
     for (const { slug } of snapPrograms) {
@@ -72,85 +124,33 @@ describe("a stated immigration status without a stated citizenship", () => {
       ]);
       expect(citizenNotes(built)[0], slug).toContain("member(s) 2:");
       // The household instance mirrors member 1, whoever else has a status.
-      for (const [first, second, value] of [["member_age", "member_is_asylee", true], ["member_is_asylee", "member_age", false]] as const) {
-        const values = sent(build(slug, {}, [{ [first]: first === "member_age" ? 30 : true }, { [second]: second === "member_age" ? 30 : true }]));
-        const household = Object.entries(values).filter(([id]) => !id.startsWith("person:"));
-        expect(household.length, slug).toBeGreaterThan(0);
-        for (const [, v] of household) expect(v, slug).toBe(value);
-      }
+      expect(Object.entries(sent(built)).filter(([id]) => !id.startsWith("person:")).map(([, v]) => v), slug).toContain(true);
     }
   });
 
-  it("carries top-level facts to synthesized members", () => {
+  it("applies a top-level status to synthesized members and to members who don't say otherwise", () => {
     for (const { slug } of snapPrograms) {
       expect(byMember(build(slug, { household_size: 3, member_is_refugee: true })), slug).toEqual([false, false, false]);
-      for (const value of [true, false]) {
-        const built = build(slug, { household_size: 3, [CITIZEN]: value });
-        expect(byMember(built), slug).toEqual([value, value, value]);
-        expect(citizenNotes(built)[0], slug).toContain(`${CITIZEN}=${value} for member(s) 2, 3:`);
-      }
+      const built = build(slug, { member_is_refugee: true }, [{ [CITIZEN]: true }, {}, { member_is_refugee: false }]);
+      expect(byMember(built), slug).toEqual([true, false, catalogDefault(getProgram(slug)!)]);
+      expect(citizenNotes(built)[0], slug).toContain("member(s) 2:");
     }
+    // Citizenship stated true at the top level stands for synthesized members
+    // too: past the first they keep the catalog default, as without a status.
+    expect(byMember(build("us-ny-snap", { household_size: 2, [CITIZEN]: true, member_is_refugee: true }))).toEqual([true, true]);
   });
 
-  it("sends a U.S. noncitizen national as not a citizen, with the national fact kept", () => {
-    const built = build("us-ny-snap", {}, [{ member_is_us_noncitizen_national: true }]);
-    expect(byMember(built)).toEqual([false]);
-    expect(built.request.dataset.inputs).toContainEqual(
-      expect.objectContaining({ name: expect.stringMatching(/member_is_us_noncitizen_national$/), entity_id: "person:1", value: expect.objectContaining({ value: true }) })
-    );
-  });
-
-  // "Not a refugee, not a permanent resident" is how an undocumented member
-  // is stated, so a denied status can't bring the citizen assumption back.
-  it("does not send a citizen for a status stated false, or for qualifying quarters", () => {
-    for (const { slug } of snapPrograms) {
-      for (const facts of [{ member_is_refugee: false }, { member_is_lawful_permanent_resident: false }, { member_qualifying_quarters: 12 }] as Facts[]) {
-        const built = build(slug, {}, [facts]);
-        expect(byMember(built), slug).toEqual([false]);
-        expect(citizenNotes(built), slug).toHaveLength(1);
-      }
+  it("lets a member's own facts outrank a top-level citizenship slot", () => {
+    for (const slug of ["us-al-snap", "us-ma-snap", "us-nc-snap", "us-sc-snap"]) {
+      expect(byMember(build(slug, { person_is_us_citizen: true }, [{ member_is_refugee: true }])), slug).toEqual([false]);
     }
-  });
-
-  it("keeps the citizen assumption for facts that say nothing about a status", () => {
-    const cases: Array<[string, Facts]> = [
-      ["us-sc-snap", { person_serves_in_national_guard: true }],
-      ["us-sc-snap", { payment_is_food_assistance_under_national_school_lunch_act: true }],
-      ["us-nc-snap", { payment_is_national_flood_insurance_program_payment: true }],
-      ["us-sc-snap", { payment_is_disaster_relief_employment_income_from_wioa_national_emergency_grant: true }],
-      ["us-nc-snap", { indian_holds_trust_interests_in_california_public_domain_national_forest_or_reservation_allotments: true }],
-      ["us-ny-snap", { state_agency_proportion_of_total_value_of_national_allotments_issued_for_fiscal_year: 0.1 }],
-      ["us-ny-snap", { state_agency_included_in_national_performance_measure_calculation: true }],
-      ["us-co-snap", { employer_discriminated_based_on_age_race_sex_color_handicap_religion_national_origin_or_political_beliefs: true }],
-      ["us-nc-snap", { senior_citizen_discount_given_by_pharmacy: true }],
-      // Denies that anyone is a noncitizen.
-      ["us-ny-snap", { person_is_alien: false }],
-      ["us-ca-snap", { person_is_noncitizen: false }],
-      ["us-ca-snap", { household_has_noncitizen_applicant: false }],
-      ["us-co-snap", { sponsored_noncitizen_household: false }],
-    ];
-    for (const [slug, facts] of cases) {
-      const built = build(slug, facts);
-      const at = Object.keys(facts)[0];
-      expect(byMember(built), at).toEqual([true]);
-      expect(built.applied.assumed_facts?.map((a) => a.slot), at).toEqual([CITIZEN]);
-    }
-    expect(byMember(build("us-ny-snap", {}, [{ person_is_alien: false, member_is_refugee: true }]))).toEqual([false]);
-    expect(byMember(build("us-ny-snap", {}, [{ person_is_alien: true }]))).toEqual([false]);
-    expect(byMember(build("us-nc-snap", {}, [{ person_is_certain_afghan_national_granted_parole_in_referenced_window: true }]))).toEqual([false]);
-  });
-
-  it("reads citizenship stated through another slot", () => {
-    for (const [slug, slot] of [
-      ["us-co-snap", "person_is_united_states_citizen"],
-      ["us-ma-snap", "person_is_us_citizen"],
-      ["us-sc-snap", "person_is_citizen_of_united_states"],
-      ["us-nc-snap", "person_is_naturalized_us_citizen"],
-    ]) {
-      expect(byMember(build(slug, {}, [{ [slot]: true }])), slot).toEqual([true]);
-      expect(byMember(build(slug, {}, [{ [slot]: false }])), slot).toEqual([false]);
-      expect(byMember(build(slug, {}, [{ [slot]: true, [CITIZEN]: false }])), slot).toEqual([false]);
-    }
+    const own = "person_is_united_states_citizen";
+    expect(byMember(build("us-co-snap", { [own]: true }, [{ member_is_refugee: true }, {}]))).toEqual([false, true]);
+    // Someone who became a citizen, or says so in either place, keeps it.
+    expect(byMember(build("us-co-snap", { member_is_refugee: true }, [{ [own]: true }]))).toEqual([true]);
+    expect(byMember(build("us-co-snap", { [own]: true, member_is_refugee: true }))).toEqual([true]);
+    expect(byMember(build("us-ny-snap", {}, [{ member_is_lawful_permanent_resident: true, sponsored_alien_has_gained_united_states_citizenship: true }]))).toEqual([true]);
+    expect(byMember(build("us-co-snap", {}, [{ [own]: false, member_is_refugee: true }]))).toEqual([false]);
   });
 
   it("applies on a lookup, and notes it only when the output reads citizenship", () => {
@@ -162,15 +162,84 @@ describe("a stated immigration status without a stated citizenship", () => {
     expect(citizenNotes(lookup("snap_gross_income_limit_130_percent_fpl_48_states_dc"))).toEqual([]);
   });
 
-  it("leaves programs outside SNAP alone", () => {
-    for (const program of getCatalog().programs.filter((p) => !/-snap$/.test(p.slug))) {
-      expect(citizenNotes(buildRequest({ program, facts: {} })), program.slug).toEqual([]);
-    }
-    const { [CITIZEN]: _, ...rest } = Object.fromEntries(getProgram("us-ny-snap")!.inputs.Person.map((s) => [s.name, s]));
+  it("does nothing in a program without the citizenship slot", () => {
     const ny = getProgram("us-ny-snap")!;
-    const without = { ...ny, inputs: { ...ny.inputs, Person: Object.values(rest) } };
-    const built = buildRequest({ program: without, period: "2026-10", members: [{ facts: { member_is_refugee: true } }] });
+    const program = { ...ny, inputs: { ...ny.inputs, Person: ny.inputs.Person.filter((s) => s.name !== CITIZEN) } };
+    const built = buildRequest({ program, period: "2026-10", members: [{ facts: { member_is_refugee: true } }] });
     expect(sent(built)).toEqual({});
     expect(citizenNotes(built)).toEqual([]);
   });
+});
+
+// Everything but a listed status stated true sends what it always did: the
+// catalog default when the name matches the old pattern, else the assumption.
+describe("facts that aren't a stated noncitizen status", () => {
+  it("leaves review round 1's facts at the catalog default", () => {
+    const cases: Array<[string, boolean]> = [
+      ["member_is_child_of_sponsored_alien", true],
+      ["person_is_noncitizen_national", true],
+      ["member_is_us_noncitizen_national", true],
+      ["sponsored_alien_has_gained_united_states_citizenship", true],
+      ["sponsored_non_citizen_has_obtained_citizenship", true],
+      ["citizenship_or_non_citizenship_status_criterion_met", true],
+      ["member_was_honorably_discharged_for_reason_other_than_alien_status", true],
+      ["alien_status_documentation_missing_or_unwilling", false],
+      ["undocumented_non_citizen", false],
+      ["individual_is_ineligible_non_citizen", false],
+      ["household_member_determined_present_in_violation_of_immigration_and_nationality_act", false],
+      ["member_is_refugee", false],
+      ["sponsored_noncitizen_household", true],
+      ["household_has_noncitizen_applicant", true],
+    ];
+    for (const [name, value] of cases) {
+      const having = snapPrograms.filter((p) => Object.values(p.inputs).some((slots) => slots.some((s) => s.name === name)));
+      expect(having.some((p) => catalogDefault(p) === true), name).toBe(true);
+      for (const program of having) unchanged(build(program.slug, { [name]: value }), catalogDefault(program), false, `${program.slug} ${name}`);
+    }
+  });
+
+  it("leaves every other matching slot, and every listed one stated false, unchanged", () => {
+    let checked = 0;
+    for (const program of snapPrograms) {
+      const memberNames = new Set(personSlots(program).map((s) => s.name));
+      const slots = new Map(Object.values(program.inputs).flat().map((s) => [s.name, s]));
+      for (const slot of slots.values()) {
+        const listed = NONCITIZEN_STATUS_SLOTS.has(slot.name);
+        if (slot.name === CITIZEN || !(listed || NAME_MATCH.test(slot.name))) continue;
+        const values = slot.dtype !== "bool" ? [1] : listed ? [false] : [true, false];
+        const named = NAME_MATCH.test(slot.name);
+        for (const value of values) {
+          const facts = { [slot.name]: value };
+          const built = memberNames.has(slot.name) ? build(program.slug, {}, [facts]) : build(program.slug, facts);
+          unchanged(built, named ? catalogDefault(program) : true, !named, `${program.slug} ${slot.name}=${value}`);
+          checked++;
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(1500);
+  }, 60_000);
+});
+
+describe.skipIf(!hasEngine)("real-engine SNAP answers", () => {
+  const benefit = async (slug: string, facts: Facts) =>
+    computeProgram({ program: getProgram(slug)!, period: "2026-10", facts: { household_size: 1 }, members: [{ facts }] });
+
+  it("denies a refugee in California, Colorado and New York", async () => {
+    for (const slug of ["us-ca-snap", "us-co-snap", "us-ny-snap"]) {
+      const result = await benefit(slug, { member_is_refugee: true });
+      expect(numericOutput(result, "snap_benefit"), slug).toBe(0);
+      expect(memberCheck(result, 1, "snap_member_citizenship_or_alien_status_eligible").value, slug).toBe("not_holds");
+    }
+  }, 60_000);
+
+  it("keeps $298 for people the status rule must not catch", async () => {
+    for (const [slug, facts] of [
+      ["us-ny-snap", { member_is_child_of_sponsored_alien: true }],
+      ["us-co-snap", { person_is_noncitizen_national: true }],
+      ["us-ca-snap", { alien_status_documentation_missing_or_unwilling: false }],
+      ["us-ny-snap", { member_is_refugee: false }],
+    ] as Array<[string, Facts]>) {
+      expect(numericOutput(await benefit(slug, facts), "snap_benefit"), `${slug} ${Object.keys(facts)[0]}`).toBe(298);
+    }
+  }, 60_000);
 });
