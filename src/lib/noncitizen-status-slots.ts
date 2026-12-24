@@ -14,7 +14,8 @@
  * family of a noncitizen or sponsor, trafficking victims without an HHS
  * certification, Hmong/Laotian and American Indian slots, citizens of a
  * compact country, past statuses, work quarters and waiting periods,
- * paperwork, and anything about the household as a whole.
+ * paperwork other than a permanent resident card, stamp or notice, and
+ * anything about the household as a whole.
  */
 export const NONCITIZEN_STATUS_SLOTS: ReadonlySet<string> = new Set([
   // In every SNAP program
@@ -61,6 +62,8 @@ export const NONCITIZEN_STATUS_SLOTS: ReadonlySet<string> = new Set([
   // Lawful permanent resident
   "adjusted_status_to_lpr",
   "has_unexpired_permanent_resident_card_i_551",
+  "person_has_unexpired_i_551_stamp_in_foreign_passport",
+  "received_uscis_permanent_resident_card",
   "held_listed_status_and_since_obtained_lpr_status",
   "is_lpr_age_eighteen_or_older_with_forty_qualifying_work_quarters",
   "lpr_is_family_sponsored_employment_based_diversity_or_other_lpr",
@@ -121,14 +124,20 @@ export const NONCITIZEN_STATUS_SLOTS: ReadonlySet<string> = new Set([
   "trafficking_victim_certification_or_eligibility_letter_present",
   "trafficking_victim_certified_by_hhs",
   // Temporary, pending or removable
+  "diplomat",
+  "person_has_deferred_action_for_childhood_arrivals",
+  "tourist",
   "applicant_for_adjustment_to_permanent_resident_status",
   "applicant_for_asylum_or_withholding_including_cat_claim",
   "has_deferred_action_or_daca",
+  "has_deferred_enforced_departure",
   "has_family_unity_beneficiary_status",
   "has_temporary_protected_status",
   "individual_granted_temporary_protection_status",
   "individual_has_u_visa_including_minor_child_under_age_eighteen",
   "is_applicant_for_cancellation_of_removal_or_suspension_of_deportation",
+  "is_special_agricultural_worker",
+  "is_under_order_of_supervision",
   "non_citizen_visitor",
   "participant_is_nonqualified_noncitizen_diplomat",
   "participant_is_nonqualified_noncitizen_special_agricultural_worker_admitted_for_temporary_residence",
