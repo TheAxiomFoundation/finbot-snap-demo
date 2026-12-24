@@ -235,15 +235,13 @@ describe("the second request of a lookup with member gates, canned response", ()
     expect(runCompiled).toHaveBeenCalledTimes(3);
   });
 
-  it("drops a run that fails, changes a looked-up value or lacks a member's judgment", async () => {
+  it("drops a run that fails or changes a looked-up value", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const key = queryKey(fl.outputs.find((o) => o.name === GATE)!);
     const breaks: Array<(response: engine.ExecutionResponse) => void> = [
       () => {
         throw new Error("no value for key `0`");
       },
-      (r) => (r.results = r.results.filter((x) => x.entity_id !== "person:2")),
-      (r) => delete r.results.find((x) => x.entity_id === "person:2")!.outputs[key],
       (r) => (r.results.find((x) => x.entity_id === "person:1")!.outputs[key] = { kind: "judgment", name: GATE, id: key, outcome: "not_holds" }),
     ];
     for (const breakIt of breaks) {
@@ -260,6 +258,73 @@ describe("the second request of a lookup with member gates, canned response", ()
       expect(firstPersonNotes(result)).toEqual([expect.stringContaining(GATE)]);
       expect(JSON.stringify(result)).not.toContain("no value for key");
     }
+    // Two members with equal checks (`same_as`) are both answered.
+    cannedEngine(fl, "nobody");
+    const same = await computeProgram(mixed(fl, { outputsOverride: [GATE] }));
+    expect(same.member_checks?.[1]).toEqual({ member: 2, same_as: 1 });
+    expect(firstPersonNotes(same)).toEqual([]);
+  });
+});
+
+describe("a gate a response leaves unanswered, canned response", () => {
+  const childKey = queryKey(fiit.outputs.find((o) => o.name === CHILD_GATE)!);
+  /** Every request that `hits` person 2's child gate gets `answer` there. */
+  const childAnswer = (answer?: unknown, hits = (_asked: string[]) => true) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    cannedCount();
+    const canned = runCompiled.getMockImplementation()!;
+    runCompiled.mockImplementation(async (slug, request) => {
+      const response = await canned(slug, request);
+      const outputs = response.results.find((r) => r.entity_id === "person:2")?.outputs;
+      if (outputs?.[childKey] && hits(Object.keys(outputs))) {
+        if (answer === undefined) delete outputs[childKey];
+        else outputs[childKey] = answer as engine.OutputValue;
+      }
+      return response;
+    });
+  };
+  const scalar = { kind: "scalar", name: CHILD_GATE, id: childKey, dtype: "integer", value: { kind: "integer", value: 1 } };
+  const judged = (outcome: unknown) => ({ kind: "judgment", name: CHILD_GATE, id: childKey, outcome });
+  const childAssumed = (result: ShapedResult) =>
+    result.applied.assumed_facts?.find((a) => a.slot === "qualifying_child_name_age_and_tin_included_on_return")?.members;
+
+  it("a counted gate missing only beside the looked-up one is retried without it", async () => {
+    childAnswer(undefined, (asked) => asked.length > 1);
+    const result = await computeProgram(countAnd(SENIOR_GATE));
+    expect(checksOf(result)).toEqual([[[CHILD_GATE, "not_holds"]], [[CHILD_GATE, "holds"]]]);
+    expect(result.applied.notes.filter((n) => n.startsWith("WARNING"))).toEqual([expect.stringMatching(`${SENIOR_GATE} .*no answer for member 2\\.`)]);
+  });
+
+  it("missing from every run, it is named, and the checks that came back stay", async () => {
+    // Later runs would answer, so a count warning on the gate would be confirmed.
+    childAnswer(undefined, () => runCompiled.mock.calls.length <= 3);
+    const result = await computeProgram(countAnd(SENIOR_GATE));
+    expect(checksOf(result)).toEqual([[[SENIOR_GATE, "holds"], [CHILD_GATE, "not_holds"]], [[SENIOR_GATE, "holds"]]]);
+    expect(result.applied.notes.filter((n) => n.startsWith("WARNING"))).toEqual([expect.stringMatching(`${CHILD_GATE} has no answer for member 2\\.`)]);
+    expect(firstPersonNotes(result)).toEqual([]);
+    expect(childAssumed(result)).toEqual([2]);
+  });
+
+  it("a compute that asks for the gate keeps the unanswered member's assumption", async () => {
+    childAnswer();
+    const compute = { ...countAnd(), outputsOverride: undefined };
+    expect(childAssumed(await computeProgram({ ...compute, extraOutputs: [CHILD_GATE] }))).toEqual([2]);
+    // Not asked for, as before: only a member who holds the gate is listed.
+    expect(childAssumed(await computeProgram(compute))).toBeUndefined();
+  });
+
+  it.each([scalar, judged(null), judged("unknown")])("no answer: %j", async (answer) => {
+    childAnswer(answer);
+    const result = await computeProgram({ ...countAnd(), outputsOverride: [CHILD_GATE] });
+    expect(checksOf(result)).toEqual([[[CHILD_GATE, "not_holds"]]]);
+    expect(firstPersonNotes(result)).toEqual([expect.stringMatching(`${CHILD_GATE} .*no answer for member 2\\.`)]);
+  });
+
+  it("an ordinary lookup reads an incomplete response as before", async () => {
+    childAnswer();
+    const result = await computeProgram(countAnd());
+    expect(checksOf(result)).toEqual([[[CHILD_GATE, "not_holds"]], [[CHILD_GATE, null]]]);
+    expect(result.applied.notes.some((n) => n.includes("no answer"))).toBe(false);
   });
 });
 
