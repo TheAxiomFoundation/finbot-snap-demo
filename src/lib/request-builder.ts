@@ -349,12 +349,18 @@ export function queryKey(output: CatalogOutput): string {
 export interface BuiltRequest {
   request: ExecutionRequest;
   queried: CatalogOutput[];
-  /** Member-gate judgments auto-queried at every checked member instance. */
+  /** The outputs among `queried` that the caller asked for or the program
+   *  always returns. Each reports as an output; a member gate among them
+   *  reads member 1 there, and is in memberCheckNames too when this request
+   *  checks it at the members. */
+  requested: CatalogOutput[];
+  /** Member-gate judgments queried at every checked member instance. */
   memberCheckNames: Set<string>;
   /** Member instance ids the gates are queried at, in member order. */
   memberCheckIds: string[];
   /** "counted" on a lookup with a members list: shapeResult reports only
-   *  the gates the looked-up outputs count members through. */
+   *  the gates the looked-up outputs count members through, and any gate
+   *  that is itself looked up. */
   memberChecksScope: "all" | "counted";
   /** Per member instance, in order: the member relations it is linked
    *  through, whether it carries a filer role (RETURN_SCOPED_MEMBER_FACTS;
@@ -490,6 +496,15 @@ function memberGates(program: CatalogProgram): CatalogOutput[] {
   }
   return gates;
 }
+
+/** Whether a gate was answered: anything but a verdict (a missing entry, a
+ *  number, other text) is no answer, not a failure. */
+const isAnswer = (value: unknown): boolean => value === "holds" || value === "not_holds";
+
+/** Whether a request asks for a member gate as an output. One that doesn't
+ *  reads an incomplete response as it always has. */
+const asksForGate = (program: CatalogProgram, requested: CatalogOutput[]) =>
+  memberGates(program).some((gate) => requested.includes(gate));
 
 /** The program's verified count inputs, on any entity. */
 export function memberCountSlotNames(program: CatalogProgram): string[] {
@@ -902,6 +917,8 @@ export function buildRequest(options: BuildOptions): BuiltRequest {
   }
   for (const ref of options.extraOutputs ?? []) addOutput(resolveOutput(program, ref));
 
+  const requested = [...queried];
+
   // Member checks: the judgments that gate whether a member counts inside
   // relation aggregators (e.g. ctc_qualifying_child, snap_member_eligible).
   // Auto-queried per member so a compute with members shows WHY each member
@@ -910,14 +927,15 @@ export function buildRequest(options: BuildOptions): BuiltRequest {
   // gate the children hold, so member 1 alone reads as "no qualifying child".
   // Synthesized members past the first carry only defaults; check member 1.
   // A lookup checks only the gates options.memberChecks names, at every
-  // listed member (see lookupMemberChecks).
+  // listed member (see lookupMemberChecks). A gate that is also a requested
+  // output is checked like the rest: as an output alone it reads member 1.
   const memberChecksScope = options.outputsOverride ? "counted" : "all";
   const memberCheckNames = new Set<string>();
   const memberCheckIds: string[] = [];
   const lookupGates = options.outputsOverride && options.members?.length ? options.memberChecks ?? [] : null;
   if (memberEntity && memberCount > 0 && (!options.outputsOverride || lookupGates?.length)) {
     for (const output of memberGates(program)) {
-      if (seen.has(output.name) || (lookupGates && !lookupGates.includes(output.name))) continue;
+      if (lookupGates && !lookupGates.includes(output.name)) continue;
       memberCheckNames.add(output.name);
       addOutput(output);
     }
@@ -1194,6 +1212,7 @@ export function buildRequest(options: BuildOptions): BuiltRequest {
       queries: [...queryGroups.values()],
     },
     queried,
+    requested,
     memberCheckNames,
     memberCheckIds,
     memberChecksScope,
@@ -1731,20 +1750,21 @@ export function shapeResult(
     };
   };
 
-  const mainOutputs = built.queried
-    .filter((o) => !built.memberCheckNames.has(o.name))
-    .map((o) => shapeOne(o, merged, trace));
+  const mainOutputs = built.requested.map((o) => shapeOne(o, merged, trace));
 
-  const gates = built.queried.filter((o) => built.memberCheckNames.has(o.name));
+  // In memberGates order, whichever gates were also requested as outputs.
+  const gates = memberGates(program).filter((o) => built.memberCheckNames.has(o.name));
   const lookup = built.memberChecksScope === "counted";
   const counted = gates.length > 0
-    ? countedGates(program, trace, built.queried.filter((o) => !built.memberCheckNames.has(o.name)), gates)
+    ? countedGates(program, trace, built.requested, gates)
     : new Map<string, CountedGate>();
-  // A lookup shows only the gates its outputs count members through; the
-  // rest can't move the value it reads.
-  const shownGates = lookup ? gates.filter((gate) => counted.has(gate.name)) : gates;
+  // A lookup shows only the gates its outputs count members through, and any
+  // gate it looks up; the rest can't move the value it reads.
+  const shownGates = lookup ? gates.filter((gate) => counted.has(gate.name) || built.requested.includes(gate)) : gates;
   const firstMemberWith = new Map<string, number>();
   const heldAt = new Set<string>(); // `${gate}|${member}` for every gate that holds
+  const unassumedAt = new Set<string>(); // likewise, where the gate's assumption is dropped
+  const strict = asksForGate(program, built.requested);
   const checksAt: MemberCheck[][] = built.memberCheckIds.map((id) => {
     const scope = perMember.get(id) ?? { outputs: new Map<string, ReadOutput>(), trace: {} };
     return shownGates.map((gate) => asGateCheck(shapeOne(gate, scope.outputs, scope.trace, id)));
@@ -1760,7 +1780,9 @@ export function shapeResult(
   built.memberCheckIds.forEach((id, index) => {
     const outcomes = perMember.get(id)?.outputs;
     for (const gate of gates) {
-      if (outcomes?.get(queryKey(gate))?.outcome === "holds") heldAt.add(`${gate.name}|${index + 1}`);
+      const answer = outcomes?.get(queryKey(gate))?.outcome;
+      if (answer === "holds") heldAt.add(`${gate.name}|${index + 1}`);
+      else if (isAnswer(answer) || !strict) unassumedAt.add(`${gate.name}|${index + 1}`);
     }
   });
 
@@ -1886,17 +1908,16 @@ export function shapeResult(
 
   // An assumption tied to a member gate changed nothing where that gate
   // fails anyway (a 40-year-old's senior-deduction check), so disclose it
-  // only where the gate holds. Members whose gate wasn't checked (a lookup
-  // with no members list, synthesized members past the first) stay
-  // disclosed; a lookup already dropped assumptions its output doesn't read.
+  // only where the gate didn't fail. Members whose gate wasn't checked stay
+  // disclosed (a lookup with no members list, a one-member lookup of the gate
+  // itself, one whose checked run failed, synthesized members past the
+  // first); a lookup already dropped assumptions its output doesn't read.
   if (built.applied.assumed_facts) {
     const disclosed = built.applied.assumed_facts
       .map((assumed) => {
         const gate = MEMBER_ASSUMPTIONS.find((a) => a.slot === assumed.slot)?.gate;
         if (!gate || !built.memberCheckNames.has(gate)) return assumed;
-        const members = assumed.members.filter(
-          (m) => m > built.memberCheckIds.length || heldAt.has(`${gate}|${m}`)
-        );
+        const members = assumed.members.filter((m) => !unassumedAt.has(`${gate}|${m}`));
         return { ...assumed, members };
       })
       .filter((assumed) => assumed.members.length > 0);
@@ -2022,7 +2043,7 @@ export async function computeProgram(options: BuildOptions): Promise<ShapedResul
   const shaped = shapeResult(options.program, built, response);
   if (!options.outputsOverride) await checkUnstatedAges(options, response, shaped, built);
   else if (options.members?.length && !options.memberChecks) {
-    return (await lookupMemberChecks(options, built, response, shaped)) ?? shaped;
+    return lookupMemberChecks(options, built, response, shaped);
   }
   return shaped;
 }
@@ -2035,34 +2056,84 @@ export async function computeProgram(options: BuildOptions): Promise<ShapedResul
  *  checks run separately so they can't fail or change the lookup: a gate
  *  whose rules have no parameter value at a historical period fails the
  *  whole engine run. A warning that a gate counted none of the listed
- *  members is confirmed with one more run (confirmCountWarning). Null when
- *  the value counts through no gate, or when the checked run fails or gives
- *  different outputs. */
+ *  members is confirmed with one more run (confirmCountWarning). A lookup of
+ *  a gate itself reads member 1, so with more members listed that gate is
+ *  checked at each of them too. When that run fails, gives different outputs
+ *  or leaves a gate unanswered for some member, the value's own gates are
+ *  tried without the looked-up ones; if no run answers in full, the answers
+ *  that came back stay. A note names each gate and member without one. The
+ *  plain lookup when there is no gate to check or no run is usable. */
 async function lookupMemberChecks(
   options: BuildOptions,
   built: BuiltRequest,
   response: ExecutionResponse,
   shaped: ShapedResult
-): Promise<ShapedResult | null> {
+): Promise<ShapedResult> {
   const { program } = options;
   const trace: Record<string, DerivedTraceNode> = {};
   for (const result of response.results) Object.assign(trace, result.trace ?? {});
-  const counted = countedGates(program, trace, built.queried, memberGates(program));
-  if (counted.size === 0) return null;
-  try {
-    const checkedBuilt = buildRequest({ ...options, memberChecks: [...counted.keys()] });
-    const checked = shapeResult(program, checkedBuilt, await runCompiled(program.slug, checkedBuilt.request));
-    const values = (r: ShapedResult) => JSON.stringify(r.outputs.map((o) => [o.name, o.value]));
-    if (values(checked) === values(shaped)) {
-      const confirmed = await Promise.all((pendingCountWarnings.get(checkedBuilt) ?? []).map((w) => confirmCountWarning(options, w)));
-      for (const note of confirmed) if (note) checked.applied.notes.push(note);
-      return checked;
+  const gates = memberGates(program);
+  const counted = countedGates(program, trace, built.requested, gates);
+  const lookedUp = (options.members?.length ?? 0) > 1 ? gates.filter((g) => built.requested.includes(g)) : [];
+  // Narrower sets for when a run fails, so a looked-up gate that can't be
+  // checked never costs the checks the values count through. Each is a subset
+  // of the one before: the same size is the same set.
+  const attempts = [
+    gates.filter((g) => counted.has(g.name) || lookedUp.includes(g)),
+    gates.filter((g) => counted.has(g.name)),
+    gates.filter((g) => counted.has(g.name) && !built.requested.includes(g)),
+  ].filter((set, i, sets) => set.length > 0 && set.length !== sets[i - 1]?.length);
+  const strict = asksForGate(program, built.requested);
+  const members = (options.members ?? []).map((_, i) => i + 1);
+  const values = (r: ShapedResult) => JSON.stringify(r.outputs.map((o) => [o.name, o.value]));
+  /** The members a run gives no answer for `gate`. */
+  const unanswered = (result: ShapedResult, gate: CatalogOutput) =>
+    members.filter((member) => {
+      const entry = result.member_checks?.[member - 1];
+      const checks = entry?.same_as ? result.member_checks?.[entry.same_as - 1].checks : entry?.checks;
+      return !isAnswer(checks?.find((c) => c.name === gate.name)?.value);
+    });
+  /** Names the gates and members without an answer, of the run's own gates
+   *  and the looked-up ones it left out (member 1 has the looked-up value),
+   *  and keeps only the checks that came back. */
+  const settle = async (result: ShapedResult, attempt: CatalogOutput[], pending: PendingCountWarning[] = []) => {
+    const missing = new Map<CatalogOutput, number[]>();
+    for (const gate of strict ? new Set([...attempt, ...lookedUp]) : []) {
+      const without = attempt.includes(gate) ? unanswered(result, gate) : members.slice(1);
+      if (without.length > 0) missing.set(gate, without);
     }
-    console.error("[finbot] lookup member checks changed the outputs; kept the plain lookup:", program.slug, values(shaped), values(checked));
-  } catch (err) {
-    console.error("[finbot] lookup member checks failed; kept the plain lookup:", err, "program:", program.slug);
+    const confirmed = await Promise.all(pending.filter((w) => !missing.has(w.gate)).map((w) => confirmCountWarning(options, w)));
+    for (const note of confirmed) if (note) result.applied.notes.push(note);
+    for (const [gate, without] of missing) {
+      const value = lookedUp.includes(gate) ? `the ${gate.name} value is for the first listed person only: ` : "";
+      result.applied.notes.push(
+        `WARNING: ${value}${gate.name} has no answer for member ${without.join(", ")}. Say it could not be checked for them: that is not a failed check, and another person's value doesn't apply.`
+      );
+    }
+    if (missing.size > 0 && result.member_checks) {
+      const kept = result.member_checks.map((m) => (m.checks ? { ...m, checks: m.checks.filter((c) => isAnswer(c.value)) } : m));
+      result.member_checks = kept.filter((m) => (m.same_as ? kept[m.same_as - 1] : m).checks!.length > 0);
+    }
+    return result;
+  };
+  let partial: Parameters<typeof settle> | undefined;
+  for (const attempt of attempts) {
+    try {
+      const checkedBuilt = buildRequest({ ...options, memberChecks: attempt.map((g) => g.name) });
+      const checked = shapeResult(program, checkedBuilt, await runCompiled(program.slug, checkedBuilt.request));
+      if (values(checked) !== values(shaped)) {
+        console.error("[finbot] lookup member checks changed the outputs; dropped that run:", program.slug, values(shaped), values(checked));
+        continue;
+      }
+      const run: Parameters<typeof settle> = [checked, attempt, pendingCountWarnings.get(checkedBuilt)];
+      if (attempt.every((g) => unanswered(checked, g).length === 0)) return settle(...run);
+      console.error("[finbot] lookup member checks came back incomplete:", program.slug);
+      partial ??= run;
+    } catch (err) {
+      console.error("[finbot] lookup member checks failed; dropped that run:", err, "program:", program.slug);
+    }
   }
-  return null;
+  return partial ? settle(...partial) : settle(shaped, []);
 }
 
 /** A pending count warning's text, naming the members it would name whose
