@@ -37,11 +37,9 @@ const citesOnly = (ref: unknown, at?: string) => {
 // The comparison fields earlier rounds of this change emitted.
 const COMPARISON = /"(changed_outcome|earlier|changed_for_members|unchanged_for_members)"/;
 
-// AZ, CA and NY default member_is_us_citizen to true (a fixture default), so
-// a refugee there must say otherwise; FL's default is false.
-const REFUGEE: Facts = { member_is_refugee: true, member_is_us_citizen: false };
+const REFUGEE: Facts = { member_is_refugee: true };
 // A lawful permanent resident with none of the five-year-wait exceptions.
-const WAITING_LPR: Facts = { member_is_us_citizen: false, member_is_lawful_permanent_resident: true };
+const WAITING_LPR: Facts = { member_is_lawful_permanent_resident: true };
 // Review counterexamples to the removed comparison, kept as regressions.
 // Round 3: an adult parolee with 40 credited quarters who is not a permanent
 // resident and has not met the five-year period.
