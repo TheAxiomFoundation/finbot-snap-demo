@@ -24,6 +24,7 @@ import {
   NoMemberEntityError,
   UnitFactUnsetError,
   UnknownRelationError,
+  UnstatedCitizenshipError,
   computeProgram,
   defaultPeriodFor,
   labelFor,
@@ -111,6 +112,22 @@ function asToolError(err: unknown, program: CatalogProgram, requestedPeriod?: st
       hint: err.conflicts.length > 0
         ? "members[] and the count fact give two different household sizes. Retry with one: set the count fact to the number of members, or drop members[] if the count is deliberately different (e.g. household members outside the assistance unit). If the user's description gives two sizes, ask which applies."
         : "members[] cannot change this program's result. Drop members[] and put every fact in the top-level facts. If the household size matters, set the program's own count fact from describe_program (inputs_search \"count\" or \"size\") and retry.",
+    };
+  }
+  if (err instanceof UnstatedCitizenshipError) {
+    return {
+      error: err.message,
+      kind: err.kind,
+      slot: err.slot,
+      members: err.members,
+      hint:
+        `Use what the user said, or ask them; never assume. Then retry with ${err.slot} true or false (not a string) ` +
+        (err.synthesizedCount === null
+          ? "in the facts of each member named, or in the top-level facts if one answer holds for everyone listed."
+          : "in the top-level facts." +
+            (err.synthesizedCount > 1
+              ? ` This household is given only by its size, so top-level facts describe member 1 only: to state citizenship or status for the other ${err.synthesizedCount - 1}, give one members[] entry per person instead.`
+              : "")),
     };
   }
   if (err instanceof UnknownRelationError) {
