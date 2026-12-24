@@ -129,6 +129,13 @@ export function fact(value: FactScalar, dtype?: "bool" | "integer" | "decimal" |
   return { kind: "text", value };
 }
 
+/** Whether a stated true/false fact says yes, reading 1 and "true" as `fact`
+ *  does. "false" says no here, though `fact` sends any nonempty string as
+ *  true. */
+export function statesTrue(value: FactScalar): boolean {
+  return typeof value === "string" ? /^(true|1)$/i.test(value.trim()) : Boolean(value);
+}
+
 /** Build a half-open calendar-year interval for "YYYY". The engine has no
  *  first-class calendar-year period kind, so this uses a named custom period —
  *  verified equivalent for Year-period rules. */

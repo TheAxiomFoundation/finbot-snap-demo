@@ -28,6 +28,7 @@ import {
   monthInterval,
   readOutput,
   runCompiled,
+  statesTrue,
   yearInterval,
 } from "./engine";
 import {
@@ -484,15 +485,13 @@ export function memberCountSlotNames(program: CatalogProgram): string[] {
 const IMMIGRATION_STATUS_FACT =
   /citizen|national|alien|refugee|asylee|entrant|amerasian|immigra|lawful|parolee|compact|qualified_alien|qualifying_quarters|lawfully_residing/;
 const anyTrue = (facts: Facts, slots: ReadonlySet<string>) =>
-  Object.entries(facts).some(([name, value]) => value === true && slots.has(name));
+  Object.entries(facts).some(([name, value]) => slots.has(name) && statesTrue(value));
 /** Whether a member holds a noncitizen status and isn't stated to be a U.S.
- *  citizen. Their own facts outrank the top level's, except that a top-level
- *  member_is_us_citizen=true stands. Asked only where the member's record
- *  has no member_is_us_citizen yet. */
-function statesNoncitizen(own: Facts, topLevel: Facts): boolean {
-  if (topLevel.member_is_us_citizen === true || anyTrue(own, OWN_CITIZENSHIP_SLOTS)) return false;
+ *  citizen. Their own facts outrank those the top level shares with them. */
+function statesNoncitizen(own: Facts, shared: Facts): boolean {
+  if (anyTrue(own, OWN_CITIZENSHIP_SLOTS)) return false;
   if (anyTrue(own, NONCITIZEN_STATUS_SLOTS)) return true;
-  const effective = { ...topLevel, ...own };
+  const effective = { ...shared, ...own };
   return anyTrue(effective, NONCITIZEN_STATUS_SLOTS) && !anyTrue(effective, OWN_CITIZENSHIP_SLOTS);
 }
 /** Fact names about an SSN or TIN on the return. */
@@ -527,10 +526,11 @@ interface MemberAssumption {
   /** True when facts (a member's, or the top level's) already speak to
    *  this one; the assumption then stays off for that member. */
   stated: (facts: Facts) => boolean;
-  /** True when the facts (a member's own, then the top level's) say the
-   *  slot is false without setting it; it is then sent as false. Otherwise a
-   *  slot whose assumption stays off keeps its catalog default. */
-  statedFalse?: (own: Facts, topLevel: Facts) => boolean;
+  /** True when the facts recorded on a member (its own, and those the top
+   *  level shares with it) say the slot is false without setting it; it is
+   *  then sent as false. Otherwise a slot whose assumption stays off keeps
+   *  its catalog default. */
+  statedFalse?: (own: Facts, shared: Facts) => boolean;
   /** The member gate this fact feeds. When the compute checks that gate,
    *  the disclosure keeps only members where it holds — elsewhere the
    *  assumption changed nothing. Without one, a compute always discloses it. */
@@ -547,8 +547,7 @@ const MEMBER_ASSUMPTIONS: MemberAssumption[] = [
     slot: "member_is_us_citizen",
     value: true,
     applies: (program) => /-snap$/.test(program.slug),
-    stated: (facts) =>
-      Object.keys(facts).some((n) => IMMIGRATION_STATUS_FACT.test(n)) || anyTrue(facts, NONCITIZEN_STATUS_SLOTS),
+    stated: (facts) => Object.keys(facts).some((n) => IMMIGRATION_STATUS_FACT.test(n)),
     statedFalse: statesNoncitizen,
     why: "No citizenship or immigration status was stated, so these members are assumed to be U.S. citizens. Say so in Assumptions and invite the user to correct it.",
   },
@@ -758,16 +757,33 @@ export function buildRequest(options: BuildOptions): BuiltRequest {
   // are reported.
   const certifiedSlotNames = [...slotsByName.values()].filter((s) => !s.aux).map((s) => s.name);
   const memberSlotNames = new Set((program.member_entity ? program.inputs[program.member_entity] ?? [] : []).map((s) => s.name));
-  const keptOff = (name: string, value: FactScalar) =>
-    MEMBER_ASSUMPTIONS.filter((a) => a.applies(program) && memberSlotNames.has(a.slot) && a.stated({ [name]: value }));
+  // A lookup (outputsOverride) discloses an assumption only when a queried
+  // output's rule chain reads the slot (the catalog's read_by): every us-fiit
+  // lookup listed the SSN assumption, exemption_amount included, which never
+  // reads it. A slot without read_by stays disclosed. Computes keep every
+  // assumption here; shapeResult narrows them by the member gate.
+  const isDisclosed = (assumption: MemberAssumption, outputs: string[]) => {
+    if (!options.outputsOverride) return true;
+    const readers = program.inputs[program.member_entity ?? ""]?.find((s) => s.name === assumption.slot)?.read_by;
+    return !readers || outputs.some((name) => readers.includes(name));
+  };
+  const requested = [...(options.outputsOverride ?? []), ...(options.extraOutputs ?? [])].map((ref) => ref.split("#").pop()!);
+  const keptOff = (name: string, value: FactScalar, given: Facts) =>
+    MEMBER_ASSUMPTIONS.filter(
+      (a) =>
+        a.applies(program) &&
+        memberSlotNames.has(a.slot) &&
+        (a.stated({ [name]: value }) ||
+          (given[a.slot] === undefined && a.statedFalse?.({ [name]: value }, {}) && isDisclosed(a, requested)))
+    );
   const reachesMembers = (name: string) =>
     !options.members?.length || options.members.some((member) => !(name in (member.facts ?? {})));
   const auxPaths = new Map<string, string[]>();
   const guardPaths = new Map<string, { paths: string[]; assumptions: MemberAssumption[] }>();
-  const noteAux = (name: string, value: FactScalar, path: string) => {
+  const noteAux = (name: string, value: FactScalar, path: string, given: Facts) => {
     if (!slotsByName.get(name)?.aux) return;
     if (path === "facts" && memberSlotNames.has(name) && !reachesMembers(name)) return;
-    const assumptions = keptOff(name, value);
+    const assumptions = keptOff(name, value, given);
     if (assumptions.length > 0) {
       const entry = guardPaths.get(name) ?? { paths: [], assumptions };
       entry.paths.push(path);
@@ -777,9 +793,9 @@ export function buildRequest(options: BuildOptions): BuiltRequest {
     }
   };
   const located = (paths: string[]) => (paths.length === 1 && paths[0] === "facts" ? "" : ` (in ${paths.join(", ")})`);
-  for (const [name, value] of Object.entries(facts)) noteAux(name, value, "facts");
+  for (const [name, value] of Object.entries(facts)) noteAux(name, value, "facts", facts);
   for (const [index, member] of (options.members ?? []).entries()) {
-    for (const [name, value] of Object.entries(member.facts ?? {})) noteAux(name, value, `members[${index}].facts`);
+    for (const [name, value] of Object.entries(member.facts ?? {})) noteAux(name, value, `members[${index}].facts`, { ...facts, ...member.facts });
   }
   for (const [name, paths] of auxPaths) {
     const siblings = nearestNames(name, certifiedSlotNames, 3);
@@ -1018,16 +1034,17 @@ export function buildRequest(options: BuildOptions): BuiltRequest {
     );
     /** Sets the assumptions the member's facts don't speak to, and returns
      *  the slots of those they do: those slots count as stated. */
-    const applyAssumptions = (memberFacts: Facts, own: Facts, member: number): string[] => {
+    const applyAssumptions = (memberFacts: Facts, own: Facts, shared: Facts, member: number): string[] => {
       const effective = { ...facts, ...memberFacts };
       const spokenTo: string[] = [];
       for (const assumption of assumptions) {
+        if (memberFacts[assumption.slot] === undefined && assumption.statedFalse?.(own, shared)) {
+          memberFacts[assumption.slot] = false;
+          statedFalseMembers.set(assumption, [...(statedFalseMembers.get(assumption) ?? []), member]);
+          continue;
+        }
         if (assumption.stated(effective)) {
           spokenTo.push(assumption.slot);
-          if (memberFacts[assumption.slot] === undefined && assumption.statedFalse?.(own, facts)) {
-            memberFacts[assumption.slot] = false;
-            statedFalseMembers.set(assumption, [...(statedFalseMembers.get(assumption) ?? []), member]);
-          }
           continue;
         }
         memberFacts[assumption.slot] = assumption.value;
@@ -1053,7 +1070,7 @@ export function buildRequest(options: BuildOptions): BuiltRequest {
         }
       }
       const memberFacts: Facts = { ...base, ...(spec?.facts ?? {}) };
-      const spokenTo = applyAssumptions(memberFacts, spec?.facts ?? {}, i + 1);
+      const spokenTo = applyAssumptions(memberFacts, spec?.facts ?? {}, base, i + 1);
       for (const slot of memberSlots) {
         record(slot, memberEntity, memberId, memberFacts[slot.name]);
       }
@@ -1161,18 +1178,10 @@ export function buildRequest(options: BuildOptions): BuiltRequest {
   // Member-scope inputs for member queries: if a queried output lives on the
   // member entity, the first member instance already has its slots.
 
-  // A lookup (outputsOverride) discloses an assumption only when a queried
-  // output's rule chain reads the slot (the catalog's read_by): every us-fiit
-  // lookup listed the SSN assumption, exemption_amount included, which never
-  // reads it. A slot without read_by stays disclosed. Computes keep every
-  // assumption here; shapeResult narrows them by the member gate.
-  const isDisclosed = ([assumption]: [MemberAssumption, number[]]) => {
-    if (!options.outputsOverride) return true;
-    const readers = program.inputs[memberEntity ?? ""]?.find((s) => s.name === assumption.slot)?.read_by;
-    return !readers || queried.some((o) => readers.includes(o.name));
-  };
-  const disclosedAssumptions = [...assumedMembers].filter(isDisclosed);
-  for (const [assumption, members] of [...statedFalseMembers].filter(isDisclosed)) {
+  const queriedNames = queried.map((o) => o.name);
+  const disclosedAssumptions = [...assumedMembers].filter(([a]) => isDisclosed(a, queriedNames));
+  for (const [assumption, members] of statedFalseMembers) {
+    if (!isDisclosed(assumption, queriedNames)) continue;
     notes.push(
       `Set ${assumption.slot}=false for member(s) ${members.join(", ")}: a noncitizen immigration status was stated for them and member_is_us_citizen was not. Disclose this in Assumptions and invite the user to correct it.`
     );
