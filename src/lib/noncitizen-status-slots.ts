@@ -114,8 +114,9 @@ export const NONCITIZEN_STATUS_SLOTS: ReadonlySet<string> = new Set([
 ]);
 
 /** Slots other than member_is_us_citizen, in any SNAP program, that when true
- *  say the person is a U.S. citizen or became one. */
-export const OWN_CITIZENSHIP_SLOTS: ReadonlySet<string> = new Set([
+ *  say the person is or became a U.S. citizen, or (Colorado, whose national
+ *  slot doesn't feed the answer) is a noncitizen national. */
+export const CITIZEN_OR_NATIONAL_SLOTS: ReadonlySet<string> = new Set([
   "alien_has_become_citizen",
   "certificate_of_citizenship_n_560_or_n_561",
   "certificate_of_citizenship_or_naturalization_issued_by_uscis",
@@ -126,6 +127,7 @@ export const OWN_CITIZENSHIP_SLOTS: ReadonlySet<string> = new Set([
   "person_is_citizen_of_united_states",
   "person_is_citizen_or_national_of_united_states",
   "person_is_naturalized_us_citizen",
+  "person_is_noncitizen_national",
   "person_is_united_states_citizen",
   "person_is_us_citizen",
   "signed_statement_declares_member_is_us_citizen_under_penalty_of_perjury",

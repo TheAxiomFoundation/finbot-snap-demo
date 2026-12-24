@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { engineAvailable, numericOutput } from "../../scripts/snap-scenarios";
 import { getCatalog, getProgram, type CatalogProgram } from "./catalog";
-import { NONCITIZEN_STATUS_SLOTS, OWN_CITIZENSHIP_SLOTS } from "./noncitizen-status-slots";
+import { CITIZEN_OR_NATIONAL_SLOTS, NONCITIZEN_STATUS_SLOTS } from "./noncitizen-status-slots";
 import { buildRequest, computeProgram, type BuildOptions, type Facts } from "./request-builder";
 
 // Four SNAP programs (AZ, CA, CO, NY) default member_is_us_citizen to true.
@@ -42,7 +42,7 @@ describe("a stated noncitizen status without a stated citizenship", () => {
     for (const name of NONCITIZEN_STATUS_SLOTS) {
       expect(isBool(NAME_MATCH.test(name) ? defaultsTrue : snapPrograms, name), name).toBe(true);
     }
-    for (const name of OWN_CITIZENSHIP_SLOTS) expect(isBool(snapPrograms, name), name).toBe(true);
+    for (const name of CITIZEN_OR_NATIONAL_SLOTS) expect(isBool(snapPrograms, name), name).toBe(true);
   });
 
   for (const program of snapPrograms) {
@@ -110,7 +110,7 @@ describe("a stated noncitizen status without a stated citizenship", () => {
       "person_has_short_term_visa",
       "person_temporarily_admitted_to_united_states",
       "student_entered_us_temporarily_with_no_intention_of_abandoning_foreign_residence",
-      ...OWN_CITIZENSHIP_SLOTS,
+      ...CITIZEN_OR_NATIONAL_SLOTS,
     ]) {
       const having = snapPrograms.filter((p) => personSlots(p).some((s) => s.name === name));
       expect(having.length, name).toBeGreaterThan(0);
@@ -185,15 +185,16 @@ describe("a stated noncitizen status without a stated citizenship", () => {
       expect(sent(build(slug, { person_is_us_citizen: true }, [{ member_is_refugee: true }])), slug).toEqual([false, false]);
     }
     const refugee = { member_is_refugee: true };
-    expect([...OWN_CITIZENSHIP_SLOTS]).toEqual(expect.arrayContaining([
+    expect([...CITIZEN_OR_NATIONAL_SLOTS]).toEqual(expect.arrayContaining([
       "person_is_us_citizen", // AL, MA, NC, SC
       "person_is_united_states_citizen", // CO
+      "person_is_noncitizen_national", // CO
       "person_is_citizen_of_united_states", // SC
       "person_is_naturalized_us_citizen", // NC
       "certificate_of_naturalization_n_550_or_n_570", // NC
       "sponsored_alien_has_gained_united_states_citizenship", // every program
     ]));
-    for (const name of OWN_CITIZENSHIP_SLOTS) {
+    for (const name of CITIZEN_OR_NATIONAL_SLOTS) {
       for (const program of snapPrograms.filter((p) => personSlots(p).some((s) => s.name === name))) {
         const { slug } = program;
         const kept = catalogDefault(program);
@@ -212,11 +213,27 @@ describe("a stated noncitizen status without a stated citizenship", () => {
       build("us-nc-snap", {}, [{ granted_political_asylum: true }], { outputsOverride: [output] }).applied.notes.join("\n");
     const allotment = lookup("snap_regular_month_allotment");
     expect(allotment).toContain(`Set ${CITIZEN}=false`);
-    expect(allotment).toContain(`kept the app from assuming ${CITIZEN}=true`);
+    expect(allotment).not.toContain("targets an auxiliary slot");
     expect(lookup("snap_gross_income_limit_130_percent_fpl_48_states_dc")).not.toContain(CITIZEN);
-    // Beside a stated citizenship the status changed nothing.
-    const cited = build("us-nc-snap", {}, [{ granted_political_asylum: true, [CITIZEN]: true }]).applied.notes;
-    expect(cited.filter((n) => n.includes("granted_political_asylum"))).toEqual([expect.stringContaining("targets an auxiliary slot")]);
+  });
+
+  it("calls a status ignored exactly when it changed nothing", () => {
+    const limit = "snap_gross_income_limit_130_percent_fpl_48_states_dc";
+    const asylum = { granted_political_asylum: true };
+    const naturalized = { certificate_of_naturalization_n_550_or_n_570: true };
+    const cases: Array<[Built, boolean]> = [
+      [build("us-nc-snap", {}, [asylum]), false],
+      [build("us-nc-snap", {}, [{ ...asylum, ...naturalized }]), true],
+      [build("us-nc-snap", asylum, [{ [CITIZEN]: true }, { [CITIZEN]: true }]), true],
+      [build("us-nc-snap", {}, [{ ...asylum, [CITIZEN]: true }, { member_is_refugee: true }]), true],
+      [build("us-nc-snap", {}, [asylum], { outputsOverride: [limit] }), true],
+      [build("us-nc-snap", {}, [asylum], { outputsOverride: [limit], memberChecks: ["snap_member_eligible"] }), false],
+    ];
+    for (const [built, ignored] of cases) {
+      const about = built.applied.notes.filter((n) => n.includes("granted_political_asylum"));
+      expect(about).toEqual(ignored ? [expect.stringContaining("targets an auxiliary slot")] : []);
+    }
+    expect(citizenNotes(cases[5][0])).toHaveLength(1);
   });
 
   // Children of sponsored noncitizens, nationals, denials, household-level
@@ -249,7 +266,7 @@ describe.skipIf(!hasEngine)("real-engine SNAP answers", () => {
     ["us-co-snap", { member_is_refugee: true }, 0],
     ["us-ny-snap", { member_is_refugee: true }, 0],
     ["us-ny-snap", { member_is_child_of_sponsored_alien: true }, 298],
-    ["us-co-snap", { person_is_noncitizen_national: true }, 298],
+    ["us-co-snap", { person_is_noncitizen_national: true, person_is_non_citizen: true }, 298],
     ["us-ca-snap", { alien_status_documentation_missing_or_unwilling: false }, 298],
     ["us-co-snap", { sponsored_noncitizen_household: true }, 298],
     ["us-ny-snap", { member_is_refugee: false }, 298],
