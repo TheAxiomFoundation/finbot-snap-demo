@@ -13,12 +13,16 @@
  *   - forbidden content (invented benefit amounts for uncovered programs).
  *
  * Requires a running app (bun run dev) with OPENAI_API_KEY set.
- *   FINBOT_EVAL_URL=http://localhost:3947 bun run eval:llm
+ *   bun run eval:llm
+ * For another port or host, give the address with the app's base path:
+ *   FINBOT_EVAL_URL=http://localhost:3947/gallery/chatbot bun run eval:llm
  *
  * The model is nondeterministic — treat this as an eval harness, not CI.
  */
 
-const BASE = process.env.FINBOT_EVAL_URL ?? "http://localhost:3947";
+import { evalBaseUrl } from "./eval-url";
+
+const BASE = evalBaseUrl(process.env.FINBOT_EVAL_URL);
 
 interface EvalCase {
   name: string;

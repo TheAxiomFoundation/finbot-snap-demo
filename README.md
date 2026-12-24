@@ -89,6 +89,8 @@ bun run test:oracle         # engine vs frozen PolicyEngine values on identical 
 bun run eval:llm            # end-to-end LLM answers vs engine/oracle ground truth (needs dev server + OPENAI_API_KEY)
 ```
 
+`eval:llm` calls the `bun run dev` server at `http://localhost:3000/gallery/chatbot`. For another port or host, set `FINBOT_EVAL_URL` to the full address, including `/gallery/chatbot`.
+
 `test:oracle` compares the request-builder path against PolicyEngine (`policyengine-us`) on identical households — SNAP in NY/CO/CA/AZ and federal income tax/CTC — with the PolicyEngine side frozen in `scripts/oracle-cases.json` (PolicyEngine-US 1.774.5, period July 2026, frozen Oct 20, 2026; refresh via `python3 scripts/oracle-pe.py --update`). Population-scale Axiom↔PolicyEngine agreement is tracked separately in [axiom-oracles](https://github.com/TheAxiomFoundation/axiom-oracles).
 
 ## Deployment
