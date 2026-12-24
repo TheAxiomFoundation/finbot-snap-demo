@@ -328,8 +328,9 @@ export interface BuiltRequest {
   request: ExecutionRequest;
   queried: CatalogOutput[];
   /** The outputs among `queried` that the caller asked for or the program
-   *  always returns. One that is a member gate is in memberCheckNames too:
-   *  it reports as an output, for member 1, and in the member checks. */
+   *  always returns. Each reports as an output; a member gate among them
+   *  reads member 1 there, and is in memberCheckNames too when this request
+   *  checks it at the members. */
   requested: CatalogOutput[];
   /** Member-gate judgments queried at every checked member instance. */
   memberCheckNames: Set<string>;
@@ -1850,9 +1851,10 @@ export function shapeResult(
 
   // An assumption tied to a member gate changed nothing where that gate
   // fails anyway (a 40-year-old's senior-deduction check), so disclose it
-  // only where the gate holds. Members whose gate wasn't checked (a lookup
-  // with no members list, synthesized members past the first) stay
-  // disclosed; a lookup already dropped assumptions its output doesn't read.
+  // only where the gate holds. Members whose gate wasn't checked stay
+  // disclosed (a lookup with no members list, a one-member lookup of the gate
+  // itself, one whose checked run failed, synthesized members past the
+  // first); a lookup already dropped assumptions its output doesn't read.
   if (built.applied.assumed_facts) {
     const disclosed = built.applied.assumed_facts
       .map((assumed) => {
@@ -2001,9 +2003,11 @@ export async function computeProgram(options: BuildOptions): Promise<ShapedResul
  *  whole engine run. A warning that a gate counted none of the listed
  *  members is confirmed with one more run (confirmCountWarning). A lookup of
  *  a gate itself reads member 1, so with more members listed that gate is
- *  checked at each of them too. Null when there is no gate to check, or when
- *  the checked run fails or gives different outputs; a note then says a
- *  looked-up gate's value covers member 1 only. */
+ *  checked at each of them too. A run that fails, gives different outputs or
+ *  lacks a looked-up gate's judgment for some member is dropped and the
+ *  value's own gates are tried without the looked-up ones; a note says which
+ *  looked-up gates cover member 1 only. Null when there is no gate to check
+ *  or no run succeeds. */
 async function lookupMemberChecks(
   options: BuildOptions,
   built: BuiltRequest,
@@ -2016,26 +2020,46 @@ async function lookupMemberChecks(
   const gates = memberGates(program);
   const counted = countedGates(program, trace, built.requested, gates);
   const lookedUp = (options.members?.length ?? 0) > 1 ? gates.filter((g) => built.requested.includes(g)) : [];
-  const memberChecks = gates.filter((g) => counted.has(g.name) || lookedUp.includes(g)).map((g) => g.name);
-  if (memberChecks.length === 0) return null;
-  try {
-    const checkedBuilt = buildRequest({ ...options, memberChecks });
-    const checked = shapeResult(program, checkedBuilt, await runCompiled(program.slug, checkedBuilt.request));
-    const values = (r: ShapedResult) => JSON.stringify(r.outputs.map((o) => [o.name, o.value]));
-    if (values(checked) === values(shaped)) {
+  // Narrower sets for when a run fails, so a looked-up gate that can't be
+  // checked never costs the checks the values count through. Each is a subset
+  // of the one before: the same size is the same set.
+  const attempts = [
+    gates.filter((g) => counted.has(g.name) || lookedUp.includes(g)),
+    gates.filter((g) => counted.has(g.name)),
+    gates.filter((g) => counted.has(g.name) && !built.requested.includes(g)),
+  ].filter((set, i, sets) => set.length > 0 && set.length !== sets[i - 1]?.length);
+  const warnUnchecked = (result: ShapedResult, checkedGates: CatalogOutput[]) => {
+    for (const gate of lookedUp.filter((g) => !checkedGates.includes(g))) {
+      result.applied.notes.push(
+        `WARNING: the ${gate.name} value is for the first listed person only. The other listed people could not be checked, so say so and don't apply this value to them.`
+      );
+    }
+  };
+  const values = (r: ShapedResult) => JSON.stringify(r.outputs.map((o) => [o.name, o.value]));
+  for (const attempt of attempts) {
+    try {
+      const checkedBuilt = buildRequest({ ...options, memberChecks: attempt.map((g) => g.name) });
+      const checked = shapeResult(program, checkedBuilt, await runCompiled(program.slug, checkedBuilt.request));
+      if (values(checked) !== values(shaped)) {
+        console.error("[finbot] lookup member checks changed the outputs; dropped that run:", program.slug, values(shaped), values(checked));
+        continue;
+      }
+      const missing = lookedUp.filter((g) =>
+        checked.member_checks?.some((m) => m.checks?.some((c) => c.name === g.name && c.value === null))
+      );
+      if (missing.length > 0) {
+        console.error("[finbot] lookup member checks came back incomplete:", program.slug, missing.map((g) => g.name));
+        continue;
+      }
       const confirmed = await Promise.all((pendingCountWarnings.get(checkedBuilt) ?? []).map((w) => confirmCountWarning(options, w)));
       for (const note of confirmed) if (note) checked.applied.notes.push(note);
+      warnUnchecked(checked, attempt);
       return checked;
+    } catch (err) {
+      console.error("[finbot] lookup member checks failed; dropped that run:", err, "program:", program.slug);
     }
-    console.error("[finbot] lookup member checks changed the outputs; kept the plain lookup:", program.slug, values(shaped), values(checked));
-  } catch (err) {
-    console.error("[finbot] lookup member checks failed; kept the plain lookup:", err, "program:", program.slug);
   }
-  for (const gate of lookedUp) {
-    shaped.applied.notes.push(
-      `WARNING: the ${gate.name} value is for the first listed person only. The other listed people could not be checked, so say so and don't apply this value to them.`
-    );
-  }
+  warnUnchecked(shaped, []);
   return null;
 }
 

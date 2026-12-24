@@ -74,6 +74,48 @@ function cannedEngine(program: CatalogProgram, failing = "person:2", fails = [GA
   }));
 }
 
+const fiit = getProgram("us-fiit")!;
+const CHILD_GATE = "eitc_qualifying_child";
+const SENIOR_GATE = "senior_deduction_qualified_individual";
+/** A lookup of a value that counts members through CHILD_GATE, plus gates. */
+const countAnd = (...gates: string[]): BuildOptions => ({
+  program: fiit,
+  period: "2026",
+  members: [{ facts: { is_taxpayer: true, age: 40 } }, { facts: { age: 8 } }],
+  outputsOverride: ["eitc_child_count", ...gates],
+});
+
+type Request = Parameters<typeof engine.runCompiled>[1];
+/** Each person's queried output names in a request, sorted. */
+const askedOf = (program: CatalogProgram, request: Request) =>
+  Object.fromEntries(
+    request.queries.map((q) => [q.entity_id, q.outputs.map((id) => program.outputs.find((o) => queryKey(o) === id)!.name).sort()])
+  );
+const COUNTS = { eitc_child_count: CHILD_GATE, senior_deduction: SENIOR_GATE };
+/** The canned engine, with each of COUNTS reading its gate, throwing on any
+ *  request that asks for one of `failing` gates at person 2. */
+function cannedCount(...failing: string[]) {
+  cannedEngine(fiit, "person:1", [CHILD_GATE]);
+  const canned = runCompiled.getMockImplementation()!;
+  const keyOf = (name: string) => queryKey(fiit.outputs.find((o) => o.name === name)!);
+  runCompiled.mockImplementation(async (slug, request) => {
+    if (askedOf(fiit, request)["person:2"]?.some((name) => failing.includes(name))) throw new Error("no value for key `0`");
+    const response = await canned(slug, request);
+    for (const result of response.results) {
+      for (const [name, gate] of Object.entries(COUNTS)) {
+        const id = keyOf(name);
+        if (!result.outputs?.[id]) continue;
+        result.trace = { ...result.trace, [id]: { kind: "scalar", name, id, value: { kind: "integer", value: 1 }, dependencies: [keyOf(gate)] } };
+      }
+    }
+    return response;
+  });
+}
+const firstPersonNotes = (result: Awaited<ReturnType<typeof computeProgram>>) =>
+  result.applied.notes.filter((n) => n.includes("first listed person only"));
+const checksOf = (result: Awaited<ReturnType<typeof computeProgram>>) =>
+  result.member_checks?.map((m) => m.checks?.map((c) => [c.name, c.value]));
+
 describe("queries for a member gate that is also a requested output", () => {
   it("cover every listed member once", () => {
     expect(queriedFor(mixed(fl))).toEqual(["person:1", "person:2"]);
@@ -165,7 +207,6 @@ describe("results for a member gate that is also a requested output, canned resp
   it("an assumption tied to the gate is disclosed only where the gate holds", async () => {
     // The taxpayer isn't a qualifying child, so the child-TIN assumption
     // changed nothing for them.
-    const fiit = getProgram("us-fiit")!;
     const gate = "eitc_qualifying_child";
     cannedEngine(fiit, "person:1", [gate]);
     const family: BuildOptions = { program: fiit, period: "2026", members: [{ facts: { is_taxpayer: true, age: 40 } }, { facts: { age: 8 } }] };
@@ -187,6 +228,86 @@ describe("results for a member gate that is also a requested output, canned resp
   });
 });
 
+describe("the second request of a lookup with member gates, canned response", () => {
+  it("asks only for the looked-up gate, at every listed member", async () => {
+    cannedEngine(az);
+    await computeProgram(mixed(az, { outputsOverride: [CITIZENSHIP] }));
+    expect(runCompiled.mock.calls.map(([, request]) => askedOf(az, request))).toEqual([
+      { "person:1": [CITIZENSHIP] },
+      { "person:1": [CITIZENSHIP], "person:2": [CITIZENSHIP] },
+    ]);
+  });
+
+  it("asks for the gate a value counts through and the looked-up gate, and no other", async () => {
+    cannedCount();
+    const plain = await computeProgram(countAnd());
+    const both = await computeProgram(countAnd(SENIOR_GATE));
+    const asked = runCompiled.mock.calls.map(([, request]) => askedOf(fiit, request));
+    expect(asked).toEqual([
+      { "taxunit:1": ["eitc_child_count"] },
+      { "taxunit:1": ["eitc_child_count"], "person:1": [CHILD_GATE], "person:2": [CHILD_GATE] },
+      { "taxunit:1": ["eitc_child_count"], "person:1": [SENIOR_GATE] },
+      { "taxunit:1": ["eitc_child_count"], "person:1": [CHILD_GATE, SENIOR_GATE], "person:2": [CHILD_GATE, SENIOR_GATE] },
+    ]);
+    expect(checksOf(plain)).toEqual([[[CHILD_GATE, "not_holds"]], [[CHILD_GATE, "holds"]]]);
+    expect(firstPersonNotes(both)).toEqual([]);
+  });
+
+  it("keeps the counted gate's checks when the looked-up gate can't be checked", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    cannedCount(SENIOR_GATE);
+    const plain = await computeProgram(countAnd());
+    for (const gates of [[SENIOR_GATE], [SENIOR_GATE, CHILD_GATE]]) {
+      const result = await computeProgram(countAnd(...gates));
+      expect(result.member_checks, gates.join()).toEqual(plain.member_checks);
+      expect(output(result, SENIOR_GATE)).toBe("holds");
+      expect(firstPersonNotes(result)).toEqual([expect.stringContaining(SENIOR_GATE)]);
+    }
+  });
+
+  it("keeps another counted gate's checks when a looked-up gate that is counted too can't be checked", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    cannedCount(CHILD_GATE);
+    const result = await computeProgram(countAnd("senior_deduction", CHILD_GATE));
+    expect(checksOf(result)).toEqual([[[SENIOR_GATE, "holds"]], undefined]);
+    expect(firstPersonNotes(result)).toEqual([expect.stringContaining(CHILD_GATE)]);
+    // The lookup, both gates, then the senior gate: no set is run twice.
+    expect(runCompiled).toHaveBeenCalledTimes(3);
+  });
+
+  it("falls back to the plain lookup, naming each looked-up gate, when no run succeeds", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    cannedCount(SENIOR_GATE, CHILD_GATE);
+    const result = await computeProgram(countAnd(SENIOR_GATE, CHILD_GATE));
+    expect(result.member_checks).toBeUndefined();
+    expect(firstPersonNotes(result)).toEqual([expect.stringContaining(SENIOR_GATE), expect.stringContaining(CHILD_GATE)]);
+    expect(firstPersonNotes(await computeProgram(countAnd()))).toEqual([]);
+  });
+
+  it("drops a run that changes a looked-up value or lacks a member's judgment", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const key = queryKey(fl.outputs.find((o) => o.name === GATE)!);
+    const breaks: Array<(response: engine.ExecutionResponse) => void> = [
+      (r) => (r.results = r.results.filter((x) => x.entity_id !== "person:2")),
+      (r) => delete r.results.find((x) => x.entity_id === "person:2")!.outputs[key],
+      (r) => (r.results.find((x) => x.entity_id === "person:1")!.outputs[key] = { kind: "judgment", name: GATE, id: key, outcome: "not_holds" }),
+    ];
+    for (const breakIt of breaks) {
+      cannedEngine(fl);
+      const canned = runCompiled.getMockImplementation()!;
+      runCompiled.mockImplementationOnce(canned).mockImplementationOnce(async (slug, request) => {
+        const response = await canned(slug, request);
+        breakIt(response);
+        return response;
+      });
+      const result = await computeProgram(mixed(fl, { outputsOverride: [GATE] }));
+      expect(output(result, GATE)).toBe("holds");
+      expect(result.member_checks).toBeUndefined();
+      expect(firstPersonNotes(result)).toHaveLength(1);
+    }
+  });
+});
+
 describe.skipIf(!hasEngine)("real-engine Florida SNAP, a citizen and a person with no eligible status", () => {
   it("gives the same per-person results with and without the extra output, and on a lookup", async () => {
     const plain = await computeProgram(mixed(fl));
@@ -198,5 +319,14 @@ describe.skipIf(!hasEngine)("real-engine Florida SNAP, a citizen and a person wi
     expect(lookup.member_checks).toEqual(plain.member_checks);
     expect(output(asked, GATE)).toBe("holds");
     expect(output(lookup, GATE)).toBe("holds");
+  }, 60_000);
+
+  it("notes that the others weren't checked where a work rule has no value yet (2025-01)", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { members } = mixed(fl);
+    const result = await computeProgram({ program: fl, period: "2025-01", members: [...members!].reverse(), outputsOverride: [GATE] });
+    expect(output(result, GATE)).toBe("not_holds");
+    expect(result.member_checks).toBeUndefined();
+    expect(firstPersonNotes(result)).toHaveLength(1);
   }, 60_000);
 });
