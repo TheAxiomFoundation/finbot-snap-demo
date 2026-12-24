@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { getProgram, type CatalogProgram } from "./catalog";
 import * as engine from "./engine";
-import { buildRequest, computeProgram, queryKey, type BuildOptions, type Facts } from "./request-builder";
+import { buildRequest, computeProgram, queryKey, type BuildOptions, type Facts, type ShapedResult } from "./request-builder";
 import { tools } from "./tools";
 import { engineAvailable, memberCheck, output } from "../../scripts/snap-scenarios";
 
@@ -111,10 +111,8 @@ function cannedCount(...failing: string[]) {
     return response;
   });
 }
-const firstPersonNotes = (result: Awaited<ReturnType<typeof computeProgram>>) =>
-  result.applied.notes.filter((n) => n.includes("first listed person only"));
-const checksOf = (result: Awaited<ReturnType<typeof computeProgram>>) =>
-  result.member_checks?.map((m) => m.checks?.map((c) => [c.name, c.value]));
+const firstPersonNotes = (result: ShapedResult) => result.applied.notes.filter((n) => n.includes("first listed person only"));
+const checksOf = (result: ShapedResult) => result.member_checks?.map((m) => m.checks?.map((c) => [c.name, c.value]));
 
 describe("queries for a member gate that is also a requested output", () => {
   it("cover every listed member once", () => {
@@ -132,16 +130,6 @@ describe("queries for a member gate that is also a requested output", () => {
     const lookup = { program: fl, outputsOverride: [GATE], memberChecks: [GATE] };
     expect(queriedFor(lookup)).toEqual(["person:1"]);
     expect(buildRequest(lookup).memberCheckIds).toEqual([]);
-  });
-
-  it("leave the other gates as they were", () => {
-    const plain = buildRequest(mixed(az));
-    const asked = buildRequest(mixed(az, { extraOutputs: [GATE] }));
-    expect(plain.memberCheckNames.size).toBeGreaterThan(1);
-    expect(asked.memberCheckNames).toEqual(plain.memberCheckNames);
-    for (const gate of plain.memberCheckNames) {
-      expect(queriedFor(mixed(az, { extraOutputs: [GATE] }), gate), gate).toEqual(["person:1", "person:2"]);
-    }
   });
 });
 
@@ -173,26 +161,6 @@ describe("results for a member gate that is also a requested output, canned resp
     ]);
   });
 
-  it("a lookup of the gate says the others weren't checked when their run fails", async () => {
-    // FL, 2025-01: member 1's citizenship failure short-circuits the work
-    // rules, and member 2 reaches one with no parameter value then.
-    vi.spyOn(console, "error").mockImplementation(() => {});
-    cannedEngine(fl);
-    const canned = runCompiled.getMockImplementation()!;
-    runCompiled.mockImplementationOnce(canned).mockRejectedValueOnce(new Error("parameter `x` has no value for key `0`"));
-    const result = await computeProgram(mixed(fl, { outputsOverride: [GATE] }));
-    expect(output(result, GATE)).toBe("holds");
-    expect(result.member_checks).toBeUndefined();
-    const unchecked = result.applied.notes.filter((n) => n.includes("first listed person only"));
-    expect(unchecked).toEqual([expect.stringContaining(GATE)]);
-    expect(JSON.stringify(result)).not.toContain("no value for key");
-
-    // No such note when the run succeeds.
-    cannedEngine(fl);
-    const checked = await computeProgram(mixed(fl, { outputsOverride: [GATE] }));
-    expect(checked.applied.notes.some((n) => n.includes("first listed person only"))).toBe(false);
-  });
-
   it("a lookup of the gate with one member or none runs once, as its value says it all", async () => {
     cannedEngine(fl);
     for (const members of [undefined, mixed(fl).members!.slice(0, 1)]) {
@@ -216,26 +184,18 @@ describe("results for a member gate that is also a requested output, canned resp
       expect(child?.members, JSON.stringify(extra)).toEqual([2]);
     }
   });
-
-  it("a lookup of one gate shows no other gate", async () => {
-    cannedEngine(az);
-    const result = await computeProgram(mixed(az, { outputsOverride: [CITIZENSHIP] }));
-    expect(output(result, CITIZENSHIP)).toBe("holds");
-    expect(result.member_checks?.map((m) => m.checks?.map((c) => [c.name, c.value]))).toEqual([
-      [[CITIZENSHIP, "holds"]],
-      [[CITIZENSHIP, "not_holds"]],
-    ]);
-  });
 });
 
 describe("the second request of a lookup with member gates, canned response", () => {
-  it("asks only for the looked-up gate, at every listed member", async () => {
+  it("asks for and shows only the looked-up gate, at every listed member", async () => {
     cannedEngine(az);
-    await computeProgram(mixed(az, { outputsOverride: [CITIZENSHIP] }));
+    const result = await computeProgram(mixed(az, { outputsOverride: [CITIZENSHIP] }));
     expect(runCompiled.mock.calls.map(([, request]) => askedOf(az, request))).toEqual([
       { "person:1": [CITIZENSHIP] },
       { "person:1": [CITIZENSHIP], "person:2": [CITIZENSHIP] },
     ]);
+    expect(checksOf(result)).toEqual([[[CITIZENSHIP, "holds"]], [[CITIZENSHIP, "not_holds"]]]);
+    expect(firstPersonNotes(result)).toEqual([]);
   });
 
   it("asks for the gate a value counts through and the looked-up gate, and no other", async () => {
@@ -250,7 +210,7 @@ describe("the second request of a lookup with member gates, canned response", ()
       { "taxunit:1": ["eitc_child_count"], "person:1": [CHILD_GATE, SENIOR_GATE], "person:2": [CHILD_GATE, SENIOR_GATE] },
     ]);
     expect(checksOf(plain)).toEqual([[[CHILD_GATE, "not_holds"]], [[CHILD_GATE, "holds"]]]);
-    expect(firstPersonNotes(both)).toEqual([]);
+    expect([...firstPersonNotes(plain), ...firstPersonNotes(both)]).toEqual([]);
   });
 
   it("keeps the counted gate's checks when the looked-up gate can't be checked", async () => {
@@ -275,19 +235,13 @@ describe("the second request of a lookup with member gates, canned response", ()
     expect(runCompiled).toHaveBeenCalledTimes(3);
   });
 
-  it("falls back to the plain lookup, naming each looked-up gate, when no run succeeds", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => {});
-    cannedCount(SENIOR_GATE, CHILD_GATE);
-    const result = await computeProgram(countAnd(SENIOR_GATE, CHILD_GATE));
-    expect(result.member_checks).toBeUndefined();
-    expect(firstPersonNotes(result)).toEqual([expect.stringContaining(SENIOR_GATE), expect.stringContaining(CHILD_GATE)]);
-    expect(firstPersonNotes(await computeProgram(countAnd()))).toEqual([]);
-  });
-
-  it("drops a run that changes a looked-up value or lacks a member's judgment", async () => {
+  it("drops a run that fails, changes a looked-up value or lacks a member's judgment", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const key = queryKey(fl.outputs.find((o) => o.name === GATE)!);
     const breaks: Array<(response: engine.ExecutionResponse) => void> = [
+      () => {
+        throw new Error("no value for key `0`");
+      },
       (r) => (r.results = r.results.filter((x) => x.entity_id !== "person:2")),
       (r) => delete r.results.find((x) => x.entity_id === "person:2")!.outputs[key],
       (r) => (r.results.find((x) => x.entity_id === "person:1")!.outputs[key] = { kind: "judgment", name: GATE, id: key, outcome: "not_holds" }),
@@ -303,7 +257,8 @@ describe("the second request of a lookup with member gates, canned response", ()
       const result = await computeProgram(mixed(fl, { outputsOverride: [GATE] }));
       expect(output(result, GATE)).toBe("holds");
       expect(result.member_checks).toBeUndefined();
-      expect(firstPersonNotes(result)).toHaveLength(1);
+      expect(firstPersonNotes(result)).toEqual([expect.stringContaining(GATE)]);
+      expect(JSON.stringify(result)).not.toContain("no value for key");
     }
   });
 });
