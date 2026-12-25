@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { engineAvailable, numericOutput } from "../../scripts/snap-scenarios";
 import { getCatalog, getProgram } from "./catalog";
 import { buildSystemPrompt } from "./prompts";
-import { buildRequest, computeProgram, NotBooleanInputError, UnstatedCitizenshipError, type BuildOptions, type Facts } from "./request-builder";
+import { buildRequest, computeProgram, NotBooleanInputError, shownValue, UnstatedCitizenshipError, type BuildOptions, type Facts } from "./request-builder";
 import { createTools } from "./tools";
 
 // A fact about immigration status turned the citizen assumption off and left
@@ -70,6 +70,8 @@ describe("a fact about citizenship or immigration without a stated citizenship",
     ["us-co-snap", { person_is_noncitizen_national: true, person_is_non_citizen: true }],
     ["us-ny-snap", { member_is_child_of_sponsored_alien: true }],
     ["us-ny-snap", { member_qualifying_quarters: 40 }],
+    ["us-ny-snap", { member_qualifying_quarters: "40" }],
+    ["us-ny-snap", { member_qualifying_quarters: -1 }],
     ["us-nc-snap", { person_is_naturalized_us_citizen: true }],
     ["us-nc-snap", { certificate_of_naturalization_n_550_or_n_570: true, member_is_refugee: true }],
     ["us-co-snap", { sponsored_noncitizen_household: true }],
@@ -80,7 +82,7 @@ describe("a fact about citizenship or immigration without a stated citizenship",
   it("raises no question for a false or zero value, or a stated citizenship", () => {
     for (const program of snap) {
       const byDefault = program.inputs.Person.find((s) => s.name === CITIZEN)!.default;
-      for (const facts of [{ member_is_refugee: false }, { member_qualifying_quarters: 0 }] as Facts[]) {
+      for (const facts of [{ member_is_refugee: false }, { member_qualifying_quarters: 0 }, { member_qualifying_quarters: "0" }] as Facts[]) {
         expect(sent(build(program.slug, {}, [facts])), program.slug).toEqual([byDefault]);
       }
       for (const answer of [true, false]) expect(sent(build(program.slug, { [CITIZEN]: answer }))).toEqual([answer]);
@@ -148,8 +150,27 @@ describe("lookups", () => {
       return { ...nc, inputs: { ...nc.inputs, Person } };
     };
     expect(lookup(limit, { program: readBy(undefined) })).toThrow(UnstatedCitizenshipError);
+    expect(lookup("citizen_status_eligible", { program: readBy(undefined) })).not.toThrow();
     // A compute always asks.
     expect(lookup(limit, { program: readBy([]), outputsOverride: undefined })).toThrow(UnstatedCitizenshipError);
+  });
+});
+
+describe("lookups of one person's value", () => {
+  it("don't ask, because only member 1 is read, unless another output needs the answer", () => {
+    for (const program of snap) {
+      const gates = program.relations.flatMap((r) => r.gate_judgments ?? []);
+      const readers = program.inputs.Person.find((s) => s.name === CITIZEN)!.read_by!;
+      const lookup = (...outputsOverride: string[]) => () =>
+        buildRequest({ ...options(program.slug, {}, [{ [CITIZEN]: true }, { member_is_refugee: true }]), outputsOverride });
+      for (const { name, entity } of program.outputs.filter((o) => readers.includes(o.name))) {
+        const at = expect(lookup(name), `${program.slug} ${name}`);
+        if (entity === "Person" && !gates.includes(name)) at.not.toThrow();
+        else at.toThrow(UnstatedCitizenshipError);
+      }
+      const gate = gates.find((g) => readers.includes(g))!;
+      expect(lookup("citizen_status_eligible", gate), program.slug).toThrow(UnstatedCitizenshipError);
+    }
   });
 });
 
@@ -183,6 +204,15 @@ describe("text or a number in a true/false fact", () => {
     expect([sent(retried)[0], sent(retried, "member_is_refugee")[0]]).toEqual([false, true]);
   });
 
+  it("cuts a shown value after 80 characters, but tells long values apart", () => {
+    // The quotation marks count.
+    expect([78, 79].map((n) => shownValue("x".repeat(n)))).toEqual([`"${"x".repeat(78)}"`, `"${"x".repeat(79)}…`]);
+    const cut = `member_is_refugee="${"x".repeat(79)}…`;
+    expect(() => build("us-ny-snap", {}, ["a", "b"].map((end) => ({ member_is_refugee: "x".repeat(90) + end })))).toThrow(
+      `number: ${cut} (member 1); ${cut} (member 2).`
+    );
+  });
+
   it("keeps errors and their log line short for long values", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const long = "x".repeat(100_000);
@@ -194,6 +224,9 @@ describe("text or a number in a true/false fact", () => {
     }
     expect(warn).toHaveBeenCalledTimes(2);
     for (const [line] of warn.mock.calls) expect(line.length).toBeLessThan(2_500);
+    await compute({ member_is_refugee: "x".repeat(80), member_is_asylee: "x".repeat(81) });
+    const shownArgs = warn.mock.calls[2][0].split(" result=")[0];
+    expect([shownArgs.includes("x".repeat(80)), shownArgs.includes("x".repeat(81))]).toEqual([true, false]);
     warn.mockRestore();
   });
 });
@@ -212,11 +245,14 @@ describe("the tools and the prompt", () => {
     expect(await tools.compute.execute!(call, context)).toMatchObject(asked);
     expect(await tools.lookup_value.execute!({ ...call, output: "snap_benefit" }, context)).toMatchObject(asked);
     expect(buildSystemPrompt()).toContain(
+      "A call refused before anything was calculated (`not_boolean_input` or `unstated_citizenship`) doesn't count as a compute: correct it and call again, after at most three such refusals for one question."
+    );
+    expect(buildSystemPrompt()).toContain(
       "On an `unstated_citizenship` error, state `member_is_us_citizen` for each member it names from what the user said, or ask the user; never assume it."
     );
   });
 
-  it("a tool loop answers the question on its second try", async () => {
+  it("a tool loop makes both corrections in a row and still calculates", async () => {
     const args = (facts: Facts) => JSON.stringify({ program: "us-ca-snap", period: "2026-10", facts: { household_size: 1 }, members: [{ facts }] });
     const base = { rawCall: { rawPrompt: null, rawSettings: {} }, usage: { promptTokens: 0, completionTokens: 0 } };
     const compute = (facts: Facts) => ({
@@ -227,18 +263,17 @@ describe("the tools and the prompt", () => {
     const model = new MockLanguageModelV1({
       doGenerate: async ({ prompt }) => {
         const last = JSON.stringify(prompt.at(-1));
-        if (prompt.at(-1)!.role !== "tool") return compute({ member_is_refugee: true });
+        if (prompt.at(-1)!.role !== "tool") return compute({ member_is_refugee: "true" });
+        if (last.includes("take true or false, not text")) return compute({ member_is_refugee: true });
         if (last.includes(`State ${CITIZEN} for member 1`)) return compute({ member_is_refugee: true, [CITIZEN]: false });
         return { ...base, finishReason: "stop", text: "done" };
       },
     });
-    const { steps, text } = await generateText({ model, tools: createTools(), maxSteps: 4, prompt: "I am a refugee in California with no income." });
+    const { steps, text } = await generateText({ model, tools: createTools(), maxSteps: 5, prompt: "I am a refugee in California with no income." });
     const results = steps.flatMap((s) => s.toolResults.map((r) => r.result as Record<string, unknown>));
     expect(text).toBe("done");
-    expect(results).toHaveLength(2);
-    expect(results[0]).toMatchObject({ kind: "unstated_citizenship" });
-    expect(results[1].kind).not.toBe("unstated_citizenship");
-    if (engineAvailable()) expect(numericOutput(results[1] as never, "snap_benefit")).toBe(0);
+    expect(results.map((r) => r.kind)).toEqual(["not_boolean_input", "unstated_citizenship", undefined]);
+    if (engineAvailable()) expect(numericOutput(results[2] as never, "snap_benefit")).toBe(0);
   }, 30_000);
 });
 

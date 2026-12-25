@@ -344,7 +344,7 @@ describe.skipIf(!hasEngine)("real-engine equivalent household representations", 
     const options = {
       program, period: "2026-09", outputsOverride: [INDIGENCE_OUTPUT],
       facts: {
-        household_size: 1, member_age: 35, member_is_us_citizen: true,
+        household_size: 1, member_age: 35,
         eligible_sponsored_alien_household_own_monthly_income: 1,
         monthly_cash_contributions_from_sponsor_and_others: 0,
         monthly_value_of_in_kind_assistance_from_sponsor_and_others: 0,

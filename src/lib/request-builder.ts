@@ -245,15 +245,16 @@ export function shownValue(value: unknown): string {
 /** The facts at each place that pass, one entry per name and value however
  *  many members share it. */
 function givenFacts(places: Array<[string, Facts | undefined]>, passes: (name: string, value: FactScalar) => boolean): GivenFact[] {
-  const given = new Map<string, string[]>();
+  const given = new Map<string, GivenFact>();
   for (const [place, facts] of places) {
     for (const [name, value] of Object.entries(facts ?? {})) {
       if (!passes(name, value)) continue;
-      const fact = `${name}=${shownValue(value)}`;
-      given.set(fact, [...(given.get(fact) ?? []), place]);
+      const key = JSON.stringify([name, value]);
+      if (!given.has(key)) given.set(key, { fact: `${name}=${shownValue(value)}`, in: [] });
+      given.get(key)!.in.push(place);
     }
   }
-  return [...given].map(([fact, where]) => ({ fact, in: where }));
+  return [...given.values()];
 }
 
 const listGiven = (given: GivenFact[]) => given.map((g) => `${g.fact} (${g.in.join(", ")})`).join("; ");
@@ -964,24 +965,31 @@ export function buildRequest(options: BuildOptions): BuiltRequest {
   // lookup listed the SSN assumption, exemption_amount included, which never
   // reads it. A slot without read_by counts as read. Computes keep every
   // assumption here; shapeResult narrows them by the member gate.
-  const isRead = (slot: AssumedMemberSlot) => {
+  const isRead = (slot: AssumedMemberSlot, outputs = queried) => {
     if (!options.outputsOverride) return true;
     const readers = program.inputs[memberEntity ?? ""]?.find((s) => s.name === slot)?.read_by;
-    return !readers || queried.some((o) => readers.includes(o.name));
+    return outputs.some((o) => !readers || readers.includes(o.name));
   };
 
   // The citizen assumption goes off for a member whose facts bear on
   // citizenship. Ask for citizenship then, before anything is sent, instead of
   // leaving it to the catalog default. Listed members share the top-level
-  // facts; in a synthesized household those describe member 1 only.
+  // facts; in a synthesized household those describe member 1 only. A looked-up
+  // person's value that no relation counts through is read at member 1 alone,
+  // so it doesn't raise the question.
+  const gates = memberGates(program);
+  const beyondMember1 = queried.filter((o) => o.entity !== memberEntity || gates.includes(o));
   const assumesCitizen = MEMBER_ASSUMPTIONS.some((a) => a.slot === CITIZENSHIP_SLOT && a.applies(program));
-  if (assumesCitizen && memberSlotNames.has(CITIZENSHIP_SLOT) && isRead(CITIZENSHIP_SLOT)) {
+  if (assumesCitizen && memberSlotNames.has(CITIZENSHIP_SLOT) && isRead(CITIZENSHIP_SLOT, beyondMember1)) {
     const listed = memberPlaces.length > 0;
     const unanswered = (listed ? memberPlaces : [["member 1", {}] as [string, Facts]])
       .map(([place, own]): [string, Facts] => [place, { ...facts, ...own }])
       .filter(([, given]) => typeof given[CITIZENSHIP_SLOT] !== "boolean");
-    // False, zero and empty values raise no question.
-    const given = givenFacts(unanswered, (name, value) => IMMIGRATION_STATUS_FACT.test(name) && Boolean(value));
+    // False, zero and empty values raise no question, as the engine reads them.
+    const given = givenFacts(unanswered, (name, value) => {
+      const sent = value ? fact(value, slotsByName.get(name)!.dtype) : null;
+      return IMMIGRATION_STATUS_FACT.test(name) && sent !== null && (sent.kind === "text" || Number(sent.value) !== 0);
+    });
     if (given.length > 0) throw new UnstatedCitizenshipError(given, listed ? null : memberCount);
   }
 
