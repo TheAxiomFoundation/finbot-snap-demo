@@ -108,7 +108,7 @@ describe.skipIf(!engineAvailable())("assumed SNAP citizenship", () => {
   it("assumes nothing when a top-level fact states immigration status", async () => {
     const result = await computeProgram({
       program: program(),
-      facts: { ...household, member_is_refugee: true },
+      facts: { ...household, member_is_refugee: true, member_is_us_citizen: false },
     });
     expect(result.applied.assumed_facts).toBeUndefined();
   });

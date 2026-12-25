@@ -233,6 +233,58 @@ export class NoMemberEntityError extends Error {
   }
 }
 
+/** name=value as given, and each place it was: "top-level facts", "member 2". */
+type GivenFact = { fact: string; in: string[] };
+
+/** A value cut at 80 characters, for errors and logs. */
+export function shownValue(value: unknown): string {
+  const text = JSON.stringify(value);
+  return text.length > 80 ? `${text.slice(0, 80)}…` : text;
+}
+
+/** The facts at each place that pass, one entry per name and value however
+ *  many members share it. */
+function givenFacts(places: Array<[string, Facts | undefined]>, passes: (name: string, value: FactScalar) => boolean): GivenFact[] {
+  const given = new Map<string, GivenFact>();
+  for (const [place, facts] of places) {
+    for (const [name, value] of Object.entries(facts ?? {})) {
+      if (!passes(name, value)) continue;
+      const key = JSON.stringify([name, value]);
+      if (!given.has(key)) given.set(key, { fact: `${name}=${shownValue(value)}`, in: [] });
+      given.get(key)!.in.push(place);
+    }
+  }
+  return [...given.values()];
+}
+
+const listGiven = (given: GivenFact[]) => given.map((g) => `${g.fact} (${g.in.join(", ")})`).join("; ");
+
+/** Text or a number for true/false slots. The engine conversion makes any
+ *  nonempty text true, "false" included, so nothing is sent. */
+export class NotBooleanInputError extends Error {
+  readonly kind = "not_boolean_input";
+  constructor(readonly given: GivenFact[]) {
+    super(`These facts take true or false, not text or a number: ${listGiven(given)}.`);
+  }
+}
+
+/** Members whose facts bear on citizenship or immigration status
+ *  (IMMIGRATION_STATUS_FACT) while member_is_us_citizen isn't stated for
+ *  them. Such a fact turns the citizen assumption off, and the catalog
+ *  default left in its place is a fixture's value: true in AZ, CA, CO and NY,
+ *  where a stated refugee was sent as a U.S. citizen. No rule here reads
+ *  citizenship out of the other facts; the caller states it. */
+export class UnstatedCitizenshipError extends Error {
+  readonly kind = "unstated_citizenship";
+  readonly slot = CITIZENSHIP_SLOT;
+  /** synthesizedCount: the size of a household given without a members list,
+   *  where top-level facts reach member 1 only; null with a list. */
+  constructor(readonly given: GivenFact[], readonly synthesizedCount: number | null) {
+    const members = [...new Set(given.flatMap((g) => g.in))].sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+    super(`State ${CITIZENSHIP_SLOT} for ${members.join(", ")} (true or false). You gave: ${listGiven(given)}.`);
+  }
+}
+
 /** Token-overlap nearest-match scoring for self-correcting error messages. */
 export function nearestNames(needle: string, haystack: Iterable<string>, limit = 5): string[] {
   const tokens = new Set(needle.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean));
@@ -493,6 +545,7 @@ export function memberCountSlotNames(program: CatalogProgram): string[] {
   return [...names];
 }
 
+const CITIZENSHIP_SLOT = "member_is_us_citizen" satisfies AssumedMemberSlot;
 /** Fact names that state citizenship or immigration status; any of these on a
  *  member (or at the top level) disables the citizenship assumption. */
 const IMMIGRATION_STATUS_FACT =
@@ -652,6 +705,12 @@ export function buildRequest(options: BuildOptions): BuiltRequest {
       }
     }
   }
+  const memberPlaces = (options.members ?? []).map((m, i): [string, Facts | undefined] => [`member ${i + 1}`, m.facts]);
+  const notBoolean = givenFacts(
+    [["top-level facts", options.facts], ...memberPlaces],
+    (name, value) => slotsByName.get(name)!.dtype === "bool" && typeof value !== "boolean" && value != null
+  );
+  if (notBoolean.length > 0) throw new NotBooleanInputError(notBoolean);
   // Relation names, full or short, must name one of the member relations the
   // members are linked through. An unknown name used to match nothing, so the
   // member was linked through no relation and dropped from every aggregation.
@@ -899,6 +958,39 @@ export function buildRequest(options: BuildOptions): BuiltRequest {
       const checked = options.members?.length ? memberCount : 1;
       for (let i = 1; i <= checked; i++) memberCheckIds.push(instanceId(memberEntity, i));
     }
+  }
+
+  // A lookup (outputsOverride) depends on an assumed slot only when a queried
+  // output's rule chain reads it (the catalog's read_by): every us-fiit
+  // lookup listed the SSN assumption, exemption_amount included, which never
+  // reads it. A slot without read_by counts as read. Computes keep every
+  // assumption here; shapeResult narrows them by the member gate.
+  const isRead = (slot: AssumedMemberSlot, outputs = queried) => {
+    if (!options.outputsOverride) return true;
+    const readers = program.inputs[memberEntity ?? ""]?.find((s) => s.name === slot)?.read_by;
+    return outputs.some((o) => !readers || readers.includes(o.name));
+  };
+
+  // The citizen assumption goes off for a member whose facts bear on
+  // citizenship. Ask for citizenship then, before anything is sent, instead of
+  // leaving it to the catalog default. Listed members share the top-level
+  // facts; in a synthesized household those describe member 1 only. A looked-up
+  // person's value that no relation counts through is read at member 1 alone,
+  // so it doesn't raise the question.
+  const gates = memberGates(program);
+  const beyondMember1 = queried.filter((o) => o.entity !== memberEntity || gates.includes(o));
+  const assumesCitizen = MEMBER_ASSUMPTIONS.some((a) => a.slot === CITIZENSHIP_SLOT && a.applies(program));
+  if (assumesCitizen && memberSlotNames.has(CITIZENSHIP_SLOT) && isRead(CITIZENSHIP_SLOT, beyondMember1)) {
+    const listed = memberPlaces.length > 0;
+    const unanswered = (listed ? memberPlaces : [["member 1", {}] as [string, Facts]])
+      .map(([place, own]): [string, Facts] => [place, { ...facts, ...own }])
+      .filter(([, given]) => typeof given[CITIZENSHIP_SLOT] !== "boolean");
+    // False, zero and empty values raise no question, as the engine reads them.
+    const given = givenFacts(unanswered, (name, value) => {
+      const sent = value ? fact(value, slotsByName.get(name)!.dtype) : null;
+      return IMMIGRATION_STATUS_FACT.test(name) && sent !== null && (sent.kind === "text" || Number(sent.value) !== 0);
+    });
+    if (given.length > 0) throw new UnstatedCitizenshipError(given, listed ? null : memberCount);
   }
 
   // -- Annual updates past due ----------------------------------------------
@@ -1150,16 +1242,7 @@ export function buildRequest(options: BuildOptions): BuiltRequest {
   // Member-scope inputs for member queries: if a queried output lives on the
   // member entity, the first member instance already has its slots.
 
-  // A lookup (outputsOverride) discloses an assumption only when a queried
-  // output's rule chain reads the slot (the catalog's read_by): every us-fiit
-  // lookup listed the SSN assumption, exemption_amount included, which never
-  // reads it. A slot without read_by stays disclosed. Computes keep every
-  // assumption here; shapeResult narrows them by the member gate.
-  const disclosedAssumptions = [...assumedMembers].filter(([assumption]) => {
-    if (!options.outputsOverride) return true;
-    const readers = program.inputs[memberEntity ?? ""]?.find((s) => s.name === assumption.slot)?.read_by;
-    return !readers || queried.some((o) => readers.includes(o.name));
-  });
+  const disclosedAssumptions = [...assumedMembers].filter(([assumption]) => isRead(assumption.slot));
 
   return {
     request: {
