@@ -40,7 +40,9 @@ export const BBCE_STARTERS: readonly string[] = [
  *    phase-out from $23,890 at 21.06%) gives $3,923, matching the engine and
  *    PolicyEngine. Grounded 5/5 once failed judgments carry `failed_because`
  *    (it exposes the qualifying-child age check); the ages and SSNs in the
- *    question are needed. Asked as a single dad so the TANF and EITC
+ *    question are needed, and so is "who live with me", added on 2026-12-26:
+ *    without it the app may ask where the children live first. The runs were
+ *    without these words. Asked as a single dad so the TANF and EITC
  *    starters are not both single moms; the filing status (head of
  *    household) and the answer are the same.
  *  - SNAP refugee. The runs below asked "I have refugee status but no green
@@ -78,6 +80,6 @@ export const BBCE_STARTERS: readonly string[] = [
  *  compare-mode sides run without it. */
 export const STARTERS: readonly string[] = [
   "What's the maximum monthly TANF cash benefit in Utah this month for a single parent with two children and no income?",
-  "Single dad, kids 8 and 5 with SSNs, $40,000 in wages in 2026. What's my EITC?",
+  "Single dad, kids 8 and 5 with SSNs who live with me, $40,000 in wages in 2026. What's my EITC?",
   "I'm 30, not disabled, and a refugee without a green card yet. I live alone in Colorado with no income or savings. Can I get SNAP?",
 ];

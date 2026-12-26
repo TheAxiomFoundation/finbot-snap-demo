@@ -11,8 +11,10 @@
 import type { CatalogProgram } from "./catalog";
 import { pausedStatesIn } from "./paused-programs";
 import type { Facts, MemberSpec } from "./request-builder";
+import { wroteSentence } from "./spanish";
 
-/** The questions, word for word: a later turn finds them in the chat. */
+/** The questions, word for word: a later turn finds them in the chat, in
+ *  either language. */
 export const SNAP_QUESTION =
   "Before I calculate SNAP: how much money does your household have in cash and bank accounts, and is anybody in it 60 or over, or disabled?";
 export const STATE_QUESTION = "Which State do you live in now?";
@@ -44,7 +46,7 @@ const AGE_WORD = /\b(60|seniors?|elderly|older|disab\w*)\b/i;
  *  table value by household size needs the State only. */
 export function questionBefore(program: CatalogProgram, chat: readonly ChatTurn[], tableValue = false): HouseholdQuestion | null {
   if (program.program_id !== "snap") return null;
-  const asked = (question: string) => chat.some((turn) => turn.role === "assistant" && turn.text.includes(question));
+  const asked = (question: string) => chat.some((turn) => turn.role === "assistant" && wroteSentence(turn.text, question));
   const said = chat.filter((turn) => turn.role === "user").map((turn) => turn.text).join("\n");
   const facts = !tableValue && !asked(SNAP_QUESTION) && !(SAVINGS_WORD.test(said) && AGE_WORD.test(said));
   const state = !asked(STATE_QUESTION) && pausedStatesIn(said).length > 0;
