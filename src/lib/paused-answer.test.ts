@@ -57,7 +57,7 @@ describe("an answer in which a paused State's SNAP was refused", () => {
   const refused = result("us-ga-snap", { error: GEORGIA, kind: "program_paused", program: "us-ga-snap" });
 
   it("loses the lines with a SNAP word and a dollar amount, and holds the reply once", async () => {
-    for (const line of ["**Estimated SNAP: $485/month.**", "Food stamps would be about 485 dollars.", "- EBT: $ 485"]) {
+    for (const line of ["**Estimated SNAP: $485/month.**", "Food stamps would be about 485 dollars.", "- EBT: $ 485", "SNAP: 485 a month", "SNAP would be USD 485"]) {
       expect(await shown([...refused, text(`${line}\nAnything else?`), ...END], [ASKED]), line).toBe(`${GEORGIA}\n\nAnything else?`);
       // Also when it was written before the tool was called.
       expect(await shown([text(line), ...refused, ...END], [ASKED]), line).toBe(GEORGIA);
@@ -118,8 +118,14 @@ describe("an answer in which a program was refused beside another one's result",
       "us-fl-tca": "Florida", "us-az-tanf": "Arizona", "us-ct-tanf": "Connecticut", "us-de-tanf": "Delaware", "us-ca-tanf": "California",
       "us-in-tanf": "Indiana", "us-ks-tanf": "Kansas", "us-ny-tanf": "New York", "us-il-scretd": "Illinois",
     };
-    for (const { program } of STOPS.filter((stop) => !stop.outputs)) {
+    for (const { program, sentence } of STOPS.filter((stop) => !stop.outputs)) {
       const kind = program === "us-il-scretd" ? "Property tax deferral" : "Cash assistance";
+      // The reply itself isn't an amount that was left out, though some name $0.
+      const reply = pausedReply(program);
+      const call = await refused("compute", { program });
+      expect(await shown([...call, ...tax, text(`${reply}\n\n${RIGHT}`), ...END], ["What do I get?"]), program).toBe(`${reply}\n\n${RIGHT}`);
+      expect(await shown([...call, ...tax, text(`${sentence}\n\n${RIGHT}`), ...END], ["What do I get?"]), program).not.toContain(AMOUNT_LEFT_OUT);
+      expect(await shown([...call, ...tax, text(`${reply} About $303.\n\n${RIGHT}`), ...END], ["What do I get?"]), program).toBe(`${reply}\n\n${RIGHT}\n\n${AMOUNT_LEFT_OUT}`);
       for (const toolName of ["compute", "lookup_value"] as const) {
         const call = await refused(toolName, { program, output: "x" });
         for (const line of [`${kind}: $303 a month`, `${kind}: $0`, `In ${states[program]} you'd get $303.`, "- about 303 dollars", `Tax $3,923, ${kind.toLowerCase()} $303`]) {
@@ -176,6 +182,11 @@ describe("an answer in which a program was refused beside another one's result",
       for (const line of ["Asistencia en efectivo: 303 dólares al mes.", "Impuesto $3,923, asistencia en efectivo $303.", "Recibiría $303."]) {
         expect(await beside(tax, `Su impuesto regular es de $3,923.\n${line}`, question), line).toBe(`${reply}\n\nSu impuesto regular es de $3,923.\n\n${left}`);
       }
+    });
+
+    it("but none on the stopped program, however the amount is written", async () => {
+      for (const say of ["Cash assistance: 303 a month", "TANF: USD 303", "TANF is 303/month.", "Kansas pays about $0.3k.", "Cash assistance in Kansas: three hundred dollars", "Asistencia en efectivo: 303 al mes"]) await goes(tax, say);
+      for (const say of ["Kansas counts a family's income, by its rules since 1996.", "Cash assistance in Kansas ends after 24 months."]) await stays(tax, say);
     });
 
     it("but no number of a legal id", async () => {
