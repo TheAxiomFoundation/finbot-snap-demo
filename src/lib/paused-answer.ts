@@ -31,7 +31,7 @@ import type { StreamTextTransform, TextStreamPart, ToolSet } from "ai";
 import { periodStartDate } from "./annual-updates";
 import { getCatalog, getProgram } from "./catalog";
 import {
-  askForAll, asksForEitc, CREDIT, CREDIT_CHECK, creditAfter, creditIn, deniedIn, heldAnswer, holdsCredit, isHeld, namesAmount, NAMES_CREDIT, saysDenied, SENTENCES, TAX, type CheckedCredit,
+  askForAll, asksForEitc, CREDIT, CREDIT_CHECK, creditAfter, creditIn, deniedIn, heldAnswer, holdsCredit, IN_WORDS, isHeld, namesAmount, NAMES_CREDIT, saysDenied, SENTENCES, TAX, type CheckedCredit,
 } from "./child-tax-credit";
 import { isPaused, pausedReply, pausedSnapOf } from "./paused-programs";
 import { givenLines, type Given } from "./snap-given";
@@ -41,7 +41,10 @@ import { STATE_NAMES } from "./state-names";
 import { activeStops, DENIED, withoutOneByOne } from "./stopped-results";
 
 const SNAP = /\b(snap|food[- ]?stamps?|food (assistance|benefits?)|nutrition assistance|calfresh|ebt|cupones|estampillas|(asistencia|ayuda|beneficios?) (alimentari[ao]s?|nutricional|de alimentos))\b/i;
-const DOLLARS = /\$\s?\d|\b\d[\d,.]*\s?(dollars|d[oó]lares|usd|bucks)\b/i;
+/** The ways to write an amount of money: "$303", "USD 303", "$1.2k", "303
+ *  dollars", "303 a month", "303/mes". */
+const FORMS = String.raw`(?:\$|\busd)\s?(\d[\d,]*(?:\.\d+)?)(k\b)?|\b(\d[\d,]*(?:\.\d+)?)\s?(?:dollars\b|d[oó]lares\b|usd\b|bucks\b|(?:(?:a|per|each|al|por|cada)\s|/\s?)(?:month|mo|year|yr|week|mes|año|semana)\b)`;
+const DOLLARS = new RegExp(FORMS, "iu");
 
 /** One tool call with its result, from the history or the running answer. */
 export interface ToolOutcome {
@@ -213,7 +216,7 @@ const toNumber = (digits: string) => Number(digits.replace(/,/g, ""));
 const figuresIn = (text: string) => [...text.matchAll(/\d[\d,]*(?:\.\d+)?/g)].map(([n]) => toNumber(n));
 /** The amounts of money in a text. */
 const amountsIn = (text: string) =>
-  [...text.matchAll(/\$\s?(\d[\d,]*(?:\.\d+)?)|\b(\d[\d,]*(?:\.\d+)?)\s?(?:dollars|usd|bucks|d[oó]lares)\b/gi)].map(([, before, after]) => toNumber(before ?? after));
+  [...text.matchAll(new RegExp(FORMS, "giu"))].map(([, before, thousands, after]) => toNumber(before ?? after) * (thousands ? 1000 : 1));
 /** The values in a tool's result, and the amounts in its texts. A number in a
  *  legal id isn't one. */
 function valuesIn(value: unknown): number[] {
@@ -356,6 +359,7 @@ export function answerStream<TOOLS extends ToolSet>(
         const kept = lines.filter((line) => {
           const amounts = amountsIn(line);
           const about = speaksOf(line, paused);
+          if (about && IN_WORDS.test(line)) return false;
           if (amounts.length > 0 && amounts.every((n) => n === 0)) return !about && sourced.has(0);
           const own = amounts.filter((n) => n !== 0 && !sourced.has(Math.round(n)) && (about || !legal.has(Math.round(n))));
           return own.length === 0 || (own.length < amounts.length && !about);

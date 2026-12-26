@@ -57,7 +57,7 @@ describe("an answer in which a paused State's SNAP was refused", () => {
   const refused = result("us-ga-snap", { error: GEORGIA, kind: "program_paused", program: "us-ga-snap" });
 
   it("loses the lines with a SNAP word and a dollar amount, and holds the reply once", async () => {
-    for (const line of ["**Estimated SNAP: $485/month.**", "Food stamps would be about 485 dollars.", "- EBT: $ 485"]) {
+    for (const line of ["**Estimated SNAP: $485/month.**", "Food stamps would be about 485 dollars.", "- EBT: $ 485", "SNAP: 485 a month", "SNAP would be USD 485"]) {
       expect(await shown([...refused, text(`${line}\nAnything else?`), ...END], [ASKED]), line).toBe(`${GEORGIA}\n\nAnything else?`);
       // Also when it was written before the tool was called.
       expect(await shown([text(line), ...refused, ...END], [ASKED]), line).toBe(GEORGIA);
@@ -176,6 +176,11 @@ describe("an answer in which a program was refused beside another one's result",
       for (const line of ["Asistencia en efectivo: 303 dólares al mes.", "Impuesto $3,923, asistencia en efectivo $303.", "Recibiría $303."]) {
         expect(await beside(tax, `Su impuesto regular es de $3,923.\n${line}`, question), line).toBe(`${reply}\n\nSu impuesto regular es de $3,923.\n\n${left}`);
       }
+    });
+
+    it("but none on the stopped program, however the amount is written", async () => {
+      for (const say of ["Cash assistance: 303 a month", "TANF: USD 303", "TANF is 303/month.", "Kansas pays about $0.3k.", "Cash assistance in Kansas: three hundred dollars", "Asistencia en efectivo: 303 al mes"]) await goes(tax, say);
+      for (const say of ["Kansas counts a family's income, by its rules since 1996.", "Cash assistance in Kansas ends after 24 months."]) await stays(tax, say);
     });
 
     it("but no number of a legal id", async () => {
