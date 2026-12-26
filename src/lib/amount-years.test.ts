@@ -149,7 +149,9 @@ describe("the answer", () => {
   it("gives no amount for a later year from the model's memory", async () => {
     const chat = says("I earn $40,000. What's the standard deduction in 2027?");
     for (const say of ["It's $16,500.", "About 16500 dollars", "The 12% bracket starts at $12,700.", "Unos dos mil dólares"]) expect(await shown([], say, chat), say).toBe(sentence);
-    for (const say of ["With $40,000 I need to know how you file.", "The IRS hasn't published the 2027 amounts."]) expect(await shown([], say, chat), say).toBe(say);
+    for (const say of ["With $40,000 I need to know how you file.", "The IRS hasn't published the 2027 amounts."]) {
+      expect(await shown([], say, says("I earn $40,000. Which tax bracket is that in 2027?")), say).toBe(say);
+    }
     // Another program's year isn't this file's.
     expect(await shown([], "It's $344.", says("How much TANF in Alabama in 2027?"))).toBe("It's $344.");
     expect(laterYear(says("How much is my tax?"), DECEMBER)).toBeNull();

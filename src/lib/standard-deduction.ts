@@ -57,7 +57,7 @@ const ASKS = new RegExp(
   `\\b(${NAMED})\\b`
 );
 /** The deduction itself as the question: "Standard deduction 2026?". */
-const STARTS = new RegExp(`^\\W*((and|y|the|la|my|mi|federal|20\\d\\d) )*(${NAMED})\\b(?!\\W*(is|was|es|of \\$|de \\$))`);
+const STARTS = new RegExp(`(^|[.?!] )\\W*((and|y|the|la|my|mi|federal|20\\d\\d) )*(${NAMED})\\b(?!\\W*(is|was|es|of \\$|de \\$))`);
 /** Words that say that the income tax is meant, in a chat about SNAP. SNAP has
  *  a standard deduction of its own. */
 const TAX = /\b(tax(es)?|irs|federal|filing|single|married|head of household|impuestos?|soltero|soltera|casad[oa]s?)\b/;

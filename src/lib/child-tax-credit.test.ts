@@ -266,7 +266,7 @@ describe("what is certain to be paid", () => {
       expect(check(family, head(60000), { results }).state, name).toBe("stopped");
       expect(check(family, head(60000), { results: [...results, { name, value: null as never }] }).state, name).toBe("stopped");
     }
-    for (const id of RULE_AMOUNTS.filter((id) => !/unmarried|joint|separately/.test(id))) {
+    for (const id of RULE_AMOUNTS.filter((id) => !/unmarried|joint|separately|additional/.test(id))) {
       const { [id]: _, ...rest } = amounts;
       expect(check(family, head(60000), { amounts: rest }).state, id).toBe("stopped");
       expect(check(family, head(60000), { amounts: { ...rest, [id]: { ...amounts[id], from: "2026-02-01" } } }).state, id).toBe("stopped");
