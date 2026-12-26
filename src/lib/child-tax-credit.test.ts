@@ -7,6 +7,7 @@ import { convertArrayToReadableStream } from "ai/test";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { passing } from "../../scripts/mock-engine";
+import { noAmountsFor } from "./amount-years";
 import { getCatalog, getProgram } from "./catalog";
 import {
   abroadIn, asksForEitc, CHECK_OUTPUTS, checkCredit, CREDIT, CREDIT_CHECK, CREDIT_OUTPUTS, DENIAL_FACTS, deniedIn, leftOutOf, LISTED_FACTS, namesAmount, otherMoneyIn, RULE_AMOUNTS,
@@ -658,9 +659,7 @@ describe("the app's own answer", () => {
       .toBe([`**Your earned income tax credit for 2026 is $4,427.** ${SENTENCES.notDenied}`, SENTENCES.special, FINAL].join("\n\n"));
     expect(await shown([await compute(turn(), head(15000, 0, { ordinary_foreign_tax_credit: 50, adjusted_gross_income: 20000 }))], "", { question }))
       .toBe([SENTENCES.special, SENTENCES.eitcStops, FINAL].join("\n\n"));
-    const next = await shown([outcome((await compute(turn(), head(15000), { period: "2027" })).result as object)], "");
-    expect(next).toContain("only for 2026 so far");
-    expect(next).not.toMatch(/\$/);
+    expect(await shown([outcome((await compute(turn(), head(15000), { period: "2027" })).result as object)], "It's $4,427.")).toBe(noAmountsFor(2027));
     own.eitc = 0;
     expect(await shown([await compute(turn(), head(0))], "", { question })).toMatch(/^With this income there is no earned income tax credit\./);
   });

@@ -8,6 +8,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { engineAvailable } from "../../scripts/snap-scenarios";
+import { noAmountsFor } from "./amount-years";
 import { getProgram } from "./catalog";
 import { SENTENCES } from "./child-tax-credit";
 import { computeProgram, type Facts } from "./request-builder";
@@ -244,6 +245,18 @@ describe.skipIf(!hasEngine)("the child tax credit in a whole calculation for 202
     expect(denied.child_tax_credit).toMatchObject({ state: "stopped", sentence: DENIED.sentence });
   }, 60_000);
 
+  it("the engine goes on with the amounts of 2026 for 2027, and the tools give none of them", async () => {
+    for (const [program, output, facts, amount] of [
+      ["us-fiit", "income_tax_bracket_2_threshold", { filing_status: 0 }, 50400], ["us-ak-tanf", "ak_atap_maximum_payment", { assistance_unit_size: 3 }, 923],
+    ] as const) {
+      const at = async (year: string) => (await tools.lookup_value.execute!({ program, output, facts, period: year } as never, { toolCallId: "t", messages: [] })) as Record<string, any>;
+      expect(await at("2026"), output).toMatchObject({ value: amount });
+      expect(await at("2027"), output).toMatchObject({ kind: "result_stopped", error: noAmountsFor(2027) });
+      const engine = await computeProgram({ program: getProgram(program)!, period: "2027", facts, outputsOverride: [output] });
+      expect(engine.outputs.find((found) => found.name === output)!.value, output).toBe(amount);
+    }
+  }, 60_000);
+
   it("the refundable part, the old limits and other years aren't given by name", async () => {
     const { facts, members } = args({ status: 3, children: 1, wages: 60000 });
     const lookup = async (output: string, at = "2026") =>
@@ -253,7 +266,8 @@ describe.skipIf(!hasEngine)("the child tax credit in a whole calculation for 202
     expect(await lookup("ctc_phaseout_threshold")).toMatchObject({ value: 200000 });
     expect(await lookup("ctc_maximum_before_phaseout")).toMatchObject({ value: 2200 });
     expect(await lookup("ctc_maximum_before_phaseout", "2024")).toMatchObject({ kind: "result_stopped" });
-    for (const year of ["2025", "2027"]) expect(await lookup("ctc_after_advance_payments", year), year).toMatchObject({ error: expect.stringContaining("only for 2026 so far") });
+    expect(await lookup("ctc_after_advance_payments", "2025")).toMatchObject({ error: expect.stringContaining("only for 2026 so far") });
+    expect(await lookup("ctc_after_advance_payments", "2027")).toMatchObject({ kind: "result_stopped", error: noAmountsFor(2027) });
     for (const slug of ["us-ca-snap", "us-ny-snap"]) {
       expect(await looked(slug, "statutory_household_resource_limit_base_amount")).toMatchObject({ kind: "look_up_instead" });
       expect(await looked(slug, "snap_asset_limit", { household_size: 1 })).toMatchObject({ value: 3000 });
