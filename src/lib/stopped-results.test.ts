@@ -636,11 +636,11 @@ describe("in one answer", () => {
     const taxes = outcome("us-fiit", await call(tools.compute, { program: "us-fiit", facts: { filing_status: 1, taxable_income: 95000 } }));
     const say = "**Your regular tax is $10,904.**";
     // The stand-in's earned income credit isn't $0.
-    const once = `${say}\n\n${SENTENCES.notDenied}\n\n${always.sentence}`;
+    const once = `${say}\n\n${SENTENCES.noOther}\n\n${always.sentence}`;
     for (const calls of [[taxes], [taxes, taxes]]) expect(await shown(calls, say)).toBe(once);
     for (const written of [`${say}\n\n${always.sentence}`, once]) {
       const text = await shown([taxes], written);
-      for (const sentence of [SENTENCES.notDenied, always.sentence]) expect(text.split(sentence), sentence).toHaveLength(2);
+      for (const sentence of [SENTENCES.noOther, always.sentence]) expect(text.split(sentence), sentence).toHaveLength(2);
     }
   });
 

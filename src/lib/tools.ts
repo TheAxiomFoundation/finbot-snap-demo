@@ -17,7 +17,7 @@ import { getCatalog, getProgram, searchOutputs, type CatalogProgram } from "./ca
 import { citationUrl, fetchCitation } from "./citations";
 import { programDisclosures } from "./catalog-overlay";
 import {
-  abroadIn, CHECK_OUTPUTS, checkCredit, CREDIT, CREDIT_OUTPUTS, creditTurn, deniedIn, EITC, isHeld, leftOutOf, otherMoneyIn, saysDenied, stoppedCredit, TAX, type CheckedCredit,
+  abroadIn, CHECK_OUTPUTS, checkCredit, checkEitc, CREDIT, CREDIT_OUTPUTS, creditTurn, deniedIn, EITC, EITC_OUTPUTS, heldOutputs, isHeld, leftOutOf, otherIncomeIn, otherMoneyIn, saysDenied, stoppedCredit, TAX, type CheckedCredit,
   type HeldCredit,
 } from "./child-tax-credit";
 import { describeProgramPayload } from "./describe";
@@ -396,13 +396,19 @@ export function createTools(
   /** Whether the child tax credit among these results can be given; null where
    *  there is none. A second calculation gives what the check reads: the first
    *  one holds only what was asked for. */
-  const creditFor = async (options: BuildOptions, stops: readonly Stop[], shaped: ShapedResult): Promise<CheckedCredit | null> => {
+  const creditFor = async (options: BuildOptions, stops: readonly Stop[], shaped: ShapedResult): Promise<{ credit: CheckedCredit | null; assumes?: string }> => {
     const { program, facts, members } = options;
-    if (program.slug !== TAX) return null;
+    if (program.slug !== TAX) return { credit: null };
     const found = shaped.outputs.filter((output) => CREDIT_OUTPUTS.includes(output.name));
     // An entry that takes out one of the two credits stops the answer as well.
     const stop = stops.find(({ outputs = [] }) => [CREDIT, EITC].some((name) => outputs.includes(name)) && shaped.outputs.some(({ name }) => outputs.includes(name)));
-    if (!stop && found.length === 0) return null;
+    // The earned income credit, where there is one.
+    const earned = shaped.outputs.some((output) => EITC_OUTPUTS.includes(output.name) && output.value !== 0);
+    if (!stop && !earned && found.length === 0) return { credit: null };
+    const said = {
+      inputs: program.inputs, facts, members, abroad: Boolean(chat && abroadIn(chat)), income: Boolean(chat && otherIncomeIn(chat)),
+      leftOut: chat ? leftOutOf(program.inputs, taxCalls, facts, members) : {},
+    };
     let credit: CheckedCredit | null = null;
     if (stop) credit = stoppedCredit(stop.sentence, stop === DENIED);
     else if (found.some((output) => output.value !== 0)) {
@@ -414,12 +420,12 @@ export function createTools(
         }
       );
       credit = checkCredit({
-        inputs: program.inputs, facts, members, start: periodStartDate(shaped.applied.period), results, amounts: getCatalog().amounts,
-        said: Boolean(chat && otherMoneyIn(chat)), abroad: Boolean(chat && abroadIn(chat)),
-        leftOut: chat ? leftOutOf(program.inputs, taxCalls, facts, members) : {},
+        ...said, start: periodStartDate(shaped.applied.period), results, amounts: getCatalog().amounts, said: Boolean(chat && otherMoneyIn(chat)),
       });
     }
-    return chat ? creditHere(credit, facts) : credit;
+    const eitc = earned && !stop ? checkEitc(said) : null;
+    if (eitc && "held" in eitc && !isHeld(credit)) credit = eitc.held;
+    return { credit: chat ? creditHere(credit, facts) : credit, ...(eitc && "assumes" in eitc && { assumes: eitc.assumes }) };
   };
   /** What a SNAP result took as given, for the line under the answer. */
   const given = (options: BuildOptions, name: string, value: unknown): { taken_as_given?: Given } =>
@@ -541,13 +547,13 @@ export function createTools(
           if (program.certified_outputs.every((name) => stops.some((stop) => stop.outputs?.includes(name)))) return stoppedCall(program.slug, stops);
           const family = familyAtZero(program.slug, stops, facts, members, full.outputs);
           if (family && !family.answered) return familyQuestion(family);
-          const credit = await creditFor(options, stops, full);
+          const { credit, assumes } = await creditFor(options, stops, full);
           const held: Stop[] = isHeld(credit) && !stops.some((stop) => stop.outputs?.includes(CREDIT))
-            ? [{ program: TAX, missing: [], outputs: CREDIT_OUTPUTS, sentence: credit.sentence, waitsFor: credit.waits_for }]
+            ? [{ program: TAX, missing: [], outputs: heldOutputs(credit), sentence: credit.sentence, waitsFor: credit.waits_for }]
             : [];
           const { provenance, stamps, ...rest } = withoutStopped(program, full, [...stops, ...held], family?.none);
           const headline = rest.outputs.find((o) => o.name === program.primary_output) ?? rest.outputs.find((o) => o.published_output);
-          const result = { ...rest, ...(credit && { child_tax_credit: credit }), ...given(options, headline?.name ?? program.primary_output, headline?.value) };
+          const result = { ...rest, ...(credit && { child_tax_credit: credit }), ...(assumes && { earned_income_credit: { assumes } }), ...given(options, headline?.name ?? program.primary_output, headline?.value) };
           onProvenance?.({ type: "provenance", tool: "compute", program: program.slug, stamps, provenance });
           return extraErrors.length === 0
             ? result
@@ -603,7 +609,7 @@ export function createTools(
           const withheld = barred ?? undetermined;
           if (withheld) return withheld;
           const stops = stopsFor(options);
-          const credit = await creditFor(options, stops, shaped);
+          const { credit, assumes } = await creditFor(options, stops, shaped);
           if (isHeld(credit)) return heldCredit(credit);
           const stop = stops.find(({ outputs }) => outputs?.includes(meta.name));
           if (stop) return stoppedCall(program.slug, [stop]);
@@ -652,6 +658,7 @@ export function createTools(
             ...(amended && { amended_by: amended }),
             applied: shaped.applied,
             ...(credit && { child_tax_credit: credit }),
+            ...(assumes && EITC_OUTPUTS.includes(meta.name) && { earned_income_credit: { assumes } }),
             ...(!tableValue && given(options, meta.name, value?.value)),
           };
         } catch (err) {

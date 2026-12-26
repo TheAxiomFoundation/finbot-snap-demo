@@ -10,7 +10,7 @@ import { passing } from "../../scripts/mock-engine";
 import { noAmountsFor } from "./amount-years";
 import { getCatalog, getProgram } from "./catalog";
 import {
-  abroadIn, asksForEitc, CHECK_OUTPUTS, checkCredit, CREDIT, CREDIT_CHECK, CREDIT_OUTPUTS, DENIAL_FACTS, deniedIn, leftOutOf, LISTED_FACTS, namesAmount, otherMoneyIn, RULE_AMOUNTS,
+  abroadIn, asksForEitc, CHECK_OUTPUTS, checkCredit, CREDIT, CREDIT_CHECK, CREDIT_OUTPUTS, DENIAL_FACTS, deniedIn, leftOutOf, LISTED_FACTS, namesAmount, otherIncomeIn, otherMoneyIn, RULE_AMOUNTS,
   SENTENCES, TAX, withoutHeldCredit, type CheckedCredit,
 } from "./child-tax-credit";
 import { runCompiled, type OutputValue } from "./engine";
@@ -555,6 +555,66 @@ describe("other income and other credits in the visitor's own words", () => {
   });
 });
 
+describe("the earned income credit and other income", () => {
+  const question = "I'm single with no children and earned $12,000. I also get interest from my bank. What's my EITC?";
+  const facts: Facts = { filing_status: 0, [WAGES]: 12000, taxable_income: 0 };
+  const eitcOf = (o: ToolOutcome) => [...((o.result as Result).outputs ?? []), o.result as { name?: string; value?: unknown }].filter(({ name }) => name === "eitc").map(({ value }) => value);
+  beforeEach(() => {
+    own = numbers({ children: 0, wages: 12000, eitc: 577 });
+  });
+
+  it("waits for the total income where the visitor wrote of other income, whatever the model passes on", async () => {
+    for (const says of [question, "I earned $12,000 and drive for Uber. What's my EITC?", "Gané $12,000 y recibo Seguro Social. ¿Cuánto es mi EITC?"]) {
+      const tools = turn([], says);
+      const calls = [await compute(tools, facts), await lookup(tools, "eitc", facts), await lookup(tools, "eitc_before_eligibility", facts)];
+      for (const o of calls) {
+        expect((o.result as Result).child_tax_credit, says).toMatchObject({ state: "asks", sentence: SENTENCES.eitcTotal, waits_for: ["adjusted_gross_income"] });
+        expect(eitcOf(o).filter((value) => value !== undefined), says).toEqual([]);
+      }
+      expect(await shown([calls[1]], "Your EITC is $577.", { question })).toBe(SENTENCES.eitcTotal);
+      expect(await shown([calls[0]], "Your EITC is $577.", { question })).toBe([SENTENCES.eitcTotal, FINAL].join("\n\n"));
+      // With the total income it comes, and what it still rests on stands beside it.
+      const given = await lookup(tools, "eitc", { ...facts, adjusted_gross_income: 12500 });
+      expect(eitcOf(given)).toEqual([577]);
+      expect(await shown([given], "Your EITC is $577.", { question })).toBe(`Your EITC is $577.\n\n${SENTENCES.notDenied} ${SENTENCES.investments}`);
+    }
+  });
+
+  it("waits for it after a fact about other income, in this call or an earlier one", async () => {
+    for (const other of [{ long_term_capital_gains: 500 }, { net_earnings_from_self_employment_after_self_employment_tax_deduction: 900 }] as Facts[]) {
+      const first = await lookup(turn(), "eitc", { ...facts, ...other });
+      expect(state(first), JSON.stringify(other)).toBe("asks");
+      expect(state(await lookup(turn([first]), "eitc", facts)), JSON.stringify(other)).toBe("asks");
+    }
+    const total = await lookup(turn(), "eitc", { ...facts, adjusted_gross_income: 14000 });
+    expect(state(await lookup(turn([total]), "eitc", { ...facts, adjusted_gross_income: 0 }))).toBe("asks");
+  });
+
+  it("isn't given with income from abroad", async () => {
+    const abroad = await lookup(turn([], "I earned $12,000, some of it abroad. EITC?"), "eitc", { ...facts, adjusted_gross_income: 12000 });
+    expect(await shown([abroad], "$577")).toBe(SENTENCES.eitcAbroad);
+  });
+
+  it("comes at once without a word of other income, and beside another credit", async () => {
+    const plain = await lookup(turn([], "I earned $12,000 and have no other income. What's my EITC?"), "eitc", facts);
+    expect(await shown([plain], "Your EITC is $577.")).toBe(`Your EITC is $577.\n\n${SENTENCES.noOther}`);
+    own = numbers({ children: 2, tax: 1585, wages: 40000, eitc: 3923 });
+    const care = "Single dad, two kids, I earned $40,000 and pay for daycare. What's my EITC?";
+    expect([otherMoneyIn([{ role: "user", text: care }]), otherIncomeIn([{ role: "user", text: care }])]).toEqual([true, false]);
+    expect(await shown([await compute(turn([], care), head(40000))], "", { question: care }))
+      .toBe([`**Your earned income tax credit for 2026 is $3,923.** ${SENTENCES.noOther}`, SENTENCES.special, FINAL].join("\n\n"));
+  });
+
+  it("shows no amount in a card while it waits", async () => {
+    own = numbers({ children: 2, tax: 1585, wages: 40000, eitc: 3923 });
+    const says = "I earned $40,000 and have some dividends. What's my EITC?";
+    const calls = [await compute(turn(), head(40000)), await compute(turn([], says), head(40000))];
+    expect(calls.map(eitcOf)).toEqual([[3923], []]);
+    expect(withoutHeldCredit(calls).flatMap(eitcOf)).toEqual([]);
+    expect(await shown([calls[1]], "$3,923", { question: says })).toBe([SENTENCES.special, SENTENCES.eitcTotal, FINAL].join("\n\n"));
+  });
+});
+
 describe("the model's own knowledge", () => {
   it("gives no amount for the credit where no call of the chat gave one", async () => {
     const question = `How do you file: single, jointly, separately or as head of household, and how much did you earn from work in the year, and what is your taxable income, after deductions? ${SENTENCES.why}`;
@@ -656,7 +716,7 @@ describe("the app's own answer", () => {
     const gains = await shown([await compute(turn(), head(15000, 0, { long_term_capital_gains: 5000 }))], "", { question });
     expect(gains).toBe([SENTENCES.special, SENTENCES.eitcTotal, FINAL].join("\n\n"));
     expect(await shown([await compute(turn(), head(15000, 0, { long_term_capital_gains: 5000, adjusted_gross_income: 20000 }))], "", { question }))
-      .toBe([`**Your earned income tax credit for 2026 is $4,427.** ${SENTENCES.notDenied}`, SENTENCES.special, FINAL].join("\n\n"));
+      .toBe([`**Your earned income tax credit for 2026 is $4,427.** ${SENTENCES.notDenied} ${SENTENCES.investments}`, SENTENCES.special, FINAL].join("\n\n"));
     expect(await shown([await compute(turn(), head(15000, 0, { ordinary_foreign_tax_credit: 50, adjusted_gross_income: 20000 }))], "", { question }))
       .toBe([SENTENCES.special, SENTENCES.eitcStops, FINAL].join("\n\n"));
     expect(await shown([outcome((await compute(turn(), head(15000), { period: "2027" })).result as object)], "It's $4,427.")).toBe(noAmountsFor(2027));
@@ -775,7 +835,7 @@ describe("a credit that was denied before", () => {
   });
 
   it("is an assumption that stands beside each of the two credits", async () => {
-    expect(await shown([await lookup(turn(), "eitc", father)], "Your EITC is $3,923.")).toBe(`Your EITC is $3,923.\n\n${SENTENCES.notDenied}`);
+    expect(await shown([await lookup(turn(), "eitc", father)], "Your EITC is $3,923.")).toBe(`Your EITC is $3,923.\n\n${SENTENCES.noOther}`);
     expect(await shown([await compute(turn(), father)], "$3,923 and $4,400.")).toContain(ASSUMES);
     own = numbers({ children: 0 });
     expect(await shown([await compute(turn(), father)], "Your regular tax is $0.")).not.toContain(SENTENCES.notDenied);

@@ -296,7 +296,13 @@ export function answerStream<TOOLS extends ToolSet>(
       }
       if (atEnd && (ready + text).trim()) {
         const assumes = outcomes.flatMap((outcome) => creditIn(outcome.result)?.assumes ?? []).at(-1);
-        const beside = [...(assumes ? [assumes] : []), ...(outcomes.some((outcome) => holdsCredit(outcome, true)) ? [SENTENCES.notDenied] : [])].join(" ");
+        // The child tax credit's own assumptions name the other income already.
+        const earned = outcomes.flatMap((outcome) => {
+          const said = fields(fields(outcome.result).earned_income_credit).assumes;
+          return typeof said === "string" ? [said] : [];
+        }).at(-1);
+        const either = assumes || !earned ? SENTENCES.notDenied : earned;
+        const beside = [...(assumes ? [assumes] : []), ...(outcomes.some((outcome) => holdsCredit(outcome, true)) ? [either] : [])].join(" ");
         for (const reason of [...(beside ? [beside] : []), ...[...leftOut.values()].map((entry) => entry.reason)]) {
           if (![reason, withoutOneByOne(reason)].some((words) => (ready + text).includes(words))) text = [text.trimEnd(), reason].filter(Boolean).join("\n\n");
         }

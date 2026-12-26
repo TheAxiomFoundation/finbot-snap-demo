@@ -37,6 +37,8 @@ export const PAIRS: ReadonlyArray<readonly [string, string]> = [
   ["What is your total income for the year before deductions (your adjusted gross income)?", "¿Cuál es su ingreso total del año antes de las deducciones (su ingreso bruto ajustado)?"],
   ["The credit gets smaller for high incomes.", "El crédito es menor cuando los ingresos son altos."],
   ["Axiom needs it for your earned income tax credit.", `Axiom lo necesita para su ${EITC}.`],
+  ["Axiom can't calculate the earned income tax credit yet for somebody with income from abroad.", `Axiom todavía no puede calcular el ${EITC} de una persona con ingresos del extranjero.`],
+  ["This assumes that your income from investments is within the limit for this credit.", "Esto supone que sus ingresos por inversiones no pasan del límite de este crédito."],
   ["Axiom can't give your earned income tax credit here either.", `En este caso, Axiom tampoco puede darle su ${EITC}.`],
   ["Axiom needs this for the child tax credit: when the credit is larger than your tax, you may get only part of the rest.", `Axiom necesita este dato para el ${CTC}: cuando el crédito es mayor que su impuesto, es posible que reciba solo una parte del resto.`],
   ["A fact from earlier in this chat keeps Axiom from calculating the child tax credit.", `Por un dato anterior de este chat, Axiom no puede calcular el ${CTC}.`],
