@@ -438,11 +438,14 @@ describe("the chat", () => {
     const refused = (facts: Facts) => outcome({ error: "Unknown input", kind: "unknown_input" }, { facts });
     const members = [{ facts: { age: 8 } }];
     // The model corrects the name of the wages, or of the number of children.
-    for (const facts of [{ wages: 60000 }, { wages: "60000" }, { number_of_children: 1 }, { capital_gains: 0 }, { is_blind: false }] as Facts[]) {
+    for (const facts of [
+      { wages: 60000 }, { wages: "60000" }, { number_of_children: 1 }, { capital_gains: 0 }, { is_blind: false }, { tax_year: 2026 }, { is_single_parent: true },
+      { child_lives_with_taxpayer: true }, { has_ssn: true },
+    ] as Facts[]) {
       expect(state(await compute(turn([refused(facts)]), head(60000), { members })), JSON.stringify(facts)).toBe("shown");
     }
     // It drops the gains that the program didn't take.
-    for (const facts of [{ capital_gains: 30000 }, { has_foreign_income: true }] as Facts[]) {
+    for (const facts of [{ capital_gains: 30000 }, { capital_gains: 2026 }, { has_foreign_income: true }, { claims_dependent_care_credit: true }, { child_has_income: true }] as Facts[]) {
       expect(state(await compute(turn([refused(facts)]), head(60000), { members })), JSON.stringify(facts)).toBe("stopped");
     }
     expect(leftOutOf(inputs, [refused({ filing_status: "head" })], head(60000))).toEqual({});

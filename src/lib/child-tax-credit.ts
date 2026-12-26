@@ -8,7 +8,8 @@
  *
  * - Every fact in the call is on a closed list: who files how, who is in the
  *   family, wages, taxable income, total income. Any other fact with a value
- *   stops the credit.
+ *   stops the credit. So does a visitor who wrote of other income or another
+ *   credit (`otherMoneyIn`), whether or not the call has it.
  * - What is left after the tax is no more than the law pays out at least: an
  *   amount per child, and a share of the earnings above a threshold. The
  *   amounts come from the rule files of the release, through the catalogue.
@@ -415,6 +416,13 @@ export function withoutHeldCredit<T extends Call>(calls: readonly T[]): T[] {
   });
 }
 
+/** Under a name the program doesn't have: the year, or a "yes" about who is in
+ *  the family. It says nothing against the credit. */
+const harmless = (name: string, value: unknown) =>
+  (/year|period/.test(name) && /^20\d\d$/.test(String(value))) ||
+  (same(value, true) && !/income|credit|care|gain|foreign|exclu|self|interest/.test(name) &&
+    /(^|_)(child|children|kids?|dependents?|head|household|single|married|jointly|spouse|parent|ssns?|social_security_numbers?|tin|citizens?|resident|live[sd]?)(_|$)/.test(name));
+
 /** What earlier calls of the chat said against the credit and this one
  *  doesn't. A fact that isn't on the list counts for the rest of the chat: a
  *  model that writes 0 for it hasn't heard the visitor say so. Under a name the
@@ -430,7 +438,8 @@ export function leftOutOf(inputs: Slots, calls: readonly Call[], facts: Facts = 
     const others = otherFacts(inputs, before, list(fields(call.args).members).map((member) => ({ facts: fields(member.facts) })));
     for (const [name, value] of Object.entries(others)) {
       const number = numeric(value);
-      if (known.has(name) ? !LISTED_FACTS.has(name) : !same(value, false) && number !== 0 && !(number !== null && numbers.has(number))) said[name] = value;
+      const counts = known.has(name) ? !LISTED_FACTS.has(name) : !same(value, false) && number !== 0 && !(number !== null && numbers.has(number)) && !harmless(name, value);
+      if (counts) said[name] = value;
     }
     if (numeric(before[TOTAL])) said[TOTAL] = before[TOTAL];
   }
