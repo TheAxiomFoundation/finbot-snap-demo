@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { passing } from "../../scripts/mock-engine";
 import { getCatalog, getProgram } from "./catalog";
 import {
-  CHECK_OUTPUTS, checkCredit, CREDIT, CREDIT_CHECK, CREDIT_OUTPUTS, decidingFacts, DENIAL_FACTS, deniedIn, leftOutOf, LISTED_FACTS, namesAmount, RULE_AMOUNTS,
+  CHECK_OUTPUTS, checkCredit, CREDIT, CREDIT_CHECK, CREDIT_OUTPUTS, DENIAL_FACTS, deniedIn, leftOutOf, LISTED_FACTS, namesAmount, RULE_AMOUNTS,
   SENTENCES, TAX, withoutHeldCredit, type CheckedCredit,
 } from "./child-tax-credit";
 import { runCompiled, type OutputValue } from "./engine";
@@ -413,21 +413,39 @@ describe("the chat", () => {
     own = numbers({ children: 1, tax: 3948, wages: 60000 });
   });
 
-  it("keeps a fact that a later answer leaves out, until it is taken back", async () => {
+  it("keeps a fact that stopped the credit, also where a later call leaves it out or writes a 0", async () => {
     const first = await compute(turn(), gains);
     expect(state(first)).toBe("stopped");
-    expect(state(await compute(turn([first]), head(60000)))).toBe("stopped");
-    expect(state(await compute(turn([first]), head(60000, undefined, { long_term_capital_gains: " " as never })))).toBe("stopped");
-    const back = await compute(turn([first]), head(60000, undefined, { long_term_capital_gains: 0 }));
-    expect(state(back)).toBe("shown");
-    expect(state(await compute(turn([first, back]), head(60000)))).toBe("shown");
+    const later = await compute(turn([first]), head(60000));
+    expect((later.result as Result).child_tax_credit).toEqual({ check: CREDIT_CHECK, state: "stopped", sentence: SENTENCES.earlier });
+    for (const value of [0, "0", false, " "] as never[]) {
+      const again = await compute(turn([first]), head(60000, undefined, { long_term_capital_gains: value }));
+      expect(state(again), String(value)).toBe("stopped");
+      expect(state(await compute(turn([first, again]), head(60000))), String(value)).toBe("stopped");
+    }
     // A lookup of something else said it.
     const other = await lookup(turn(), "eitc", gains);
     expect(state(await compute(turn([other]), head(60000)))).toBe("stopped");
     // The total income, too: without it the credit would come out too high.
     const total = await compute(turn(), head(60000, undefined, { adjusted_gross_income: 210000 }));
-    expect(state(await compute(turn([total]), head(60000)))).toBe("asks");
-    expect(leftOutOf(decidingFacts(inputs, [first]), head(60000), [{ facts: { long_term_capital_gains: 1 } }])).toEqual({});
+    for (const value of [undefined, 0, "", "none"] as never[]) {
+      expect(state(await compute(turn([total]), head(60000, undefined, { adjusted_gross_income: value }))), String(value)).toBe("asks");
+    }
+    expect(state(await compute(turn([total]), head(60000, undefined, { adjusted_gross_income: 61000 })))).toBe("shown");
+  });
+
+  it("takes a fact under a wrong name for said until its number has a right one", async () => {
+    const refused = (facts: Facts) => outcome({ error: "Unknown input", kind: "unknown_input" }, { facts });
+    const members = [{ facts: { age: 8 } }];
+    // The model corrects the name of the wages, or of the number of children.
+    for (const facts of [{ wages: 60000 }, { wages: "60000" }, { number_of_children: 1 }, { capital_gains: 0 }, { is_blind: false }] as Facts[]) {
+      expect(state(await compute(turn([refused(facts)]), head(60000), { members })), JSON.stringify(facts)).toBe("shown");
+    }
+    // It drops the gains that the program didn't take.
+    for (const facts of [{ capital_gains: 30000 }, { has_foreign_income: true }] as Facts[]) {
+      expect(state(await compute(turn([refused(facts)]), head(60000), { members })), JSON.stringify(facts)).toBe("stopped");
+    }
+    expect(leftOutOf(inputs, [refused({ filing_status: "head" })], head(60000))).toEqual({});
   });
 
   const message = (say: string, ...calls: ToolOutcome[]) => ({
@@ -461,7 +479,7 @@ describe("the chat", () => {
     expect(messages[0]).toEqual({ role: "assistant", content: SENTENCES.special });
     expect(openCredit).toBe(SENTENCES.special);
     // The next answer still knows what was said.
-    expect(decidingFacts(inputs, calls)).toEqual({ long_term_capital_gains: 5000 });
+    expect(leftOutOf(inputs, calls, head(60000))).toEqual({ long_term_capital_gains: 5000 });
     // The check's last word counts.
     expect(withoutPausedResults([message(SENTENCES.special, stopped), ask, message("$2,200.", given)]).openCredit).toBeNull();
     const refused = await lookup(turn(), CREDIT, gains);
@@ -470,11 +488,11 @@ describe("the chat", () => {
 
   it("an answer without a calculation can't name an amount for a credit that was stopped", async () => {
     const open = SENTENCES.larger;
-    for (const say of ["It was $2,200.", "You'd get 1,700.", "Son 2.200 dólares.", "2200 €", "| Credit | 1 700 |", "١٧٠٠", "About $75."]) {
+    for (const say of ["It was $2,200.", "You'd get 1,700.", "Son 2.200 dólares.", "2200 €", "| Credit | 1 700 |", "١٧٠٠", "About $75.", "$1,040", "$ 800", "2.2k", "You'd get 2000 dollars.", "two thousand two hundred", "dos mil doscientos", "$15,400"]) {
       expect(await shown([], say, { open }), say).toBe(open);
       expect(await shown([], say), say).toBe(say);
     }
-    for (const say of ["Taxable income is on line 15 of Form 1040 for 2026.", "Call the IRS at 800-829-1040.", "The standard deduction is $24,150, so $35,850 is left.", "You're welcome."]) {
+    for (const say of ["Taxable income is on line 15 of Form 1040 for 2026.", "Call the IRS at 800-829-1040.", "The standard deduction is $24,150, so $35,850 is left.", "You're welcome.", "Schedule 8812, Form 8862 and 1-800-829-1040"]) {
       expect(await shown([], say, { open }), say).toBe(say);
     }
     // Amounts from the answer's own calculation stay.

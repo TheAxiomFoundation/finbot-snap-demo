@@ -193,6 +193,9 @@ export const SENTENCES = {
   failed: `Axiom couldn't check the child tax credit just now, so it isn't shown. ${PREPARER}`,
   total: "What is your total income for the year before deductions (your adjusted gross income)? The credit gets smaller for high incomes.",
   why: "Axiom needs this for the child tax credit: when the credit is larger than your tax, you may get only part of the rest.",
+  earlier:
+    "A fact from earlier in this chat keeps Axiom from calculating the child tax credit. If it no longer applies, please ask again in a new chat. " +
+    "The IRS or a tax preparer can tell you the amount.",
   notDenied: "This assumes that the IRS hasn't denied you this credit in an earlier year.",
   unchecked: "I have to calculate your child tax credit again before I can name an amount. Please ask me for it once more.",
 } as const;
@@ -227,8 +230,8 @@ export function checkCredit({ inputs, facts = {}, members = [], start, results, 
     const found = id === undefined ? undefined : amounts[id];
     return found && found.from <= start && (!found.to || start <= found.to) ? found.value : NaN;
   };
-  const others = { ...otherFacts(inputs, facts, members), ...otherFacts(inputs, leftOut) };
-  if (Object.keys(others).length > 0 || tooOld(facts, members)) return stoppedCredit(SENTENCES.special);
+  if (Object.keys(otherFacts(inputs, facts, members)).length > 0 || tooOld(facts, members)) return stoppedCredit(SENTENCES.special);
+  if (Object.keys(otherFacts(inputs, leftOut)).length > 0) return stoppedCredit(SENTENCES.earlier);
 
   const read = (name: string) => {
     const value = results?.find((result) => result.name === name)?.value;
@@ -365,22 +368,28 @@ export function withoutHeldCredit<T extends Call>(calls: readonly T[]): T[] {
   });
 }
 
-/** What the calls of a chat said that decides on the credit: facts that aren't
- *  on the list, and the total income. A later value takes the place of an
- *  earlier one, also a "no" or a $0. */
-export function decidingFacts(inputs: Slots, calls: readonly Call[]): Facts {
+/** What earlier calls of the chat said against the credit and this one
+ *  doesn't. A fact that isn't on the list counts for the rest of the chat: a
+ *  model that writes 0 for it hasn't heard the visitor say so. Under a name the
+ *  program doesn't have, it counts until its number comes under another name.
+ *  The total income counts until a call gives one again. */
+export function leftOutOf(inputs: Slots, calls: readonly Call[], facts: Facts = {}, members: Members = []): Facts {
+  const known = new Set(Object.values(inputs).flat().map((slot) => slot.name));
+  const now = [facts, ...members.map((member) => member.facts ?? {})];
+  const numbers = new Set([members.length, ...now.flatMap((f) => Object.entries(f)).flatMap(([name, value]) => (known.has(name) ? [numeric(value)] : []))]);
   const said: Record<string, unknown> = {};
   for (const call of calls.filter(taxCall)) {
-    const facts = fields(fields(call.args).facts);
-    const members = list(fields(call.args).members).map((member) => ({ facts: fields(member.facts) }));
-    for (const [name, value] of [facts, ...members.map((member) => member.facts)].flatMap(Object.entries)) if (!blank(value)) delete said[name];
-    Object.assign(said, otherFacts(inputs, facts, members), !blank(facts[TOTAL]) && { [TOTAL]: facts[TOTAL] });
+    const before = fields(fields(call.args).facts);
+    const others = otherFacts(inputs, before, list(fields(call.args).members).map((member) => ({ facts: fields(member.facts) })));
+    for (const [name, value] of Object.entries(others)) {
+      const number = numeric(value);
+      if (known.has(name) ? !LISTED_FACTS.has(name) : !same(value, false) && number !== 0 && !(number !== null && numbers.has(number))) said[name] = value;
+    }
+    if (numeric(before[TOTAL])) said[TOTAL] = before[TOTAL];
   }
+  if (numeric(facts[TOTAL])) delete said[TOTAL];
   return said;
 }
-/** Those among them that a call doesn't repeat, with whatever value. */
-export const leftOutOf = (deciding: Facts, facts: Facts = {}, members: Members = []): Facts =>
-  Object.fromEntries(Object.entries(deciding).filter(([name]) => [facts, ...members.map((member) => member.facts ?? {})].every((f) => blank(f[name]))));
 
 /** The whole answer where the credit is held, from the results that may be
  *  given. `sentence` is what stands in the credit's place, `reasons` what else
@@ -417,19 +426,26 @@ export function heldAnswer(calls: readonly Call[], credit: CheckedCredit | null,
   return [...new Set(lines)].join("\n\n");
 }
 
-/** Numbers that an answer may name anyway: forms, and the IRS's phone line. */
-const NOT_AMOUNTS = new Set([800, 829, 1040, 8812]);
-/** The most that six children could bring. */
+/** Numbers that aren't amounts: the IRS's forms and phone lines. */
+const NOT_AMOUNTS = /\b(form|forms|formulario|schedule|anexo|publication|publicaci[oó]n|notice)\s+\d{3,5}\b|\b(1[-. ])?\(?8\d\d\)?[-. ]\d{3}[-. ]\d{4}\b/giu;
+/** The hundreds and thousands in words, English and Spanish. */
+const IN_WORDS = /\b(hundred|thousand|mil|cien|cientos?)\b|cient[oa]s\b|\bquinient[oa]s\b/iu;
+const MONEY = String.raw`\p{Sc}|k\b|dollars?\b|bucks\b|usd\b|d[oó]lares\b`;
+const NUMBER = new RegExp(String.raw`(\p{Sc}\s?|\busd\s?)?(\d(?:[\d.,'’\u00a0\u202f]*\d)?)(\s?(?:${MONEY}))?`, "giu");
+/** The most that six children could bring. A larger family's is a multiple of
+ *  the amount per child, in full or as paid out. */
 const LARGEST = 13_200;
 
 /** Whether a text without a calculation of its own names an amount that could
- *  be the credit, in whatever language. It reads digits, not words. */
+ *  be the credit, in whatever language. In words it knows English and Spanish. */
 export function namesAmount(text: string, known: Iterable<number>): boolean {
-  if (/[^\P{Nd}0-9]/u.test(text)) return true;
-  const allowed = new Set([...known, ...NOT_AMOUNTS]);
-  return [...text.matchAll(/(\p{Sc}\s?)?(\d(?:[\d.,'’\u00a0\u202f]*\d)?)(\s?\p{Sc})?/gu)].some(([, before, digits, after]) => {
+  const plain = text.replace(NOT_AMOUNTS, " ");
+  if (/[^\P{Nd}0-9]/u.test(plain) || IN_WORDS.test(plain)) return true;
+  const allowed = new Set(known);
+  return [...plain.matchAll(NUMBER)].some(([, before, digits, after]) => {
     const value = Number(digits.replace(/[.,]\d{1,2}$/, "").replace(/\D/g, ""));
-    if (value === 0 || value > LARGEST || allowed.has(value)) return false;
-    return Boolean(before || after) || (value >= 100 && !(digits.length === 4 && value >= 1990 && value <= 2100));
+    if (/k\s*$/i.test(after ?? "")) return true;
+    if (value === 0 || allowed.has(value) || (value > LARGEST && value % 2200 !== 0 && value % 1700 !== 0)) return false;
+    return Boolean(before || after) || (value >= 100 && !(digits.length === 4 && value >= 2010 && value <= 2035));
   });
 }
