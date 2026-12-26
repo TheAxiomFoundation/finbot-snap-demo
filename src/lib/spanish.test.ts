@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import { getProgram } from "./catalog";
 import { askForAll, SENTENCES } from "./child-tax-credit";
+import { AMOUNT_LEFT_OUT } from "./paused-answer";
 import { PAUSED_PROGRAMS, pausedReply, pausedStatesIn } from "./paused-programs";
 import { givenLines, takenAsGiven } from "./snap-given";
 import { ageContradiction, CITY_QUESTION, questionBefore, SNAP_QUESTION, STATE_QUESTION } from "./snap-household";
@@ -20,7 +21,7 @@ const source = (file: string) => readFileSync(path.resolve(__dirname, file), "ut
 
 /** Whatever the app can write, from the places that hold it. */
 const written: string[] = [
-  ...Object.values(SENTENCES), askForAll(),
+  ...Object.values(SENTENCES), askForAll(), AMOUNT_LEFT_OUT,
   ...STOPS.flatMap((stop) => [stop.sentence, withoutOneByOne(stop.sentence), stop.without ?? ""]),
   ...FAMILIES.flatMap((family) => [family.question, family.none]),
   ...Object.keys(PAUSED_PROGRAMS).map(pausedReply), ...STOPS.filter((stop) => !stop.outputs).map((stop) => pausedReply(stop.program)),
