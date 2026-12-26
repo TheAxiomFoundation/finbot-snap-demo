@@ -138,7 +138,7 @@ describe("the numbers and the names", () => {
   it("are not in a sentence for the visitor, and each says who can tell", () => {
     for (const [name, sentence] of Object.entries(SENTENCES)) {
       expect(sentence, name).not.toMatch(/[_`]|encod|engine|input|slug|release|rulespec|\d/i);
-      if (!["total", "why", "unchecked"].includes(name)) expect(sentence, name).toMatch(/The IRS or a tax preparer can tell you the amount\.$/);
+      if (!["total", "why", "unchecked", "notDenied"].includes(name)) expect(sentence, name).toMatch(/The IRS or a tax preparer can tell you the amount\.$/);
     }
   });
 });
@@ -229,10 +229,9 @@ describe("what is certain to be paid", () => {
       expect(check({ children, tax: full + 10 }, head(0)).state, `${children}`).toBe("shown");
       expect(check({ children, tax: full + 9 }, head(0)).state, `${children}`).toBe("stopped");
     }
-    // 16 percent of what is above $3,083.50 has the same limit as the law's at
-    // $11,833, and another one here.
-    expect(check({ children: 1, tax: 620, wages: 13090 }, head(13090, 0)).state).toBe("shown");
-    expect(check({ children: 1, tax: 620, wages: 13080 }, head(13080, 0)).state).toBe("shown");
+    // 16 percent of what is above $3,083.50 would give these two more.
+    expect(check({ children: 1, tax: 610, wages: 13090 }, head(13090, 0)).state).toBe("stopped");
+    expect(check({ children: 1, tax: 610, wages: 13167 }, head(13167, 0)).state).toBe("shown");
     expect(check({ children: 1, tax: 700, wages: 12566 }, head(12566, 0)).state).toBe("stopped");
     expect(check({ children: 1, tax: 700, wages: 12567 }, head(12567, 0)).state).toBe("shown");
   });
@@ -325,7 +324,7 @@ describe("the reader's families", () => {
     for (const output of CREDIT_OUTPUTS) {
       const looked = await lookup(turn(), output, facts);
       expect(looked.result, output).toMatchObject({ error: child_tax_credit!.sentence, program: TAX, child_tax_credit: { state: expected } });
-      expect(credits(looked), output).toEqual([undefined]);
+      expect(credits(looked).filter((value) => value !== undefined), output).toEqual([]);
     }
     for (const say of [`Crédito tributario por hijos — $${before}`, `| Credit | Amount |\n|---|---|\n| Child tax credit | $${before} |`, `- You get ${before}.`, ""]) {
       const text = await shown([result], say, { before: `It's $${before}.` });
@@ -636,6 +635,11 @@ describe("a credit that was denied before", () => {
       expect(await shown([], "It's still $3,923.", { open: openCredit })).toBe(DENIED.sentence);
       expect(withoutPausedResults(chat.slice(0, 2))).toMatchObject({ messages: chat.slice(0, 2), openCredit: null });
     }
+    // Also where the model answers without a calculation, with or without an amount.
+    const now = withoutPausedResults([{ role: "user", content: said }]).openCredit;
+    expect(now).toBe(DENIED.sentence);
+    for (const say of ["Estimated 2026 EITC: $3,923", "You'd get about three thousand nine hundred.", ""]) expect(await shown([], say, { open: now, question: said }), say).toBe(DENIED.sentence);
+    expect(await shown([], "Form 8862 asks about each child.", { open: now, question: "What does the form ask?" })).toBe("Form 8862 asks about each child.");
     // Food stamps that were denied are another matter.
     expect(withoutPausedResults([{ role: "user", content: "My food stamps were denied. How much TANF in Utah?" }]).openCredit).toBeNull();
   });

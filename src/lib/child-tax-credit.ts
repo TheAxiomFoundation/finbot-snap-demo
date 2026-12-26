@@ -238,9 +238,9 @@ export function checkCredit({ inputs, facts = {}, members = [], start, results, 
   const credit = Math.max(read(CREDIT), read("ctc_before_advance_payments"));
   const status = numeric(facts[STATUS]);
   const deduction = status === null ? 0 : inForce(DEDUCTIONS[String(status)]);
-  const [rate, above] = [inForce(RATE), inForce(ABOVE)];
+  const [each, rate, above] = [inForce(PER_CHILD), inForce(RATE), inForce(ABOVE)];
   // A number that is missing here can't count for the credit.
-  if (![...Object.values(got), credit, ...CREDIT_OUTPUTS.map(read), deduction, rate, above].every(Number.isFinite)) return stoppedCredit(SENTENCES.failed);
+  if (![...Object.values(got), credit, ...CREDIT_OUTPUTS.map(read), deduction, each, rate, above].every(Number.isFinite)) return stoppedCredit(SENTENCES.failed);
 
   const [wages, taxable] = [amountOf(facts, WAGES), amountOf(facts, TAXABLE)];
   const may_say = [
@@ -267,7 +267,7 @@ export function checkCredit({ inputs, facts = {}, members = [], start, results, 
   const other = Math.max(0, (total ?? 0) - wages!, taxable! - Math.max(0, wages! - deduction));
   const tax = Math.max(0, got.tax - TABLE_ROUNDING - got.topRate * other);
   // What a high income takes off comes off the part for the children first.
-  const paidOut = Math.min(Math.max(0, perChild.value * got.children - got.phaseOut), rate * Math.max(0, got.earnings - above));
+  const paidOut = Math.min(Math.max(0, each * got.children - got.phaseOut), rate * Math.max(0, got.earnings - above));
   // Half a cent for the binary fractions of the comparison itself.
   if (credit - tax > Math.max(0, paidOut) + 0.005) return stops(got.children > 0 ? SENTENCES.larger : SENTENCES.noChild);
   // What the call may have left out, in words the visitor can check.
@@ -326,7 +326,9 @@ export function creditAfter(calls: readonly Call[]): CheckedCredit | null {
   const credits = calls.flatMap((call) => creditIn(call.result) ?? []);
   return credits.find((credit) => credit.both) ?? credits.find((credit) => credit.state === "stopped") ?? credits.at(-1) ?? null;
 }
-export const isHeld = (credit: CheckedCredit | null): credit is CheckedCredit => credit !== null && credit.state !== "shown";
+/** One that isn't given: its sentence stands in the credit's place. */
+export type HeldCredit = CheckedCredit & { state: "asks" | "stopped"; sentence: string };
+export const isHeld = (credit: CheckedCredit | null): credit is HeldCredit => credit !== null && credit.state !== "shown";
 
 /** Whether a call's result holds an amount for the credit; with `either`, for
  *  the earned income credit too. */
@@ -387,7 +389,7 @@ export function heldAnswer(calls: readonly Call[], credit: CheckedCredit | null,
   const taxes = calls.filter((call) => taxCall(call) && !("error" in fields(call.result)));
   const outputs = taxes.flatMap((call) => {
     const result = fields(call.result);
-    return (Array.isArray(result.outputs) ? list(result.outputs) : [result]).map((output) => ({ ...output, call, year: String(result.period ?? "").slice(0, 4) }));
+    return (Array.isArray(result.outputs) ? list(result.outputs) : [result]).map((output) => ({ ...output, call, year: String(result.period ?? fields(result.applied).period ?? "").slice(0, 4) }));
   }) as Array<Record<string, unknown> & { call: Call; year: string }>;
   /** A result that every call gives the same, or null. */
   const only = (name: string) => {

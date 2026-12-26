@@ -176,7 +176,7 @@ export function withoutPausedResults<M extends ChatMessage>(
       reply = [...new Set([...calls.flatMap(withheldFrom), ...(gone ? [gone] : [])])].join("\n\n") || null;
     }
     if (gone) openCredit = gone;
-    else if (credit) openCredit = isHeld(credit) ? credit.sentence! : null;
+    else if (credit) openCredit = isHeld(credit) ? credit.sentence : null;
     const without = (content: string): M => {
       for (const call of calls) dropped.add(call.toolCallId);
       const replaced: ChatMessage = { ...message, content };
@@ -307,18 +307,19 @@ export function answerStream<TOOLS extends ToolSet>(
       const reasons = [...leftOut].flatMap(([words, { program }]) => (program === TAX && !/child tax credit/.test(words) ? [words] : []));
       return [...shown((program) => program !== TAX), heldAnswer(outcomes, credit, sentence, reasons)].join("\n\n");
     };
-    /** The amounts that this answer's calculations and the rules give. */
-    const known = () => [
-      ...[...JSON.stringify(outcomes.filter(calculatedFor).map((outcome) => outcome.result)).matchAll(/\d+(\.\d+)?/g)].flatMap(([n]) => [Math.floor(+n), Math.round(+n)]),
-      ...Object.values(getCatalog().amounts).map((amount) => amount.value),
-    ];
+    /** The amounts that this answer's calculations give. */
+    const known = () =>
+      [...JSON.stringify(outcomes.filter(calculatedFor).map((outcome) => outcome.result)).matchAll(/\d+(\.\d+)?/g)].flatMap(([n]) => [Math.floor(+n), Math.round(+n)]);
+    /** The visitor just said that a credit was denied, in a chat about taxes. */
+    const deniedNow = openCredit === DENIED.sentence && deniedIn(chat.filter((turn) => turn.role === "user").slice(-1));
     const answer = () => {
       release(true);
       const credit = creditAfter(outcomes);
-      if (isHeld(credit)) return ownAnswer(credit, credit.sentence!);
+      if (isHeld(credit)) return ownAnswer(credit, credit.sentence);
       // The chat's last word on the credit is that it can't be given, and this
       // answer checked nothing new.
-      if (credit === null && openCredit && namesAmount(ready, known())) return ownAnswer(null, openCredit);
+      const silent = deniedNow && !outcomes.some(calculatedFor);
+      if (credit === null && openCredit && (silent || namesAmount(ready, known()))) return ownAnswer(null, openCredit);
       return ready;
     };
     return new TransformStream<TextStreamPart<TOOLS>, TextStreamPart<TOOLS>>({

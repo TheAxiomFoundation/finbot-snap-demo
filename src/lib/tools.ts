@@ -17,6 +17,7 @@ import { citationUrl, fetchCitation } from "./citations";
 import { programDisclosures } from "./catalog-overlay";
 import {
   CHECK_OUTPUTS, checkCredit, CREDIT, CREDIT_OUTPUTS, creditTurn, decidingFacts, deniedIn, EITC, isHeld, leftOutOf, saysDenied, stoppedCredit, TAX, type CheckedCredit,
+  type HeldCredit,
 } from "./child-tax-credit";
 import { describeProgramPayload } from "./describe";
 import { EngineError } from "./engine";
@@ -113,8 +114,8 @@ const lookInstead = ({ program, sentence, instead }: Stop) => ({
 });
 
 /** In place of the child tax credit where the check doesn't pass it. */
-const heldCredit = (credit: CheckedCredit) => ({
-  error: credit.sentence!,
+const heldCredit = (credit: HeldCredit) => ({
+  error: credit.sentence,
   kind: credit.state === "asks" ? "family_facts_missing" as const : "result_stopped" as const,
   program: TAX,
   hint: credit.state === "asks"
@@ -530,7 +531,7 @@ export function createTools(
           if (family && !family.answered) return familyQuestion(family);
           const credit = await creditFor(options, stops, full);
           const held: Stop[] = isHeld(credit) && !stops.some((stop) => stop.outputs?.includes(CREDIT))
-            ? [{ program: TAX, missing: [], outputs: CREDIT_OUTPUTS, sentence: credit.sentence!, waitsFor: credit.waits_for }]
+            ? [{ program: TAX, missing: [], outputs: CREDIT_OUTPUTS, sentence: credit.sentence, waitsFor: credit.waits_for }]
             : [];
           const { provenance, stamps, ...rest } = withoutStopped(program, full, [...stops, ...held], family?.none);
           const headline = rest.outputs.find((o) => o.name === program.primary_output) ?? rest.outputs.find((o) => o.published_output);

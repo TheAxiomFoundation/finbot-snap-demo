@@ -17,7 +17,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { passing } from "../../scripts/mock-engine";
 import { answers } from "../../scripts/snap-scenarios";
 import { getCatalog, getProgram } from "./catalog";
-import { CREDIT_OUTPUTS, DENIAL_FACTS, withoutHeldCredit } from "./child-tax-credit";
+import { CREDIT_OUTPUTS, DENIAL_FACTS, SENTENCES, withoutHeldCredit } from "./child-tax-credit";
 import { runCompiled, type ExecutionRequest, type ExecutionResponse, type OutputValue } from "./engine";
 import { legalIdToUrl } from "./legal-links";
 import { formatValue } from "./money";
@@ -291,7 +291,7 @@ describe("some results of a program", () => {
       citations: [], incomplete_note: `Flagged: ${tax}, eitc.`, provenance: { [tax]: derivation, eitc: derivation },
       stamps: { release_tag: "", corpus_sha: "", engine_ref: "", evaluated_at: "" },
     }, [stop]);
-    expect(result.not_calculated).toEqual([{ outputs: expect.arrayContaining([tax]), reason: stop.sentence }]);
+    expect(result.not_calculated).toEqual([{ outputs: expect.arrayContaining([tax]), reason: withoutOneByOne(stop.sentence) }]);
     const { not_calculated, ...rest } = result;
     expect(names(stop.outputs!, JSON.stringify(rest))).toEqual([]);
     expect(rest).toMatchObject({
@@ -635,9 +635,13 @@ describe("in one answer", () => {
     const [always] = partialStops("us-fiit");
     const taxes = outcome("us-fiit", await call(tools.compute, { program: "us-fiit", facts: { filing_status: 1, taxable_income: 95000 } }));
     const say = "**Your regular tax is $10,904.**";
-    expect(await shown([taxes], say)).toBe(`${say}\n\n${always.sentence}`);
-    expect(await shown([taxes, taxes], say)).toBe(`${say}\n\n${always.sentence}`);
-    expect(await shown([taxes], `${say}\n\n${always.sentence}`)).toBe(`${say}\n\n${always.sentence}`);
+    // The stand-in's earned income credit isn't $0.
+    const once = `${say}\n\n${SENTENCES.notDenied}\n\n${always.sentence}`;
+    for (const calls of [[taxes], [taxes, taxes]]) expect(await shown(calls, say)).toBe(once);
+    for (const written of [`${say}\n\n${always.sentence}`, once]) {
+      const text = await shown([taxes], written);
+      for (const sentence of [SENTENCES.notDenied, always.sentence]) expect(text.split(sentence), sentence).toHaveLength(2);
+    }
   });
 
   it("a paused program leaves no amount in an answer in which nothing was calculated", async () => {
