@@ -348,7 +348,7 @@ describe("the routes", () => {
     // The programs that are stopped as a whole, by the words for their kind.
     const states: Record<string, string> = {
       "us-fl-tca": "Florida", "us-az-tanf": "Arizona", "us-ct-tanf": "Connecticut", "us-de-tanf": "Delaware", "us-ca-tanf": "California",
-      "us-in-tanf": "Indiana", "us-ks-tanf": "Kansas", "us-il-scretd": "Illinois",
+      "us-in-tanf": "Indiana", "us-ks-tanf": "Kansas", "us-ny-tanf": "New York", "us-il-scretd": "Illinois",
     };
     for (const { program } of STOPS.filter((stop) => !stop.outputs)) {
       const asks = program === "us-il-scretd" ? ["a property tax deferral", "to defer my property taxes"] : ["TANF", "cash assistance", "cash aid"];

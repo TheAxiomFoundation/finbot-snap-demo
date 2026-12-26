@@ -158,8 +158,10 @@ export function withoutPausedResults<M extends ChatMessage>(messages: readonly M
 // -- The running answer ------------------------------------------------------
 
 /** What the tools return in place of a SNAP result for the other States
- *  (snap-household.ts, snap-members.ts, snap-undetermined.ts). */
-const SNAP_REFUSALS = new Set([
+ *  (snap-household.ts, snap-members.ts, snap-undetermined.ts), and the question
+ *  in place of a $0 (stopped-results.ts). */
+const REFUSALS = new Set([
+  "family_facts_missing",
   "household_facts_missing", "age_contradicts_answer", "student_facts_missing", "members_missing", "snap_not_determined",
 ]);
 const MEMBER_REFUSAL = "member_cannot_get_snap";
@@ -181,7 +183,8 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
      *  of one that gave others. */
     const stopped = new Set<string>();
     const leftOut = new Set<string>();
-    /** Programs with a SNAP result in this chat, and in this answer. */
+    /** Programs with a SNAP result in this chat, or any result in this
+     *  answer. */
     const calculated = new Set(history.flatMap((outcome) => snapResultFor(outcome) ?? []));
     const given: Given[] = [];
     let held = "";
@@ -193,10 +196,11 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
       if (kind === STOPPED) stopped.add(String(error));
       for (const { reason } of list(not_calculated)) leftOut.add(String(reason));
       if (kind === MEMBER_REFUSAL) barred.add(String(error));
-      if (SNAP_REFUSALS.has(String(kind))) refusals.set(String(program), String(error));
+      if (REFUSALS.has(String(kind))) refusals.set(String(program), String(error));
       // The tools wait for this question, so it's shown after a result too.
       if (kind === "household_facts_missing") calculated.delete(String(program));
-      const slug = snapResultFor(outcome);
+      const other = calculatedFor(outcome);
+      const slug = other && other.program_id !== "snap" ? other.slug : snapResultFor(outcome);
       if (slug) calculated.add(slug);
       if (taken_as_given) given.push(taken_as_given as Given);
     };

@@ -44,7 +44,7 @@ import { resultOf, takenAsGiven, type Given } from "./snap-given";
 import { ageContradiction, questionBefore, SNAP_TABLE_VALUES, type ChatTurn, type HouseholdQuestion } from "./snap-household";
 import { memberRefusal, memberRules, type MemberRefusal } from "./snap-members";
 import { undeterminedSnap } from "./snap-undetermined";
-import { activeStops, publishedResults, withoutStopped, type Stop } from "./stopped-results";
+import { activeStops, besideLookup, publishedResults, questionForZero, withoutStopped, type Stop } from "./stopped-results";
 
 const FactsSchema = z
   .record(z.union([z.boolean(), z.number(), z.string()]))
@@ -98,6 +98,15 @@ function stoppedCall(slug: string, stops: readonly Stop[]): StoppedCall {
     hint: "Reply with the sentences in `error`, word for word. Don't say $0, \"not met\" or \"not eligible\", and don't try again without a fact the user gave or with a deduction or limit of your own.",
   };
 }
+
+/** In place of an amount that came out at $0 because a fact about the family
+ *  is missing. */
+const familyQuestion = (slug: string, question: string) => ({
+  error: question,
+  kind: "family_facts_missing" as const,
+  program: slug,
+  hint: "If the user already said this, set the program's fact for it and call again. Otherwise ask it, word for word. Never give $0 for it.",
+});
 
 /** The program, or the error to return in its place. describe_program,
  *  compute and lookup_value all start here, so a paused program never reaches
@@ -451,6 +460,8 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           if (withheld) return withheld;
           const stops = stopsFor(options);
           if (program.certified_outputs.every((name) => stops.some((stop) => stop.outputs?.includes(name)))) return stoppedCall(program.slug, stops);
+          const question = questionForZero(program.slug, stops, full.outputs);
+          if (question) return familyQuestion(program.slug, question);
           const { provenance, stamps, ...rest } = withoutStopped(program, full, stops);
           const headline = rest.outputs.find((o) => o.name === program.primary_output) ?? rest.outputs.find((o) => o.published_output);
           const result = { ...rest, ...given(options, headline?.name ?? program.primary_output, headline?.value) };
@@ -503,8 +514,12 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           if (barred) noteBarred(barred);
           const withheld = barred ?? undetermined;
           if (withheld) return withheld;
-          const stop = stopsFor(options).find(({ outputs }) => outputs?.includes(meta.name));
+          const stops = stopsFor(options);
+          const stop = stops.find(({ outputs }) => outputs?.includes(meta.name));
           if (stop) return stoppedCall(program.slug, [stop]);
+          const question = questionForZero(program.slug, stops, shaped.outputs);
+          if (question) return familyQuestion(program.slug, question);
+          const beside = besideLookup(program.slug, stops, meta.name);
           onProvenance?.({
             type: "provenance",
             tool: "lookup_value",
@@ -537,6 +552,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
               ...(meta.requires_partial && { requires_partial: true }),
             }),
             published_output: meta.certified,
+            ...(beside.length > 0 && { not_calculated: beside }),
             acknowledged_incomplete: meta.acknowledged_incomplete,
             incomplete_note: meta.acknowledged_incomplete
               ? `Flagged in the program spec as not fully encoded: ${meta.name}.`

@@ -30,7 +30,10 @@ describe.skipIf(!hasEngine)("the gaps in the pinned release", () => {
     ["us-ca-tanf", { eligible_needy_person_count_in_family: 3, eligible_needy_person_count_in_same_home: 3 }, { calworks_monthly_aid_payment: 663, calworks_applicant_income_eligible: "not_holds" }],
     ["us-ut-tanf", { household_size: 3, household_gross_countable_income: 100 }, { ut_fep_gross_income_eligible: "not_holds" }],
     ["us-tx-tanf", { tanf_case_is_caretaker_without_second_parent: true, tanf_family_size: 3 }, { tx_tanf: 0 }],
-    ["us-ak-tanf", { assistance_unit_size: 3 }, { ak_atap_eligible: "not_holds", ak_atap_resources_eligible: "holds" }],
+    // Two amounts for one family: the State's own table says $923.
+    ["us-ak-tanf", { assistance_unit_size: 3 }, { ak_atap_eligible: "not_holds", ak_atap_resources_eligible: "holds", ak_atap: 924, ak_atap_maximum_payment: 923 }],
+    // $309 for the rent: Albany's limit for three, wherever the family lives.
+    ["us-ny-tanf", { family_size: 3, number_of_persons_in_household: 3, household_has_verified_rental_obligation: true, monthly_rent_amount_actually_paid: 1000 }, { ny_tanf: 698 }],
   ])("%s", async (slug, facts, wrong) => {
     expect(await unfiltered(slug, facts)).toMatchObject(wrong);
   });
@@ -52,8 +55,6 @@ describe.skipIf(!hasEngine)("what the tools give", () => {
       ["us-tx-tanf", { tanf_case_is_caretaker_without_second_parent: true, tanf_family_size: 3, household_adjusted_gross_income: 200 }],
       ["us-ak-tanf", { assistance_unit_size: 3 }],
       ["us-ak-tanf", { assistance_unit_size: 3, total_gross_monthly_income: 800, total_nonexempt_gross_monthly_income: 800 }],
-      ["us-ny-tanf", { family_size: 3, number_of_persons_in_household: 3 }],
-      ["us-ny-tanf", { family_size: 3, number_of_persons_in_household: 3, earned_income: 500 }],
     ];
     for (const [slug, facts, at] of cases) {
       const all = await unfiltered(slug, facts, at);
@@ -68,9 +69,16 @@ describe.skipIf(!hasEngine)("what the tools give", () => {
     }
   }, 120_000);
 
+  it("Texas's amount without income, and a question where nobody said who takes care of the children", async () => {
+    const texas = { tanf_family_size: 3 };
+    expect(values(await given("us-tx-tanf", { ...texas, tanf_case_is_caretaker_without_second_parent: true }))).toMatchObject({ tanf_first_month_grant_amount: 382 });
+    expect(await given("us-tx-tanf", texas)).toMatchObject({ kind: "family_facts_missing" });
+  }, 60_000);
+
   it("Georgia's amount without income, and none with it", async () => {
     const family = { household_has_minor_or_pregnant_member: true, determination_is_at_application: true, assistance_unit_member_count: 3 };
     expect(values(await given("us-ga-tanf", family))).toEqual({ ga_tanf_annual_benefit: 3360 });
+    expect(await given("us-ga-tanf", { assistance_unit_member_count: 3 })).toMatchObject({ kind: "family_facts_missing" });
     const [georgia] = partialStops("us-ga-tanf");
     expect(await given("us-ga-tanf", { ...family, assistance_unit_included_income: 300 })).toMatchObject({ kind: "result_stopped", error: georgia.sentence });
     expect(values(await given("us-ga-tanf", { ...family, assistance_unit_included_income: 300, allowable_earned_income_deductions: 250 }))).toHaveProperty("ga_tanf_annual_benefit");

@@ -431,6 +431,7 @@ function LookupCard({ result, hiddenNotes }: { result: any; hiddenNotes: readonl
         <span className="badge badge-source" style={{ fontSize: 10 }}>{result.entity}</span>
         {result.acknowledged_incomplete && <IncompleteBadge />}
       </div>
+      <NotCalculatedNotes entries={result.not_calculated} />
       {result.incomplete_note && <div className="tool-note-quiet">{result.incomplete_note}</div>}
       <AppliedNotes notes={result.applied?.disclosures} hiddenNotes={hiddenNotes} />
       <FactChips facts={result.applied?.facts_applied} />
