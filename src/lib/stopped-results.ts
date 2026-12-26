@@ -28,6 +28,10 @@ export interface Stop {
   outputs?: readonly string[];
   /** Absent: always. Otherwise only where one of the `given` facts is stated. */
   when?: { given: readonly string[] };
+  /** Holds only for a period that starts before this day. */
+  before?: string;
+  /** Holds only where the credit in `outputs` isn't certainly paid in full. */
+  over?: CreditOverTax;
   /** The same question may be answered after all once the `given` fact is left
    *  out: a full month beside the first one. For the other entries, leaving it
    *  out would only hide the income. */
@@ -35,12 +39,55 @@ export interface Stop {
   /** What the visitor reads in place of the results, and under the program's
    *  other ones: what is missing, and who can tell. */
   sentence: string;
+  /** Facts that the sentence asks for. */
+  waitsFor?: readonly string[];
+  /** The result to look up instead of an amount that the law has raised or
+   *  replaced since. The program's page and the prompt don't name such an
+   *  entry: nothing is missing. */
+  instead?: string;
   /** Results that carry the sentence also when they are looked up alone: those
    *  that somebody could take for the missing one. */
   under?: readonly string[];
   /** For an entry about income: what stands under an amount for which none was
    *  stated, so that nobody takes it for the amount with income. */
   without?: string;
+}
+
+/** When a credit is certainly paid in full (`creditOverTax`): what is left of
+ *  it after the tax is no more than what the law pays out at least. Names of
+ *  results, but for `firstCredits`, `unpaidWhere` and `asks`, which are facts,
+ *  and the three legal ids: their amounts come from the rule files of the
+ *  release, through the catalogue. None of it is shown. */
+export interface CreditOverTax {
+  /** The regular tax. The minimum tax, which leaves more room for the credit,
+   *  isn't counted. */
+  tax: string;
+  /** Other credits, as if every one of them came off the tax first. */
+  firstCredits: readonly string[];
+  children: string;
+  /** What a high income takes off the credit. It is counted as if it came off
+   *  the part that is paid out: that part can't be larger than the credit for
+   *  the children themselves. */
+  phaseOut: string;
+  earnings: string;
+  /** Paid out at most for each child, and at most this share of the earnings
+   *  above this amount. */
+  perChild: string;
+  rate: string;
+  above: string;
+  /** Facts under which nothing is paid out. */
+  unpaidWhere: readonly string[];
+  /** What to ask while none of a line's facts was sent. */
+  asks: ReadonlyArray<{ facts: readonly string[]; question: string }>;
+  why: string;
+  /** What the family reads in place of its credit. */
+  sentence: string;
+  /** Results that go with the credit from the same calculation. By themselves
+   *  they are the most anybody gets per child, and stay. */
+  alongside: readonly string[];
+  /** Words in another entry's sentence that name the credit as shown, and the
+   *  ones for where it isn't. */
+  shown: readonly [string, string];
 }
 
 /** A program whose amounts are $0 until somebody says who is in the family. */
@@ -183,6 +230,101 @@ export const STOPS: Stop[] = [
       "The regular tax, the child tax credit and the earned income credit are shown one by one. The IRS or a tax preparer can tell you the final amount.",
   },
 
+  {
+    // 26 USC 24(d) pays out only a part of what is left of the child tax
+    // credit after the tax, and the program doesn't hold that step. The other
+    // way of 24(d)(1)(B)(ii), for three or more children, can pay more: such a
+    // family may be stopped although it gets the full credit. The $500 for
+    // other dependents is part of the credit and never of what is paid out.
+    program: "us-fiit",
+    missing: [],
+    alsoMissing: ["the part of the child tax credit that is paid out (26 USC 24(d))"],
+    outputs: ["ctc_after_advance_payments", "ctc_before_advance_payments"],
+    over: {
+      tax: "regular_tax_before_credits",
+      firstCredits: [
+        "foreign_tax_credit", "cdcc", "non_refundable_american_opportunity_credit", "lifetime_learning_credit", "savers_credit",
+        "residential_clean_energy_credit", "energy_efficient_home_improvement_credit", "elderly_disabled_credit", "new_clean_vehicle_credit",
+        "used_clean_vehicle_credit",
+      ],
+      children: "ctc_qualifying_children_under_subsection_h",
+      phaseOut: "ctc_phaseout_amount",
+      earnings: "earned_income",
+      perChild: "us:policies/irs/rev-proc-2025-32/child-tax-credit#ctc_refundable_child_amount",
+      rate: "us:statutes/26/24/d#ctc_refundable_phase_in_rate",
+      above: "us:statutes/26/24/h#ctc_refundable_phase_in_threshold_under_subsection_h",
+      // 24(d)(3): whoever leaves foreign earnings out of the income.
+      unpaidWhere: ["taxpayer_claims_section_911_benefits", "election_made_for_foreign_earned_income", "election_made_for_housing_cost_amount"],
+      asks: [
+        {
+          facts: ["employee_compensation_includible_in_gross_income", "net_earnings_from_self_employment_after_self_employment_tax_deduction"],
+          question: "how much did you earn from work in the year",
+        },
+        { facts: ["taxable_income"], question: "what is your taxable income, after deductions" },
+      ],
+      why: "Axiom needs this for the child tax credit: when the credit is larger than your tax, you may get only part of the rest.",
+      sentence:
+        "The child tax credit is larger than your tax here, and you may get only part of the rest. Axiom can't calculate that part yet. " +
+        "The IRS or a tax preparer can tell you the amount.",
+      alongside: ["ctc_maximum_before_phaseout", "ctc_maximum_before_phase_out_under_subsection_h"],
+      shown: [
+        "The regular tax, the child tax credit and the earned income credit are shown one by one.",
+        "The regular tax and the earned income credit are shown one by one.",
+      ],
+    },
+    sentence:
+      "Axiom can't calculate the child tax credit yet where it's larger than the tax and only part of the rest is paid out. " +
+      "The IRS or a tax preparer can tell you the amount.",
+  },
+  {
+    // The rules hold the $1,400 of 26 USC 24(h)(5), which 24(i)(1) raises with
+    // prices every year. The IRS's amount for 2026 is in the program, but no
+    // rule reads it.
+    program: "us-fiit",
+    missing: [],
+    alsoMissing: ["the yearly increase of the refundable amount per child (26 USC 24(i)(1))"],
+    outputs: ["ctc_refundable_maximum_under_subsection_h"],
+    sentence:
+      "Axiom can't say yet how much of the child tax credit can be paid out: the yearly increase of that amount is missing. " +
+      "The IRS or a tax preparer can tell you the amount.",
+  },
+  {
+    // P.L. 119-21, section 70104(f): $2,200 per child for years beginning after
+    // 2024. The rules hold it for every year from 2018.
+    program: "us-fiit",
+    missing: [],
+    alsoMissing: ["the child tax credit's amount for the years 2018 to 2024"],
+    before: "2025-01-01",
+    outputs: [
+      "ctc_after_advance_payments", "ctc_before_advance_payments", "ctc_maximum_before_phaseout", "ctc_maximum_before_phase_out_under_subsection_h",
+    ],
+    sentence:
+      "Axiom can't calculate the child tax credit for years before 2025: the amount per child was different then. " +
+      "The IRS or a tax preparer can tell you the amount for that year.",
+  },
+  {
+    // 26 USC 24(b)(2), replaced by 24(h)(3) for years after 2017.
+    program: "us-fiit",
+    missing: [],
+    alsoMissing: ["nothing that ctc_phaseout_threshold doesn't hold"],
+    outputs: ["ctc_phaseout_threshold_base"],
+    instead: "ctc_phaseout_threshold",
+    sentence:
+      "Axiom can't give this income limit: it's from before 2018. It can give the current one for the child tax credit, " +
+      "and the IRS or a tax preparer can tell you more.",
+  },
+  ...["us-ca-snap", "us-ny-snap"].map((program): Stop => ({
+    // 7 USC 2014(g)(1): $2,000 and $3,000, raised with prices since 2008.
+    program,
+    missing: [],
+    alsoMissing: ["nothing that snap_asset_limit doesn't hold"],
+    outputs: ["statutory_household_resource_limit_base_amount"],
+    instead: "snap_asset_limit",
+    sentence:
+      "Axiom can't give this savings limit: it's the law's amount before the yearly increases. It can give the increased one, " +
+      "and your State's SNAP office can tell you more.",
+  })),
+
   // -- Some results of a program, where a fact is stated ---------------------
   {
     program: "us-fiit",
@@ -299,8 +441,14 @@ export const FAMILIES: readonly Family[] = [
 export const wholeStop = (slug: string): string | null =>
   STOPS.find((stop) => stop.program === slug && !stop.outputs)?.sentence ?? null;
 
-/** The entries for some of a program's results, whatever the facts. */
-export const partialStops = (slug: string): Stop[] => STOPS.filter((stop) => stop.program === slug && stop.outputs);
+const entriesFor = (slug: string): Stop[] => STOPS.filter((stop) => stop.program === slug && stop.outputs);
+
+/** The entries for some of a program's results, whatever the facts, that its
+ *  page and the prompt name. */
+export const partialStops = (slug: string): Stop[] => entriesFor(slug).filter((stop) => !stop.instead);
+
+/** Whether an entry holds for every call. */
+const always = (stop: Stop) => !stop.when && !stop.before && !stop.over;
 
 const names = (stops: readonly Stop[]) => new Set(stops.flatMap((stop) => stop.outputs ?? []));
 type Facts = Readonly<Record<string, unknown>>;
@@ -318,12 +466,15 @@ const sent = (facts: Facts, members: Members, slots: readonly string[], check: (
 
 const covers = (stop: Stop, other: Stop) => other.outputs!.every((name) => stop.outputs!.includes(name));
 
-/** The entries that hold for these facts, and those in `earlier`. An entry
- *  whose results another one takes out as well is left to that one. */
-export function activeStops(slug: string, facts: Facts = {}, members: Members = [], earlier: Iterable<Stop> = []): Stop[] {
-  const holds = ({ when }: Stop) => !when || sent(facts, members, when.given, stated);
-  const before = new Set(earlier);
-  const active = partialStops(slug).filter((stop) => before.has(stop) || holds(stop));
+/** The entries that hold for these facts and a period that starts on `start`,
+ *  and those in `earlier`. An entry whose results another one takes out as
+ *  well is left to that one. One with `over` waits for the results
+ *  (`creditOverTax`). */
+export function activeStops(slug: string, facts: Facts = {}, members: Members = [], earlier: Iterable<Stop> = [], start?: string): Stop[] {
+  const holds = (stop: Stop) =>
+    always(stop) || Boolean(stop.when && sent(facts, members, stop.when.given, stated)) || Boolean(stop.before && start && start < stop.before);
+  const seen = new Set(earlier);
+  const active = entriesFor(slug).filter((stop) => seen.has(stop) || holds(stop));
   return active.filter((stop) => !active.some((other) => other !== stop && covers(other, stop)));
 }
 
@@ -332,15 +483,22 @@ export interface NotCalculated {
   /** The results left out: the published ones, and any other the call asked for. */
   outputs: string[];
   reason: string;
+  /** The facts that the reason asks for. */
+  waits_for?: readonly string[];
 }
 
 type Published = { slug: string; certified_outputs: readonly string[]; primary_output: string; acknowledged_incomplete: readonly string[] };
 
 export const notCalculated = (program: Published, stops: readonly Stop[], asked: readonly string[] = []): NotCalculated[] =>
-  stops.map((stop) => ({
-    outputs: [...new Set([...program.certified_outputs, ...asked])].filter((name) => stop.outputs?.includes(name)),
-    reason: stop.sentence,
-  }));
+  stops.map((stop) => {
+    const outputs = [...new Set([...program.certified_outputs, ...asked])].filter((name) => stop.outputs?.includes(name));
+    return {
+      // A result that isn't published is named by itself.
+      outputs: outputs.length > 0 ? outputs : [...(stop.outputs ?? [])],
+      reason: stop.sentence,
+      ...(stop.waitsFor && { waits_for: stop.waitsFor }),
+    };
+  });
 
 /** The entries about income that don't hold here, because none was stated. */
 const withoutIncome = (slug: string, stops: readonly Stop[]) => partialStops(slug).filter((stop) => stop.without && !stops.includes(stop));
@@ -361,11 +519,64 @@ export function familyAtZero(
   return { ...family, answered: family.facts.every((slot) => sent(facts, members, [slot], (value) => value !== undefined && value !== null)) };
 }
 
+/** An amount from a rule file of the release (catalog.ts). */
+export type RuleAmounts = Readonly<Record<string, { value: number; from: string; to?: string }>>;
+
+/** The entry of a credit that is looked up by itself, or undefined. */
+export const creditEntry = (slug: string, name: string): Stop | undefined =>
+  entriesFor(slug).find((stop) => stop.over && stop.outputs!.includes(name));
+
+/** The entry that takes the credit out of these results, or null where it is
+ *  certainly paid in full: what is left of it after the tax is no more than
+ *  the law pays out for these children and these earnings. While somebody
+ *  still has to say what they earned, or the income that the tax is on, the
+ *  sentence asks for it. Without `amounts` nothing counts as paid out. */
+export function creditOverTax(
+  slug: string, stops: readonly Stop[], facts: Facts = {}, members: Members = [], results: Results, start: string, amounts: RuleAmounts = {}
+): Stop | null {
+  const stop = entriesFor(slug).find(({ over }) => over);
+  if (!stop?.over || names(stops).has(stop.outputs![0])) return null;
+  const { over } = stop;
+  const value = (name: string) => Number(results.find((result) => result.name === name)?.value ?? 0);
+  const first = over.firstCredits.reduce((sum, name) => sum + Math.max(0, Number(facts[name]) || 0), 0);
+  const left = Math.max(...stop.outputs!.map(value)) - Math.max(0, value(over.tax) - first);
+  const amount = (id: string) => {
+    const found = amounts[id];
+    return found && found.from <= start && (!found.to || start <= found.to) ? found.value : null;
+  };
+  const [perChild, rate, above] = [amount(over.perChild), amount(over.rate), amount(over.above)];
+  const paidOut = perChild === null || rate === null || above === null || sent(facts, members, over.unpaidWhere, stated)
+    ? 0
+    : Math.min(Math.max(0, perChild * value(over.children) - value(over.phaseOut)), rate * Math.max(0, value(over.earnings) - above));
+  // Half a cent for the binary fractions of the comparison itself.
+  if (left <= 0 || left <= paidOut + 0.005) return null;
+  const open = over.asks.filter((ask) => !sent(facts, members, ask.facts, (given) => given !== undefined && given !== null));
+  const question = open.map((ask) => ask.question).join(", and ");
+  return {
+    ...stop,
+    outputs: [...stop.outputs!, ...over.alongside],
+    sentence: question ? `${question[0].toUpperCase()}${question.slice(1)}? ${over.why}` : over.sentence,
+    ...(question && { waitsFor: open.flatMap((ask) => ask.facts) }),
+  };
+}
+
+/** The same sentence for where the credit is shown, or for where it isn't;
+ *  null for a sentence that doesn't name it. An answer needs only the last. */
+export function otherWording(reason: string): string | null {
+  for (const { over } of STOPS) {
+    if (!over) continue;
+    const [shown, left] = over.shown;
+    if (reason.includes(shown)) return reason.replace(shown, left);
+    if (reason.includes(left)) return reason.replace(left, shown);
+  }
+  return null;
+}
+
 /** The sentences that stand under one result, looked up by itself. `none` is
  *  the family's, for a $0 that its answers leave. */
 export function besideLookup(slug: string, stops: readonly Stop[], name: string, none?: string): NotCalculated[] {
   const reasons = none ? [none] : [
-    ...partialStops(slug).filter((stop) => (!stop.when || stops.includes(stop)) && stop.under?.includes(name)).map((stop) => stop.sentence),
+    ...partialStops(slug).filter((stop) => (always(stop) || stops.includes(stop)) && stop.under?.includes(name)).map((stop) => stop.sentence),
     ...withoutIncome(slug, stops).filter((stop) => stop.outputs!.includes(name)).map((stop) => stop.without!),
   ];
   return reasons.map((reason) => ({ outputs: [], reason }));
@@ -374,7 +585,7 @@ export function besideLookup(slug: string, stops: readonly Stop[], name: string,
 /** What a program publishes without the results it never gives: for the
  *  system prompt, describe_program and list_programs. */
 export function publishedResults(program: Published) {
-  const never = names(partialStops(program.slug).filter((stop) => !stop.when));
+  const never = names(entriesFor(program.slug).filter(always));
   const given = (list: readonly string[]) => list.filter((name) => !never.has(name));
   return {
     primary_output: never.has(program.primary_output) ? null : program.primary_output,
@@ -389,7 +600,9 @@ export type GivenResult = Omit<ShapedResult, "primary_output"> & { primary_outpu
  *  server: the outputs, and every note or check that speaks of them. It says
  *  what is missing, under an amount without income that it is one, and under a
  *  $0 for want of a child who the program is for (`none`). */
-export function withoutStopped(program: Published, result: ShapedResult, stops: readonly Stop[], none?: string): GivenResult {
+export function withoutStopped(program: Published, result: ShapedResult, active: readonly Stop[], none?: string): GivenResult {
+  // An entry about a rule that nobody asked for says nothing here.
+  const stops = active.filter((stop) => result.outputs.some(({ name }) => stop.outputs!.includes(name)));
   const amounts = withoutIncome(program.slug, stops);
   const labels = (none ? [none] : amounts
     .filter((stop) => !stops.some((other) => covers(stop, other)) && result.outputs.some(({ name, value }) => value !== null && stop.outputs!.includes(name)))
@@ -397,6 +610,7 @@ export function withoutStopped(program: Published, result: ShapedResult, stops: 
   ).map((reason) => ({ outputs: [] as string[], reason }));
   if (stops.length === 0) return labels.length > 0 ? { ...result, not_calculated: labels } : result;
   const stopped = names(stops);
+  const credit = stops.find((stop) => stop.over)?.over;
   const kept = <T extends { name: string }>(list: T[]) => list.filter((item) => !stopped.has(item.name));
   const word = new RegExp(`\\b(${[...stopped].join("|")})\\b`);
   const outputs = kept(result.outputs).map((output) => ({
@@ -415,7 +629,8 @@ export function withoutStopped(program: Published, result: ShapedResult, stops: 
   });
   const missing = notCalculated(program, stops, result.outputs.map((output) => output.name)).map((entry, i) => {
     const amount = amounts.find((stop) => covers(stop, stops[i]));
-    return amount ? { ...entry, reason: none ?? amount.without! } : entry;
+    if (amount) return { ...entry, reason: none ?? amount.without! };
+    return credit ? { ...entry, reason: entry.reason.replace(...credit.shown) } : entry;
   });
   return {
     ...result,

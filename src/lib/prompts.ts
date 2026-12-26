@@ -43,7 +43,8 @@ ${lines.join("\n")}
 
 For these results, these rules win over everything below:
 - Never state one: not from memory, not worked out from other results, not as $0, "not met" or "not eligible". The program's other results stand; give them as usual, each under its own name, and don't call one of them the missing result.
-- Under your answer the app prints each sentence from \`not_calculated\`. Don't write it yourself.
+- That goes for a part of it, the most it could be, a figure from the law and a calculation of your own, too: with the child tax credit left out, say nothing about how much of it is paid out.
+- Under your answer the app prints each sentence from \`not_calculated\`. Don't write it yourself. Where an entry has \`waits_for\` and the user already gave these facts, state them (0 for no earnings) and call again.
 - On \`kind: result_stopped\`, reply with the sentences in \`error\`, word for word, with no other section around them. Never leave out or change a fact the user gave, and never fill in a deduction or a limit yourself, to get an amount.`;
 }
 

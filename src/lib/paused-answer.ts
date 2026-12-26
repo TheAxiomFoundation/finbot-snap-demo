@@ -22,12 +22,13 @@
  */
 import type { StreamTextTransform, TextStreamPart, ToolSet } from "ai";
 
+import { periodStartDate } from "./annual-updates";
 import { getCatalog, getProgram } from "./catalog";
 import { isPaused, pausedReply, pausedSnapOf } from "./paused-programs";
 import { givenLines, type Given } from "./snap-given";
 import { SNAP_TABLE_VALUES, type ChatTurn } from "./snap-household";
 import { STATE_NAMES } from "./state-names";
-import { activeStops } from "./stopped-results";
+import { activeStops, otherWording } from "./stopped-results";
 
 const SNAP = /\b(snap|food[- ]?stamps?|food (assistance|benefits?)|nutrition assistance|calfresh|ebt)\b/i;
 const DOLLARS = /\$\s?\d|\b\d[\d,.]*\s?(dollars|usd|bucks)\b/i;
@@ -105,9 +106,11 @@ function withheldFrom(outcome: ToolOutcome): string[] {
   const program = calculatedFor(outcome);
   if (!program) return [];
   const { facts, members } = fields(outcome.args);
-  const { name, outputs } = fields(outcome.result);
+  const { name, outputs, applied } = fields(outcome.result);
+  const { period } = fields(applied);
   const shown = [name, ...list(outputs).map((output) => output.name)];
-  return activeStops(program.slug, fields(facts), list(members).map((member) => ({ facts: fields(member.facts) })))
+  const start = typeof period === "string" ? periodStartDate(period) : undefined;
+  return activeStops(program.slug, fields(facts), list(members).map((member) => ({ facts: fields(member.facts) })), [], start)
     .filter((stop) => stop.outputs?.some((output) => shown.includes(output)))
     .map((stop) => stop.sentence);
 }
@@ -158,10 +161,11 @@ export function withoutPausedResults<M extends ChatMessage>(messages: readonly M
 // -- The running answer ------------------------------------------------------
 
 /** What the tools return in place of a SNAP result for the other States
- *  (snap-household.ts, snap-members.ts, snap-undetermined.ts), and the question
- *  in place of a $0 (stopped-results.ts). */
+ *  (snap-household.ts, snap-members.ts, snap-undetermined.ts), and from
+ *  stopped-results.ts the question in place of a $0 or a credit, and the
+ *  sentence in place of an old amount while nobody looked up the current one. */
 const REFUSALS = new Set([
-  "family_facts_missing",
+  "family_facts_missing", "look_up_instead",
   "household_facts_missing", "age_contradicts_answer", "student_facts_missing", "members_missing", "snap_not_determined",
 ]);
 const MEMBER_REFUSAL = "member_cannot_get_snap";
@@ -183,6 +187,9 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
      *  of one that gave others. */
     const stopped = new Set<string>();
     const leftOut = new Set<string>();
+    /** Those among them that ask for a fact, by program: the next calculation
+     *  has the fact, or asks again. */
+    const waiting = new Map<string, string>();
     /** Programs with a SNAP result in this chat, or any result in this
      *  answer. */
     const calculated = new Set(history.flatMap((outcome) => snapResultFor(outcome) ?? []));
@@ -194,7 +201,14 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
       for (const slug of refusedIn(outcome)) paused.add(slug);
       const { kind, program, error, taken_as_given, not_calculated } = fields(outcome.result);
       if (kind === STOPPED) stopped.add(String(error));
-      for (const { reason } of list(not_calculated)) leftOut.add(String(reason));
+      const asked = calculatedFor(outcome)?.slug;
+      if (asked && waiting.has(asked)) leftOut.delete(waiting.get(asked)!);
+      for (const { reason, waits_for } of list(not_calculated)) {
+        const other = otherWording(String(reason));
+        if (other) leftOut.delete(other);
+        leftOut.add(String(reason));
+        if (asked && waits_for) waiting.set(asked, String(reason));
+      }
       if (kind === MEMBER_REFUSAL) barred.add(String(error));
       if (REFUSALS.has(String(kind))) refusals.set(String(program), String(error));
       // The tools wait for this question, so it's shown after a result too.

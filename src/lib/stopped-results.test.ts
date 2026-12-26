@@ -26,7 +26,7 @@ import { detectProgramSlugs } from "./prefetch";
 import { buildSystemPrompt } from "./prompts";
 import { queryKey, type Facts } from "./request-builder";
 import type { ChatTurn } from "./snap-household";
-import { activeStops, FAMILIES, familyAtZero, partialStops, publishedResults, STOPS, withoutStopped, type Stop } from "./stopped-results";
+import { activeStops, creditOverTax, FAMILIES, familyAtZero, partialStops, publishedResults, STOPS, withoutStopped, type Stop } from "./stopped-results";
 import { createTools } from "./tools";
 
 vi.mock("./engine", async (importOriginal) => ({
@@ -37,6 +37,8 @@ vi.mock("./engine", async (importOriginal) => ({
 /** The amount the stand-in gives for every rule, but for one that is $0. */
 let amount = "5";
 let zero: string | null = null;
+/** Amounts of their own for some rules. */
+let own: Record<string, number> = {};
 async function standIn(slug: string, request: ExecutionRequest): Promise<ExecutionResponse> {
   const judged = new Set(getProgram(slug)!.outputs.filter((o) => o.semantics === "judgment").map(queryKey));
   return {
@@ -48,7 +50,7 @@ async function standIn(slug: string, request: ExecutionRequest): Promise<Executi
         const name = key.split("#").pop()!;
         return [key, judged.has(key)
           ? { kind: "judgment", name, id: key, outcome: passing(name) ?? "not_holds" }
-          : { kind: "scalar", name, id: key, dtype: "decimal", value: { kind: "decimal", value: name === zero ? "0" : amount } }];
+          : { kind: "scalar", name, id: key, dtype: "decimal", value: { kind: "decimal", value: name === zero ? "0" : String(own[name] ?? amount) } }];
       })),
     })),
   };
@@ -73,7 +75,11 @@ const state = (slug: string, slot: string): Facts => {
   return { [slot]: dtype === "bool" ? true : dtype === "date" ? "2026-01-20" : 500 };
 };
 const whole = STOPS.filter((stop) => !stop.outputs);
-const partial = STOPS.filter((stop) => stop.outputs);
+/** The entries that hold always or where a fact is stated. Those for a credit,
+ *  for earlier years and for an old amount have tests of their own. */
+const partial = STOPS.filter((stop) => stop.outputs && !stop.over && !stop.before && !stop.instead);
+/** The entries that hold for a call, but for those that point elsewhere. */
+const holding = (...args: Parameters<typeof activeStops>) => activeStops(...args).filter((stop) => !stop.instead);
 /** The facts under which an entry holds: one set for each fact that triggers it. */
 function cases({ program, when }: Stop): Facts[] {
   const { facts } = answers(program);
@@ -113,14 +119,19 @@ beforeEach(() => {
   vi.mocked(runCompiled).mockImplementation(standIn);
   amount = "5";
   zero = null;
+  own = {};
   onProvenance.mockClear();
 });
 
 describe("the list", () => {
   it("is these entries", () => {
-    expect(STOPS.map(({ program, outputs, when }) => `${program}: ${outputs ? "some results" : "all"}${when ? `, with ${when.given[0]}` : ""}`)).toEqual([
+    expect(STOPS.map(({ program, outputs, when, over, before, instead }) =>
+      `${program}: ${outputs ? "some results" : "all"}${when ? `, with ${when.given[0]}` : ""}${over ? ", larger than the tax" : ""}${before ? `, before ${before}` : ""}${instead ? `, for ${instead}` : ""}`
+    )).toEqual([
       "us-fl-tca: all", "us-az-tanf: all", "us-ct-tanf: all", "us-de-tanf: all", "us-ca-tanf: all", "us-in-tanf: all", "us-ks-tanf: all", "us-ny-tanf: all",
       "us-il-scretd: all", "us-ut-tanf: some results", "us-ak-tanf: some results", "us-tx-tanf: some results", "us-fiit: some results",
+      "us-fiit: some results, larger than the tax", "us-fiit: some results", "us-fiit: some results, before 2025-01-01",
+      "us-fiit: some results, for ctc_phaseout_threshold", "us-ca-snap: some results, for snap_asset_limit", "us-ny-snap: some results, for snap_asset_limit",
       "us-fiit: some results, with prior_deficiency_denial_without_required_eligibility_information",
       "us-ga-tanf: some results, with assistance_unit_included_income",
       "us-tx-tanf: some results, with household_adjusted_gross_income",
@@ -134,7 +145,7 @@ describe("the list", () => {
   it("still names its gaps, in the words of the pinned release", () => {
     const wrong: string[] = [];
     for (const stop of STOPS) {
-      const { program, missing, alsoMissing = [], outputs, under = [], when } = stop;
+      const { program, missing, alsoMissing = [], outputs, under = [], when, over, instead } = stop;
       const catalogued = getProgram(program);
       if (!catalogued) {
         wrong.push(`${program} isn't in the release: delete its entries in stopped-results.ts`);
@@ -144,10 +155,14 @@ describe("the list", () => {
       const note = gapNote(stop, waits(program));
       if (note) wrong.push(note);
       if (missing.length + alsoMissing.length === 0) wrong.push(`${program}: an entry names no gap`);
-      for (const name of when?.given ?? []) if (!slots.has(name)) wrong.push(`${program} has no fact ${name}`);
+      const facts = [...(when?.given ?? []), ...(over ? [...over.firstCredits, ...over.unpaidWhere, ...over.asks.flatMap((ask) => ask.facts)] : [])];
+      for (const name of facts) if (!slots.has(name)) wrong.push(`${program} has no fact ${name}`);
       const results = new Set(catalogued.outputs.map((o) => o.name));
-      for (const name of [...(outputs ?? []), ...under]) if (!results.has(name)) wrong.push(`${program} has no result ${name}`);
-      if (outputs && !catalogued.certified_outputs.some((name) => outputs.includes(name))) wrong.push(`${program}: an entry names no published result`);
+      const named = [...(outputs ?? []), ...under, ...(instead ? [instead] : []), ...(over ? [over.tax, over.children, over.phaseOut, over.earnings, ...over.alongside] : [])];
+      for (const name of named) if (!results.has(name)) wrong.push(`${program} has no result ${name}`);
+      // Two kinds are only looked up by name: an old amount, and this part of a credit.
+      const lookedUp = instead || outputs?.[0] === "ctc_refundable_maximum_under_subsection_h";
+      if (outputs && !lookedUp && !catalogued.certified_outputs.some((name) => outputs.includes(name))) wrong.push(`${program}: an entry names no published result`);
     }
     for (const { program, amounts, facts } of FAMILIES) {
       const results = new Set(getProgram(program)!.outputs.map((o) => o.name));
@@ -188,6 +203,13 @@ describe("the list", () => {
       expect(label, program).toMatch(/^(This is .* without income\. )?Axiom can('t| give) .* can tell you .*\.$/);
       expect(sentence + label, program).not.toMatch(technical);
     }
+    for (const { over, program } of STOPS) {
+      if (!over) continue;
+      expect(over.sentence, program).toMatch(/^The child tax credit .* Axiom can't .* can tell you .*\.$/);
+      // Another entry of the program says that the credit is shown.
+      expect(STOPS.filter((stop) => stop.program === program && stop.sentence.includes(over.shown[0])), program).toHaveLength(1);
+      expect(over.sentence + over.why + over.shown[1] + over.asks.map((ask) => ask.question).join(), program).not.toMatch(technical);
+    }
     for (const { program, question, none } of FAMILIES) {
       expect(question, program).toMatch(/^[A-Z][^.]*\?$/);
       expect(none, program).toMatch(/ is for families with .* can tell you .*\.$/);
@@ -225,13 +247,14 @@ describe("some results of a program", () => {
   it("are nowhere in a compute result, and the others are as they were", async () => {
     for (const stop of partial) {
       const program = getProgram(stop.program)!;
-      const left = program.certified_outputs.filter((name) => !stop.outputs!.includes(name));
+      const besides = holding(stop.program).filter((other) => other !== stop && !stop.outputs!.some((name) => other.outputs!.includes(name)));
+      const left = program.certified_outputs.filter((name) => ![stop, ...besides].some((entry) => entry.outputs!.includes(name)));
       for (const facts of cases(stop)) {
         const args = { program: stop.program, facts, extra_outputs: [...stop.outputs!] };
         const label = `${stop.program} ${JSON.stringify(facts)}`;
         // Without the entry they would be there, but for those another entry
         // takes out whatever the facts.
-        const others = partialStops(stop.program).filter((other) => other !== stop && !other.when).flatMap((other) => other.outputs!);
+        const others = holding(stop.program).filter((other) => other !== stop).flatMap((other) => other.outputs!);
         const before = await without(stop, () => call(tools.compute, args));
         expect(before.outputs!.map((o) => o.name), label).toEqual(expect.arrayContaining(stop.outputs!.filter((name) => !others.includes(name))));
         onProvenance.mockClear();
@@ -243,12 +266,15 @@ describe("some results of a program", () => {
         }
         expect(names(stop.outputs!, text(result)), label).toEqual([]);
         expect(result.outputs!.map((o) => o.name).sort(), label).toEqual([...left].sort());
-        expect(result.primary_output, label).toBe(stop.outputs!.includes(program.primary_output) ? null : program.primary_output);
+        expect(result.primary_output, label).toBe(left.includes(program.primary_output) ? program.primary_output : null);
         // Where no income was stated, the text says that the amount is without.
         const wider = partialStops(stop.program).find((other) => other !== stop && other.without && stop.outputs!.every((name) => other.outputs!.includes(name)));
-        expect(result.not_calculated, label).toEqual([{
+        expect(result.not_calculated, label).toContainEqual({
           outputs: expect.arrayContaining(program.certified_outputs.filter((name) => stop.outputs!.includes(name))), reason: wider?.without ?? stop.sentence,
-        }]);
+        });
+        expect(result.not_calculated!.map((entry) => entry.reason).filter((reason) => reason !== (wider?.without ?? stop.sentence)), label).toEqual(
+          besides.filter((other) => program.certified_outputs.some((name) => other.outputs!.includes(name))).map((other) => other.sentence)
+        );
         expect(onProvenance, label).toHaveBeenCalledOnce();
       }
     }
@@ -287,8 +313,7 @@ describe("some results of a program", () => {
     for (const stop of partial) {
       const program = getProgram(stop.program)!;
       const facts = cases(stop)[0];
-      const active = activeStops(stop.program, facts);
-      expect(active, stop.program).toEqual([stop]);
+      expect(activeStops(stop.program, facts), stop.program).toContain(stop);
       for (const { name, id } of program.outputs) {
         if (!stop.outputs!.includes(name)) continue;
         for (const output of [name, id ?? name]) {
@@ -304,13 +329,13 @@ describe("some results of a program", () => {
 
   it("stay where the entry's fact isn't stated", async () => {
     for (const stop of partial.filter((s) => s.when)) {
-      const always = partialStops(stop.program).filter((s) => !s.when);
+      const always = holding(stop.program);
       const base = answers(stop.program).facts;
-      expect(activeStops(stop.program, base), stop.program).toEqual(always);
+      expect(holding(stop.program, base), stop.program).toEqual(always);
       for (const slot of stop.when!.given) {
         const zero: Facts = { [slot]: slotsOf(stop.program).get(slot)!.dtype === "bool" ? false : 0 };
-        expect(activeStops(stop.program, { ...base, ...zero }), slot).toEqual(always);
-        expect(activeStops(stop.program, base, [{ facts: state(stop.program, slot) }]), slot).toEqual([stop]);
+        expect(holding(stop.program, { ...base, ...zero }), slot).toEqual(always);
+        expect(holding(stop.program, base, [{ facts: state(stop.program, slot) }]), slot).toEqual([stop]);
       }
     }
   });
@@ -330,12 +355,11 @@ describe("some results of a program", () => {
 
   it("a credit denied before is the only fact of the income tax that takes the credits out", async () => {
     const denied = "prior_deficiency_denial_without_required_eligibility_information";
-    const [always] = partialStops("us-fiit");
     for (const slot of slotsOf("us-fiit").values()) {
       if (slot.dtype !== "bool" && typeof slot.default !== "number") continue;
-      const active = activeStops("us-fiit", state("us-fiit", slot.name));
+      const active = holding("us-fiit", state("us-fiit", slot.name));
       if (slot.name === denied) expect(active).toEqual([expect.objectContaining({ sentence: expect.stringContaining("denied before") })]);
-      else expect(active, slot.name).toEqual([always]);
+      else expect(active, slot.name).toEqual(holding("us-fiit"));
     }
     const result = await call(tools.compute, { program: "us-fiit", facts: { filing_status: 1, taxable_income: 95000, [denied]: true } });
     expect(result.outputs!.map((o) => o.name)).toEqual(["regular_tax_before_credits"]);
@@ -348,7 +372,7 @@ describe("some results of a program", () => {
     for (const { program, outputs, without: label } of labelled) {
       const reasons = (result: Result) => result.not_calculated?.map((entry) => entry.reason);
       expect(reasons(await call(tools.compute, { program })), program).toEqual([label]);
-      const always = partialStops(program).filter((stop) => !stop.when).flatMap((stop) => stop.outputs!);
+      const always = holding(program).flatMap((stop) => stop.outputs!);
       for (const output of outputs!.filter((name) => !always.includes(name))) {
         expect(reasons(await call(tools.lookup_value, { program, output })), output).toEqual([label]);
       }
@@ -474,7 +498,7 @@ describe("some results of a program", () => {
     const digest = prompt.slice(prompt.indexOf("ENCODED COVERAGE"), prompt.indexOf("\n\nPAUSED"));
     for (const slug of new Set(partial.map((stop) => stop.program))) {
       const program = getProgram(slug)!;
-      const always = partialStops(slug).filter((stop) => !stop.when).flatMap((stop) => stop.outputs!);
+      const always = holding(slug).flatMap((stop) => stop.outputs!);
       const published = publishedResults(program);
       expect(published.published_outputs).toEqual(program.certified_outputs.filter((name) => !always.includes(name)));
       expect(published.primary_output).toBe(always.includes(program.primary_output) ? null : program.primary_output);
@@ -499,12 +523,189 @@ describe("some results of a program", () => {
   });
 });
 
+describe("the child tax credit", () => {
+  const credit = "ctc_after_advance_payments";
+  const entry = STOPS.find((stop) => stop.over)!;
+  const over = entry.over!;
+  const wages = "employee_compensation_includible_in_gross_income";
+  const program = "us-fiit";
+  /** A family in the stand-in engine, and what somebody said about it. */
+  const family = (children: number, tax: number, earned: number, more: Record<string, number> = {}) => {
+    own = { ctc_after_advance_payments: 2200 * children, ctc_before_advance_payments: 2200 * children, [over.children]: children, [over.tax]: tax, earned_income: earned, eitc: 4427, ...more };
+    return { filing_status: 3, taxable_income: tax * 10, [wages]: earned };
+  };
+  const compute = (facts: Facts = {}, more: object = {}) => call(tools.compute, { program, period: "2026", facts, ...more });
+  const reasons = (result: Result) => result.not_calculated!.map((e) => e.reason);
+
+  it("stays where all of it is certainly paid, to the cent of the law's limits", () => {
+    const { amounts } = getCatalog();
+    expect(Object.keys(amounts).sort()).toEqual([over.perChild, over.rate, over.above].sort());
+    const [perChild, rate, above] = [over.perChild, over.rate, over.above].map((id) => amounts[id].value);
+    const given = { taxable_income: 1, [wages]: 1 };
+    const stop = (children: number, value: number, tax: number, earned: number, facts: Facts = {}, start = "2026-01-01", from = amounts) =>
+      creditOverTax(program, [], { ...given, ...facts }, [], [
+        { name: credit, value }, { name: over.tax, value: tax }, { name: over.children, value: children }, { name: over.earnings, value: earned },
+      ], start, from);
+    for (const children of [1, 2, 3]) {
+      const full = 2200 * children;
+      // The amount per child, with earnings to spare.
+      const tax = full - perChild * children;
+      expect(stop(children, full, tax, 90000), `${children}`).toBeNull();
+      expect(stop(children, full, tax - 0.1, 90000), `${children}`).toMatchObject({ sentence: over.sentence });
+      // The share of the earnings, with tax to spare for the other limit.
+      const earned = above + (full - tax - 100) / rate;
+      expect(stop(children, full, tax + 100, earned), `${children}`).toBeNull();
+      expect(stop(children, full, tax + 100, earned - 1), `${children}`).toMatchObject({ sentence: over.sentence });
+      // The tax covers it, whatever the earnings.
+      expect(stop(children, full, full, 0), `${children}`).toBeNull();
+      expect(stop(children, full, full - 1, 0), `${children}`).not.toBeNull();
+    }
+    // $500 for another dependent is never paid out.
+    expect(stop(0, 500, 499, 90000)).not.toBeNull();
+    expect(stop(0, 500, 500, 90000)).toBeNull();
+    expect(stop(1, 2700, 999, 90000)).not.toBeNull();
+    expect(stop(1, 2700, 1000, 90000)).toBeNull();
+    // Nor more than what a high income leaves of the children's credit.
+    const high = (value: number, off: number) => creditOverTax(program, [], given, [], [
+      { name: credit, value }, { name: over.tax, value: 0 }, { name: over.children, value: 1 }, { name: over.phaseOut, value: off }, { name: over.earnings, value: 250000 },
+    ], "2026-01-01", amounts);
+    expect(high(700, 2000)).not.toBeNull();
+    expect(high(850, 850)).toBeNull();
+    // Another credit takes the tax first.
+    for (const name of over.firstCredits) {
+      expect(stop(1, 2200, 2200, 0, { [name]: 1 }), name).not.toBeNull();
+      expect(stop(1, 2200, 600, 90000, { [name]: 100 }), name).toBeNull();
+      expect(stop(1, 2200, 600, 90000, { [name]: 101 }), name).not.toBeNull();
+    }
+    // Nothing is paid out to somebody who leaves foreign earnings out.
+    for (const name of over.unpaidWhere) {
+      expect(stop(1, 2200, 2100, 90000, { [name]: true }), name).not.toBeNull();
+      expect(stop(1, 2200, 2100, 90000, { [name]: false }), name).toBeNull();
+    }
+    // Nor counted where an amount is missing, or isn't in force yet.
+    expect(stop(1, 2200, 2100, 90000, {}, "2025-01-01")).not.toBeNull();
+    expect(stop(1, 2200, 2100, 90000, {}, "2026-01-01", {})).not.toBeNull();
+    expect(stop(1, 0, 0, 0)).toBeNull();
+  });
+
+  it("is nowhere in the result where it isn't, and the earned income credit is", async () => {
+    for (const [tax, earned] of [[0, 15000], [0, 0], [499.9, 29149]]) {
+      const facts = family(1, tax, earned);
+      const result = await compute(facts, { extra_outputs: ["ctc_before_advance_payments", ...over.alongside] });
+      expect(names([...entry.outputs!, ...over.alongside], text(result))).toEqual([]);
+      expect(result.outputs!.map((o) => o.name)).toEqual(["regular_tax_before_credits", "eitc"]);
+      expect(result.outputs).toContainEqual(expect.objectContaining({ name: "eitc", value: 4427 }));
+      expect(reasons(result)).toEqual([partialStops(program)[0].sentence.replace(...over.shown), over.sentence]);
+      expect(reasons(result)[0]).not.toContain("child tax credit");
+      for (const output of entry.outputs!) {
+        expect(await call(tools.lookup_value, { program, period: "2026", output, facts }), output).toEqual({
+          error: over.sentence, kind: "result_stopped", program, hint: expect.any(String),
+        });
+      }
+    }
+    // By itself, the most anybody gets per child stays.
+    for (const output of over.alongside) {
+      const looked = await call(tools.lookup_value, { program, period: "2026", output });
+      expect(looked, output).toMatchObject({ name: output, value: 5 });
+      expect(looked, output).not.toHaveProperty("not_calculated");
+    }
+  });
+
+  it("is as it was, letter for letter, where the tax covers it or the rest is paid", async () => {
+    for (const [children, tax, earned] of [[1, 3948, 60000], [2, 1585, 40000], [1, 2200, 0], [0, 0, 0]]) {
+      const facts = family(children, tax, earned);
+      for (const run of [() => compute(facts), () => call(tools.lookup_value, { program, period: "2026", output: credit, facts })]) {
+        const result = await run();
+        expect(result, `${children} ${tax}`).toEqual(await without(entry, run));
+        expect(JSON.stringify(result), `${children} ${tax}`).toContain(credit);
+      }
+    }
+  });
+
+  it("asks for the taxable income or the earnings while nobody gave them", async () => {
+    const { taxable_income, ...earnings } = family(1, 0, 15000);
+    const cases: Array<[Facts, string, readonly string[]]> = [
+      [earnings, "What is your taxable income, after deductions? ", over.asks[1].facts],
+      [{ taxable_income }, "How much did you earn from work in the year? ", over.asks[0].facts],
+      [{ taxable_income, adjusted_gross_income: 15000 }, "How much did you earn from work in the year? ", over.asks[0].facts],
+      [{}, "How much did you earn from work in the year, and what is your taxable income, after deductions? ", over.asks.flatMap((ask) => ask.facts)],
+    ];
+    for (const [facts, question, waits_for] of cases) {
+      const result = await compute(facts);
+      expect(result.not_calculated, question).toContainEqual({ outputs: [credit], reason: question + over.why, waits_for });
+      expect(names([credit], text(result)), question).toEqual([]);
+      expect(await call(tools.lookup_value, { program, period: "2026", output: credit, facts }), question).toEqual({
+        error: question + over.why, kind: "family_facts_missing", program, hint: expect.stringContaining(waits_for.join(", ")),
+      });
+    }
+    // $0 and a member's own fact are answers, too.
+    expect(reasons(await compute({ taxable_income: 0, [wages]: 0 }))).toContain(over.sentence);
+    const business = { taxable_income: 0, net_earnings_from_self_employment_after_self_employment_tax_deduction: 9000 };
+    expect(reasons(await compute(business))).toContain(over.sentence);
+  });
+
+  it("is left to the entry for a credit denied before", async () => {
+    const denied = { ...family(1, 0, 15000), prior_deficiency_denial_without_required_eligibility_information: true };
+    expect(reasons(await compute(denied))).toEqual([expect.stringContaining("denied before")]);
+  });
+
+  it("isn't given for a year before the amount per child was the one in the rules", async () => {
+    const early = STOPS.find((stop) => stop.before)!;
+    const facts = family(1, 5000, 60000);
+    for (const output of early.outputs!) {
+      for (const period of ["2018", "2024", "2024-12"]) {
+        expect(await call(tools.lookup_value, { program, period, output, facts }), `${output} ${period}`).toMatchObject({ kind: "result_stopped", error: early.sentence });
+      }
+      for (const period of ["2025", "2026"]) expect(await call(tools.lookup_value, { program, period, output, facts }), `${output} ${period}`).toMatchObject({ name: output });
+    }
+    expect(await call(tools.lookup_value, { program, period: "2024", output: "eitc", facts })).toMatchObject({ name: "eitc" });
+  });
+});
+
+describe("an amount that the law has raised or replaced since", () => {
+  const old = STOPS.filter((stop) => stop.instead);
+
+  it("points to the right one, before the engine", async () => {
+    expect(old.length).toBe(3);
+    for (const { program, outputs, instead, sentence } of old) {
+      const { id } = getProgram(program)!.outputs.find((o) => o.name === outputs![0])!;
+      for (const output of [outputs![0], id!]) {
+        expect(await call(tools.lookup_value, { program, output, facts: answers(program).facts })).toEqual({
+          error: sentence, kind: "look_up_instead", program, hint: expect.stringContaining(`Look up ${instead} `),
+        });
+      }
+      expect(runCompiled, program).not.toHaveBeenCalled();
+      const result = await call(tools.compute, { program, facts: answers(program).facts, extra_outputs: [outputs![0], instead!] });
+      expect(names(outputs!, text(result).replaceAll(instead!, "")), program).toEqual([]);
+      expect(result.outputs!.map((o) => o.name), program).toContain(instead);
+      expect(result.not_calculated, program).toContainEqual({ outputs: [outputs![0]], reason: sentence });
+      vi.mocked(runCompiled).mockClear();
+    }
+  });
+
+  it("isn't in the prompt or a description, and changes no other answer", async () => {
+    const prompt = buildSystemPrompt();
+    for (const { program, outputs, sentence } of old) {
+      expect(prompt, program).not.toContain(sentence);
+      expect(JSON.stringify(await call(tools.describe_program, { program })), program).not.toContain(sentence);
+      expect(names(outputs!, JSON.stringify(await call(tools.describe_program, { program }))), program).toEqual([]);
+    }
+    for (const program of ["us-ca-snap", "us-ny-snap"]) {
+      const entry = old.find((stop) => stop.program === program)!;
+      const run = () => call(tools.compute, { program, facts: answers(program).facts });
+      const result = await run();
+      expect(result).not.toHaveProperty("not_calculated");
+      expect(result).toEqual(await without(entry, run));
+    }
+  });
+});
+
 describe("in one answer", () => {
   it("a family's income can't be left out to get an amount after all", async () => {
     for (const stop of partial.filter((s) => s.when && !s.answersWithout)) {
       const chat = createTools(undefined, [{ role: "user", text: "How much would I get?" }]);
       const [facts] = cases(stop);
-      const always = partialStops(stop.program).filter((other) => !other.when).flatMap((other) => other.outputs!);
+      const always = holding(stop.program).flatMap((other) => other.outputs!);
       const output = stop.outputs!.find((name) => getProgram(stop.program)!.certified_outputs.includes(name) && !always.includes(name))!;
       expect(await call(chat.lookup_value, { program: stop.program, output, facts })).toMatchObject({ kind: "result_stopped" });
       for (const retry of [await call(chat.lookup_value, { program: stop.program, output }), await call(chat.compute, { program: stop.program })]) {
@@ -566,6 +767,38 @@ describe("in one answer", () => {
     amount = "3360";
     const given = outcome("us-ga-tanf", await call(tools.compute, { program: "us-ga-tanf" }));
     expect(await shown([asked, given], "**$280 a month.**")).toBe(`**$280 a month.**\n\n${label}`);
+  });
+
+  it("the question about a credit goes once the next call has the answer", async () => {
+    const [always] = partialStops("us-fiit");
+    const { over } = STOPS.find((stop) => stop.over)!;
+    own = { ctc_after_advance_payments: 2200, ctc_before_advance_payments: 2200, [over!.tax]: 0, [over!.children]: 1, earned_income: 15000 };
+    const run = async (facts: Facts) => outcome("us-fiit", await call(tools.compute, { program: "us-fiit", period: "2026", facts }), { facts });
+    const earned = { employee_compensation_includible_in_gross_income: 15000 };
+    const [asked, stopped] = [await run(earned), await run({ ...earned, taxable_income: 0 })];
+    const say = "**Your earned income tax credit is $4,427.**";
+    const question = `What is your taxable income, after deductions? ${over!.why}`;
+    const left = always.sentence.replace(...over!.shown);
+    expect(await shown([asked], say)).toBe(`${say}\n\n${left}\n\n${question}`);
+    expect(await shown([asked, stopped], say)).toBe(`${say}\n\n${left}\n\n${over!.sentence}`);
+    own[over!.tax] = 3948;
+    expect(await shown([asked, await run({ ...earned, taxable_income: 35850 })], say)).toBe(`${say}\n\n${always.sentence}`);
+    // Looked up by itself, the question or the sentence is the whole reply.
+    own[over!.tax] = 0;
+    const lookup = async (facts: Facts) => {
+      const args = { period: "2026", output: "ctc_after_advance_payments", facts };
+      return outcome("us-fiit", await call(tools.lookup_value, { program: "us-fiit", ...args }), args, "lookup_value");
+    };
+    expect(await shown([await lookup(earned)], "You get $1,700.")).toBe(question);
+    expect(await shown([await lookup({ ...earned, taxable_income: 0 })], "You get $1,700.")).toBe(over!.sentence);
+  });
+
+  it("the sentence about an old amount goes once the right one is looked up", async () => {
+    const stop = STOPS.find((entry) => entry.instead === "ctc_phaseout_threshold")!;
+    const lookup = async (output: string) => outcome("us-fiit", await call(tools.lookup_value, { program: "us-fiit", output }), { output }, "lookup_value");
+    const refused = await lookup(stop.outputs![0]);
+    expect(await shown([refused], "It starts at $75,000.")).toBe(stop.sentence);
+    expect(await shown([refused, await lookup(stop.instead!)], "It starts at $200,000.")).toBe("It starts at $200,000.");
   });
 
   it("the sentence stands under the results that are left, once", async () => {
