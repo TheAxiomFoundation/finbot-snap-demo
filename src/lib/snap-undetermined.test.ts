@@ -58,7 +58,7 @@ describe("Colorado SNAP without a $0 or \"not eligible\"", () => {
     vi.mocked(runCompiled).mockImplementation(async (slug, request) => {
       const response = await mockRun()(slug, request);
       request.queries.forEach((query, i) => {
-        const key = query.outputs.find((o) => o.endsWith("#snap_benefit"));
+        const key = query.outputs.find((o) => /(^|#)snap_benefit$/.test(o));
         if (key) response.results[i].outputs[key] = { kind: "scalar", name: "snap_benefit", id: key, dtype: "decimal", value: { kind: "decimal", value: "0" } };
       });
       return response;
@@ -99,7 +99,9 @@ describe("Colorado SNAP without a $0 or \"not eligible\"", () => {
 });
 
 describe.skipIf(!engineAvailable())("on the real engine", () => {
-  beforeEach(() => vi.mocked(runCompiled).mockImplementation(runEngine));
+  beforeEach(() => {
+    vi.mocked(runCompiled).mockImplementation(runEngine);
+  });
   const EARNED = "snap_countable_earned_income";
   const SAVINGS = "liquid_resource_current_redemption_rate";
   const family: Facts[] = [{ member_age: 40 }, { member_age: 8 }, { member_age: 5 }];
