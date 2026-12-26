@@ -31,6 +31,8 @@ import { buildSystemPrompt } from "./prompts";
 import * as requestBuilder from "./request-builder";
 import { STATE_QUESTION } from "./snap-household";
 import { STARTERS } from "./starters";
+import * as stoppedResults from "./stopped-results";
+import { partialStops, publishedResults, STOPS } from "./stopped-results";
 import { createTools } from "./tools";
 
 // No engine: a paused program must not reach it, and the others only have to.
@@ -41,6 +43,8 @@ vi.mock("./engine", async (importOriginal) => ({
 
 const programs = catalog.getCatalog().programs;
 const paused = Object.keys(PAUSED_PROGRAMS);
+/** With the programs stopped-results.ts stops as a whole. */
+const refused = [...paused, ...STOPS.filter((stop) => !stop.outputs).map((stop) => stop.program)].sort();
 const available = programs.filter((p) => !isPaused(p.slug));
 const onProvenance = vi.fn();
 const tools = createTools(onProvenance);
@@ -124,9 +128,11 @@ describe("the tools", () => {
       expect(await call(tools.describe_program, { program: program.slug }), program.slug).toEqual(describeProgramPayload(program));
       vi.mocked(runCompiled).mockClear();
       const computed = await call(tools.compute, { program: program.slug, ...answers(program.slug) });
-      expect(computed, program.slug).toMatchObject({ program: program.slug, primary_output: program.primary_output });
-      const looked = await call(tools.lookup_value, { program: program.slug, output: program.primary_output, ...answers(program.slug) });
-      expect(looked, program.slug).toMatchObject({ program: program.slug, name: program.primary_output });
+      const { primary_output, published_outputs } = publishedResults(program);
+      expect(computed, program.slug).toMatchObject({ program: program.slug, primary_output });
+      const output = primary_output ?? published_outputs[0];
+      const looked = await call(tools.lookup_value, { program: program.slug, output, ...answers(program.slug) });
+      expect(looked, program.slug).toMatchObject({ program: program.slug, name: output });
       const ran = vi.mocked(runCompiled).mock.calls.map(([slug]) => slug);
       expect(ran.length, program.slug).toBeGreaterThanOrEqual(2);
       expect(new Set(ran)).toEqual(new Set([program.slug]));
@@ -141,14 +147,26 @@ describe("the tools", () => {
       expect(listed.search_matches).toContainEqual(expect.objectContaining({ program: slug, legal_id: expect.any(String) }));
     }
     const all = (await call(tools.list_programs, {})).programs as Array<{ slug: string; paused?: true }>;
-    expect(all.filter((p) => p.paused).map((p) => p.slug).sort()).toEqual([...paused].sort());
+    expect(all.filter((p) => p.paused).map((p) => p.slug).sort()).toEqual(refused);
   });
 });
 
 describe("another program or another State's program", () => {
   const lookup = (args: object) => call(tools.lookup_value, args);
 
+  // Florida's cash program is stopped as a whole today. Its food stamp rules
+  // must stay refused once its entry goes.
   it("gives no Florida food stamp value under the cash program", async () => {
+    const at = STOPS.findIndex((stop) => stop.program === "us-fl-tca");
+    const [entry] = STOPS.splice(at, 1);
+    try {
+      await noFoodStampValue();
+    } finally {
+      STOPS.splice(at, 0, entry);
+    }
+  });
+
+  async function noFoodStampValue() {
     const tca = catalog.getProgram("us-fl-tca")!;
     const foodStamps = tca.outputs.filter((o) => pausedSnapOf(tca, o));
     // Manual 2600 pages 8 to 10 are the food stamp income tests, net income
@@ -178,10 +196,10 @@ describe("another program or another State's program", () => {
         if (match.program === "us-fl-tca") expect(foodStamps.map((o) => o.name)).not.toContain(match.name);
       }
     }
-  });
+  }
 
   it("keeps every cash and tax value, published or not", () => {
-    for (const program of available.filter((p) => p.program_id !== "snap")) {
+    for (const program of programs.filter((p) => p.program_id !== "snap")) {
       const hidden = program.outputs.filter((o) => pausedSnapOf(program, o));
       if (program.slug !== "us-fl-tca") expect(hidden, program.slug).toEqual([]);
       for (const output of hidden) {
@@ -242,7 +260,7 @@ describe("what the model is told", () => {
     const digest = prompt.slice(prompt.indexOf("ENCODED COVERAGE"), prompt.indexOf("Tool sequence")).split("\n\nPAUSED")[0];
     expect(digest).toContain(`(${available.length} programs):`);
     for (const program of available) expect(digest).toContain(`\n- ${program.slug} — `);
-    for (const slug of paused) {
+    for (const slug of refused) {
       expect(digest).not.toContain(slug);
       expect(prompt).toContain(`: "${pausedReply(slug)}"\n`);
     }
@@ -270,7 +288,7 @@ describe("the pages", () => {
       "@/lib/annual-updates": annualUpdates, "@/lib/catalog": catalog, "@/lib/catalog-overlay": overlay,
       "@/lib/citations": citations, "@/lib/copy": copy, "@/lib/coverage": coverage, "@/lib/model": model,
       "@/lib/model-label": modelLabel, "@/lib/paused-programs": pausedPrograms, "@/lib/pin-stamp": pinStamp,
-      "@/lib/request-builder": requestBuilder,
+      "@/lib/request-builder": requestBuilder, "@/lib/stopped-results": stoppedResults,
       ...modules,
     };
     runInNewContext(ts.transpileModule(readFileSync(filename, "utf8"), {
@@ -289,6 +307,7 @@ describe("the pages", () => {
     text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#x27;");
   /** The limitations a page shows for a program that isn't paused. */
   const limitations = (program: catalog.CatalogProgram) => [
+    ...partialStops(program.slug).map((stop) => stop.sentence),
     ...overlay.programDisclosures(program),
     ...annualUpdates.annualUpdateNoticesAt(program, annualUpdates.periodStartDate(requestBuilder.defaultPeriodFor(program))),
   ];
@@ -297,7 +316,7 @@ describe("the pages", () => {
     const Page = loadPage("page.tsx", { "@/components/FinBotPage": { FinBotPage: () => null } });
     const props = Page().props as { coverage: coverage.CoverageSummary; programCoverage: coverage.ProgramCoverageStatuses };
     const states = programs.filter((p) => p.program_id === "snap").length - paused.length;
-    expect(props.coverage.total).toBe(programs.length - paused.length);
+    expect(props.coverage.total).toBe(programs.length - refused.length);
     expect(props.coverage.groups.find((g) => g.key === "snap")).toMatchObject({ count: states, phrase: `SNAP in ${states} states` });
     expect(coverage.coverageSentence(props.coverage)).toContain(`SNAP in ${states} states`);
     expect(Object.keys(props.programCoverage).sort()).toEqual(available.map((p) => p.slug).sort());
@@ -305,7 +324,7 @@ describe("the pages", () => {
 
   it("the program list shows the reason in place of a paused program's limitations", () => {
     const page = renderToStaticMarkup(loadPage("programs/page.tsx")());
-    expect(page).toContain(`${programs.length} programs${paused.length ? ` (${paused.length} paused)` : ""} · `);
+    expect(page).toContain(`${programs.length} programs${refused.length ? ` (${refused.length} paused)` : ""} · `);
     const cards = page.split('class="card"').slice(1);
     expect(cards).toHaveLength(programs.length);
     for (const program of programs) {
@@ -328,13 +347,20 @@ describe("the pages", () => {
   it("a program's own page shows the reason, and keeps its rules", async () => {
     const ProgramPage = loadPage("programs/[slug]/page.tsx");
     const render = async (slug: string) => renderToStaticMarkup(await ProgramPage({ params: Promise.resolve({ slug }) }));
-    for (const slug of paused) {
+    for (const slug of refused) {
       const program = catalog.getProgram(slug)!;
       const page = await render(slug);
       expect(page).toContain(html(pausedNotice(slug)));
       for (const note of limitations(program)) expect(page).not.toContain(html(note));
       expect(page).not.toContain("readable via lookup_value");
       for (const output of program.certified_outputs) expect(page).toContain(`>${output}</span>`);
+    }
+    // A program with some results stopped marks these, and gives the sentence.
+    for (const program of available) {
+      const { published_outputs } = publishedResults(program);
+      const page = await render(program.slug);
+      expect(page.split("not calculated yet"), program.slug).toHaveLength(program.certified_outputs.length - published_outputs.length + 1);
+      for (const { sentence } of partialStops(program.slug)) expect(page, program.slug).toContain(html(sentence));
     }
     const california = await render("us-ca-snap");
     expect(california).not.toContain("Paused");

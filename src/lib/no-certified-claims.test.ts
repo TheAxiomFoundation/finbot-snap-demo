@@ -17,6 +17,7 @@ import { isPaused, pausedReply } from "./paused-programs";
 import { prefetchSection } from "./prefetch";
 import { buildSystemPrompt } from "./prompts";
 import { buildRequest, shapeResult } from "./request-builder";
+import { publishedResults } from "./stopped-results";
 import { tools } from "./tools";
 
 // lookup_value runs the engine; stub it so the payload test stays offline.
@@ -67,7 +68,8 @@ describe("no certified claims", () => {
     expect(listed).toContain("published_output");
     expect(listed).not.toMatch(CERTIFIED);
     for (const program of getCatalog().programs) {
-      const looked = JSON.stringify(await run(tools.lookup_value, { program: program.slug, output: program.primary_output, ...answers(program.slug) }));
+      const { primary_output, published_outputs } = publishedResults(program);
+      const looked = JSON.stringify(await run(tools.lookup_value, { program: program.slug, output: primary_output ?? published_outputs[0], ...answers(program.slug) }));
       expect(looked, program.slug).toContain(isPaused(program.slug) ? pausedReply(program.slug) : "published_output");
       expect(looked, program.slug).not.toMatch(CERTIFIED);
     }

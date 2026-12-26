@@ -44,6 +44,7 @@ import { resultOf, takenAsGiven, type Given } from "./snap-given";
 import { ageContradiction, questionBefore, SNAP_TABLE_VALUES, type ChatTurn, type HouseholdQuestion } from "./snap-household";
 import { memberRefusal, memberRules, type MemberRefusal } from "./snap-members";
 import { undeterminedSnap } from "./snap-undetermined";
+import { activeStops, publishedResults, withoutStopped, type Stop } from "./stopped-results";
 
 const FactsSchema = z
   .record(z.union([z.boolean(), z.number(), z.string()]))
@@ -83,6 +84,18 @@ function pausedProgram(slug: string): PausedProgram {
     kind: "program_paused",
     program: slug,
     hint: "Reply with the sentences in `error`, word for word. Give no amount, limit or eligibility opinion for this program from memory, the federal rules, a legal text or another State's program, and don't try another tool to get one.",
+  };
+}
+
+/** In place of a result that stopped-results.ts takes out. */
+type StoppedCall = { error: string; kind: "result_stopped"; program: string; hint: string };
+
+function stoppedCall(slug: string, stops: readonly Stop[]): StoppedCall {
+  return {
+    error: stops.map((stop) => stop.sentence).join(" "),
+    kind: "result_stopped",
+    program: slug,
+    hint: "Reply with the sentences in `error`, word for word. Don't say $0, \"not met\" or \"not eligible\", and don't try again without a fact the user gave or with a deduction or limit of your own.",
   };
 }
 
@@ -313,6 +326,16 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
   const noteBarred = (refusal: MemberRefusal) => {
     if (chat && refusal.kind === "member_cannot_get_snap") barredHere.set(refusal.program, refusal);
   };
+  /** What stopped-results.ts takes out of a result with these facts. In a chat
+   *  an entry holds for the rest of the answer: the next call would only have
+   *  to leave the family's income out. */
+  const stoppedHere = new Map<string, Set<Stop>>();
+  const stopsFor = ({ program, facts, members }: BuildOptions): Stop[] => {
+    const earlier = stoppedHere.get(program.slug) ?? new Set<Stop>();
+    const stops = activeStops(program.slug, facts, members, earlier);
+    if (chat) stoppedHere.set(program.slug, new Set([...earlier, ...stops.filter((stop) => stop.when && !stop.answersWithout)]));
+    return stops;
+  };
   /** What a SNAP result took as given, for the line under the answer. */
   const given = (options: BuildOptions, name: string, value: unknown): { taken_as_given?: Given } =>
     options.program.program_id === "snap" ? { taken_as_given: { result: resultOf(name, value), facts: takenAsGiven(options) } } : {};
@@ -339,9 +362,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
             jurisdiction: p.jurisdiction,
             display_name: p.display_name,
             default_period: defaultPeriodFor(p),
-            primary_output: p.primary_output,
-            published_outputs: p.certified_outputs,
-            acknowledged_incomplete: p.acknowledged_incomplete,
+            ...publishedResults(p),
             ...(isPaused(p.slug) && { paused: true }),
           }));
         // A paused program's rules stay findable, for questions about the law;
@@ -428,9 +449,11 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           if (barred) noteBarred(barred);
           const withheld = barred ?? undetermined;
           if (withheld) return withheld;
-          const { provenance, stamps, ...rest } = full;
-          const headline = rest.outputs.find((o) => o.name === program.primary_output);
-          const result = { ...rest, ...given(options, program.primary_output, headline?.value) };
+          const stops = stopsFor(options);
+          if (program.certified_outputs.every((name) => stops.some((stop) => stop.outputs?.includes(name)))) return stoppedCall(program.slug, stops);
+          const { provenance, stamps, ...rest } = withoutStopped(program, full, stops);
+          const headline = rest.outputs.find((o) => o.name === program.primary_output) ?? rest.outputs.find((o) => o.published_output);
+          const result = { ...rest, ...given(options, headline?.name ?? program.primary_output, headline?.value) };
           onProvenance?.({ type: "provenance", tool: "compute", program: program.slug, stamps, provenance });
           return extraErrors.length === 0
             ? result
@@ -480,6 +503,8 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           if (barred) noteBarred(barred);
           const withheld = barred ?? undetermined;
           if (withheld) return withheld;
+          const stop = stopsFor(options).find(({ outputs }) => outputs?.includes(meta.name));
+          if (stop) return stoppedCall(program.slug, [stop]);
           onProvenance?.({
             type: "provenance",
             tool: "lookup_value",

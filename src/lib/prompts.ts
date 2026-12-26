@@ -9,6 +9,7 @@ import { FINBOT_MODEL_NAME } from "./model";
 import { MODEL_PROVIDER, modelDisplayName } from "./model-label";
 import { isPaused, pausedReply } from "./paused-programs";
 import { defaultPeriodFor } from "./request-builder";
+import { notCalculated, partialStops, publishedResults } from "./stopped-results";
 
 let cached: { key: string; prompt: string } | null = null;
 
@@ -29,6 +30,23 @@ For a paused program these rules win over everything below:
 - Questions about what the law says are welcome: find the rule with list_programs \`search\`, read it with fetch_citation, and explain it without applying it to the user's household.`;
 }
 
+/** The results that stopped-results.ts takes out; "" when none is. */
+function stoppedSection(programs: CatalogProgram[]): string {
+  const lines = programs.flatMap((p) =>
+    notCalculated(p, partialStops(p.slug)).map(({ outputs, reason }) => `- ${p.slug} — ${outputs.join(", ")}: "${reason}"`)
+  );
+  if (lines.length === 0) return "";
+  return `
+
+NOT CALCULATED — Axiom can't work out these results yet, always or in the case the sentence names. The tools leave them out and say why (\`not_calculated\`), or refuse the call (\`kind: result_stopped\`):
+${lines.join("\n")}
+
+For these results, these rules win over everything below:
+- Never state one: not from memory, not worked out from other results, not as $0, "not met" or "not eligible". The program's other results stand; give them as usual, each under its own name, and don't call one of them the missing result.
+- Under your answer the app prints each sentence from \`not_calculated\`. Don't write it yourself.
+- On \`kind: result_stopped\`, reply with the sentences in \`error\`, word for word, with no other section around them. Never leave out or change a fact the user gave, and never fill in a deduction or a limit yourself, to get an amount.`;
+}
+
 export function buildSystemPrompt(): string {
   const cacheKey = new Date().toISOString().slice(0, 7); // rebuild on month rollover
   if (cached?.key === cacheKey) return cached.prompt;
@@ -38,12 +56,13 @@ export function buildSystemPrompt(): string {
   const digest = programs
     .map((p) => {
       const grain = /^\d{4}$/.test(p.period) ? "annual" : "monthly";
-      const incomplete = p.acknowledged_incomplete.length
-        ? `; incomplete: ${p.acknowledged_incomplete.join(", ")}`
+      const { primary_output, published_outputs, acknowledged_incomplete } = publishedResults(p);
+      const incomplete = acknowledged_incomplete.length
+        ? `; incomplete: ${acknowledged_incomplete.join(", ")}`
         : "";
       const period = defaultPeriodFor(p);
       const stale = annualUpdateDigestNote(p, periodStartDate(period));
-      return `- ${p.slug} — ${p.display_name} (${grain}, defaults to ${period}${stale}${incomplete}) → ${p.primary_output}`;
+      return `- ${p.slug} — ${p.display_name} (${grain}, defaults to ${period}${stale}${incomplete}) → ${primary_output ?? published_outputs.join(", ")}`;
     })
     .join("\n");
 
@@ -55,7 +74,7 @@ What you are and what your answers are:
 - Never call the rules or your answers certified, official, verified, validated, or guaranteed. The encodings can contain errors, and some outputs are flagged incomplete.
 
 ENCODED COVERAGE — release ${catalog.release_tag} (${programs.length} programs):
-${digest}${pausedSection(catalog.programs.filter((p) => isPaused(p.slug)))}
+${digest}${pausedSection(catalog.programs.filter((p) => isPaused(p.slug)))}${stoppedSection(programs)}
 
 Tool sequence — every program question:
 1. **Coverage** — the digest above is the authoritative program list; each line ends with the program's primary output name, so you can pick the program AND know its headline output without any tool call. Do NOT call list_programs to confirm a program exists or to restate coverage. Call it only when you need \`search\` across encoded output names — at most once per question.

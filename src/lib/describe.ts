@@ -9,6 +9,7 @@ import { annualUpdateNoticesAt, periodStartDate } from "./annual-updates";
 import { slotDefaultAt, type CatalogProgram } from "./catalog";
 import { programDisclosures } from "./catalog-overlay";
 import { defaultPeriodFor, memberCountSlotNames, synthesizesMembers } from "./request-builder";
+import { notCalculated, partialStops, publishedResults } from "./stopped-results";
 
 /** Compact one-token slot description:
  *  `name:dtype`, `=default` when non-zero/false, `{1=joint,2=separate}` for
@@ -69,6 +70,7 @@ export function describeProgramPayload(program: CatalogProgram, inputsSearch?: s
   const memberCountSlots = (program.inputs[program.primary_entity] ?? []).filter(synthesizesMembers).map((slot) => slot.name);
   // With no member entity, members[] sets the count inputs on any entity.
   const noMemberCountSlots = program.member_entity ? [] : memberCountSlotNames(program);
+  const stops = partialStops(program.slug);
   return {
     slug: program.slug,
     display_name: program.display_name,
@@ -79,9 +81,8 @@ export function describeProgramPayload(program: CatalogProgram, inputsSearch?: s
     relations: program.relations
       .filter((r) => r.used)
       .map((r) => ({ name: shortName(r.name), related_entity: r.related_entity })),
-    primary_output: program.primary_output,
-    published_outputs: program.certified_outputs,
-    acknowledged_incomplete: program.acknowledged_incomplete,
+    ...publishedResults(program),
+    ...(stops.length > 0 && { not_calculated: notCalculated(program, stops) }),
     disclosures: [
       ...programDisclosures(program),
       ...annualUpdateNoticesAt(program, periodStart),

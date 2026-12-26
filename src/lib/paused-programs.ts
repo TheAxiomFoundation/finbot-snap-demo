@@ -1,9 +1,11 @@
 /**
- * Programs the chatbot gives no amount and no eligibility answer for.
+ * Programs the chatbot gives no amount and no eligibility answer for: the
+ * SNAP programs listed here, and those that stopped-results.ts stops as a
+ * whole.
  *
  * One line per program. The tools, the pre-fetch, the system prompt, the
  * check on every answer, the front page's count and the program pages read
- * this list.
+ * both lists.
  *
  * To bring a State back, delete its line; no other code needs an edit. The
  * one test that names the States then fails until its list is shortened too,
@@ -12,11 +14,12 @@
  * the app warns about it any more.
  */
 import type { CatalogOutput, CatalogProgram } from "./catalog";
+import { wholeStop } from "./stopped-results";
 
 const NO_SAVINGS_OR_RESIDENCE_TEST = "don't check a household's savings or whether it lives in the State";
 const NO_ELIGIBILITY_TEST = "don't test whether a household qualifies at all";
 
-/** Program slug → the State, and what its rules leave out. */
+/** SNAP program slug → the State, and what its rules leave out. */
 export const PAUSED_PROGRAMS: Record<string, { state: string; gap: string }> = {
   "us-al-snap": { state: "Alabama", gap: NO_SAVINGS_OR_RESIDENCE_TEST },
   "us-az-snap": { state: "Arizona", gap: NO_ELIGIBILITY_TEST },
@@ -29,10 +32,12 @@ export const PAUSED_PROGRAMS: Record<string, { state: string; gap: string }> = {
 };
 
 export function isPaused(slug: string): boolean {
-  return Object.hasOwn(PAUSED_PROGRAMS, slug);
+  return Object.hasOwn(PAUSED_PROGRAMS, slug) || wholeStop(slug) !== null;
 }
 
 function pausedReason(slug: string): string {
+  const stopped = wholeStop(slug);
+  if (stopped) return stopped;
   const { state, gap } = PAUSED_PROGRAMS[slug];
   return `Axiom can't calculate SNAP for ${state} yet: its ${state} rules ${gap}, so an amount could be wrong. Your State's SNAP office can tell you whether you qualify and for how much.`;
 }
@@ -47,7 +52,7 @@ export function pausedNotice(slug: string): string {
   return `${pausedReason(slug)} The chatbot can still explain the law, or estimate other programs.`;
 }
 
-/** The paused programs whose State a text names in full, as whole words. */
+/** The paused SNAP programs whose State a text names in full, as whole words. */
 export const pausedStatesIn = (text: string): string[] =>
   Object.keys(PAUSED_PROGRAMS).filter((slug) => new RegExp(`\\b${PAUSED_PROGRAMS[slug].state}\\b`, "i").test(text));
 

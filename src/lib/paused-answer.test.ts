@@ -19,6 +19,7 @@ import * as prompts from "./prompts";
 import { MEMBER_CANNOT_GET_SNAP } from "./snap-members";
 import { CITY_QUESTION, SNAP_QUESTION, STATE_QUESTION, type ChatTurn } from "./snap-household";
 import { UNDETERMINED } from "./snap-undetermined";
+import { STOPS } from "./stopped-results";
 import { createTools } from "./tools";
 
 vi.mock("./engine", async (importOriginal) => ({
@@ -174,7 +175,8 @@ describe("the history of an open chat", () => {
       user("Florida, 3 people"),
       turn("$485 a month", "lookup_value", { program: "us-fl-tca", output }, { program: "us-fl-tca", name: output, value: 485 }),
     ]);
-    expect(messages[1].content).toBe(pausedReply("us-fl-snap"));
+    // The whole cash program is stopped, and its reply comes first.
+    expect(messages[1].content).toBe(pausedReply("us-fl-tca"));
   });
 
   it("keeps the results of the other States, however they were calculated", () => {
@@ -333,9 +335,22 @@ describe("the routes", () => {
       const model = modelOf([say("About $485 a month.")]);
       const doGenerate = vi.spyOn(model, "doGenerate");
       const response = await route("raw/route.ts", model)(`How much SNAP would I get in ${PAUSED_PROGRAMS[slug].state}?`);
-      expect(await response.json()).toEqual({ text: pausedReply(slug) });
+      expect(await response.json()).toEqual({ text: pausedReply(slug), by: "axiom" });
       expect(doGenerate).not.toHaveBeenCalled();
     }
+    // The programs that are stopped as a whole, by the words for their kind.
+    const states: Record<string, string> = {
+      "us-fl-tca": "Florida", "us-az-tanf": "Arizona", "us-ct-tanf": "Connecticut", "us-de-tanf": "Delaware", "us-ca-tanf": "California",
+      "us-in-tanf": "Indiana", "us-ks-tanf": "Kansas", "us-il-scretd": "Illinois",
+    };
+    for (const { program } of STOPS.filter((stop) => !stop.outputs)) {
+      const asks = program === "us-il-scretd" ? ["a property tax deferral", "to defer my property taxes"] : ["TANF", "cash assistance", "cash aid"];
+      for (const words of asks) expect(pausedComparison(chat(`How much would I get in ${states[program]}: ${words}?`)), program).toBe(pausedReply(program));
+    }
+    for (const texts of [
+      ["How much SNAP would I get in California?"], ["What's the maximum TANF in Utah?"], ["TANF in Kansas or in Utah?"], ["TANF in Delaware?", "$0", "And my federal tax?"],
+      ["What's the property tax in Illinois?"],
+    ]) expect(pausedComparison(chat(...texts)), texts[0]).toBeNull();
     for (const texts of [
       ["I moved from Florida to New York. SNAP?"], ["SNAP in Georgia?", GEORGIA, "And my federal tax on $60,000?"], ["What's my federal tax on $60,000 in Georgia?"],
     ]) expect(pausedComparison(chat(...texts)), texts.at(-1)).toBeNull();

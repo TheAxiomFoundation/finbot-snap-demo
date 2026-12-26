@@ -10,6 +10,7 @@ import { programCoverageStatus } from "@/lib/coverage";
 import { isPaused, pausedNotice } from "@/lib/paused-programs";
 import { PIN_ENGINE_REF, PIN_ENGINE_REPO, PIN_RELEASE_DATE } from "@/lib/pin-stamp";
 import { defaultPeriodFor } from "@/lib/request-builder";
+import { partialStops, publishedResults } from "@/lib/stopped-results";
 
 interface PageProps {
   params: Promise<{ slug: string }>;
@@ -37,6 +38,7 @@ export default async function ProgramPage({ params }: PageProps) {
 
   const publishedSet = new Set(program.certified_outputs);
   const incompleteSet = new Set(program.acknowledged_incomplete);
+  const given = new Set(publishedResults(program).published_outputs);
   const publishedOutputs = program.outputs.filter((o) => publishedSet.has(o.name));
   const otherOutputCount = program.outputs.length - publishedOutputs.length;
 
@@ -53,6 +55,7 @@ export default async function ProgramPage({ params }: PageProps) {
       {(paused
         ? [pausedNotice(program.slug)]
         : [
+            ...partialStops(program.slug).map((stop) => stop.sentence),
             ...programDisclosures(program),
             ...annualUpdateNoticesAt(program, periodStartDate(defaultPeriodFor(program))),
           ]
@@ -121,8 +124,11 @@ export default async function ProgramPage({ params }: PageProps) {
                   {output.unit ? ` · ${output.unit}` : ""}
                   {output.period ? ` · ${output.period}` : ""}
                 </span>
-                {output.name === program.primary_output && (
+                {output.name === program.primary_output && given.has(output.name) && (
                   <span className="badge badge-exact" style={{ fontSize: 10 }}>primary</span>
+                )}
+                {!given.has(output.name) && (
+                  <span className="badge badge-range" style={{ fontSize: 10 }}>not calculated yet</span>
                 )}
                 {incompleteSet.has(output.name) && (
                   <span

@@ -9,19 +9,26 @@
  * - In an answer in which a tool refused a paused State's SNAP, a line with a
  *   SNAP word and a dollar amount is taken out. No other answer's text is
  *   changed.
- * - Earlier SNAP results for a paused State leave the history of an open chat
- *   before the model reads it (withoutPausedResults).
+ * - The sentence for a result that stopped-results.ts takes out stands in the
+ *   answer: in place of it where the tools refused the call, under it where
+ *   they gave the program's other results.
+ * - In an answer in which a tool refused another paused program and nothing
+ *   was calculated, every line with a dollar amount is taken out.
+ * - Earlier results for a paused program, and those stopped-results.ts takes
+ *   out, leave the history of an open chat before the model reads it
+ *   (withoutPausedResults).
  *
  * It reads words, not meaning: a SNAP amount the model writes from memory,
  * without a tool, still goes out.
  */
 import type { StreamTextTransform, TextStreamPart, ToolSet } from "ai";
 
-import { getProgram } from "./catalog";
-import { isPaused, pausedReply, pausedSnapOf, pausedStatesIn } from "./paused-programs";
+import { getCatalog, getProgram } from "./catalog";
+import { isPaused, pausedReply, pausedSnapOf } from "./paused-programs";
 import { givenLines, type Given } from "./snap-given";
 import { SNAP_TABLE_VALUES, type ChatTurn } from "./snap-household";
 import { STATE_NAMES } from "./state-names";
+import { activeStops } from "./stopped-results";
 
 const SNAP = /\b(snap|food[- ]?stamps?|food (assistance|benefits?)|nutrition assistance|calfresh|ebt)\b/i;
 const DOLLARS = /\$\s?\d|\b\d[\d,.]*\s?(dollars|usd|bucks)\b/i;
@@ -90,8 +97,24 @@ function pausedResult(outcome: ToolOutcome): string | null {
   return output ? pausedSnapOf(program, output) : null;
 }
 
-/** The history without SNAP results for a paused State, and the tool calls
- *  that remain in it. A turn that carries one is replaced whole by the State's
+/** What stands in place of an earlier call's result: the reply for a paused
+ *  program, or the sentence for each result it shows that is now taken out. A
+ *  result the tools already gave without them shows none. */
+function withheldFrom(outcome: ToolOutcome): string[] {
+  const paused = pausedResult(outcome);
+  if (paused) return [pausedReply(paused)];
+  const program = calculatedFor(outcome);
+  if (!program) return [];
+  const { facts, members } = fields(outcome.args);
+  const { name, outputs } = fields(outcome.result);
+  const shown = [name, ...list(outputs).map((output) => output.name)];
+  return activeStops(program.slug, fields(facts), list(members).map((member) => ({ facts: fields(member.facts) })))
+    .filter((stop) => stop.outputs?.some((output) => shown.includes(output)))
+    .map((stop) => stop.sentence);
+}
+
+/** The history without the results that are no longer given, and the tool calls
+ *  that remain in it. A turn that carries one is replaced whole by the
  *  reply, its tool results included: "what was my amount again?" needs no tool,
  *  so the refusal there wouldn't stop it. Later turns that state an amount
  *  without a calculation of their own repeat it, and go too. */
@@ -112,7 +135,7 @@ export function withoutPausedResults<M extends ChatMessage>(messages: readonly M
       }),
     ].map((call) => ({ toolCallId: call.toolCallId, toolName: String(call.toolName), args: call.args, result: call.result }));
     const calculated = calls.some(calculatedFor);
-    if (calculated) reply = [...new Set(calls.flatMap((call) => pausedResult(call) ?? []))].map(pausedReply).join("\n\n") || null;
+    if (calculated) reply = [...new Set(calls.flatMap(withheldFrom))].join("\n\n") || null;
     if (reply === null || !(calculated || DOLLARS.test(messageText(message)))) {
       outcomes.push(...calls);
       return message;
@@ -141,6 +164,7 @@ const SNAP_REFUSALS = new Set([
   "household_facts_missing", "age_contradicts_answer", "student_facts_missing", "members_missing", "snap_not_determined",
 ]);
 const MEMBER_REFUSAL = "member_cannot_get_snap";
+const STOPPED = "result_stopped";
 
 /** For streamText's experimental_transform. In a chat that speaks of SNAP the
  *  text of a step is held until the step is complete, as long as the tools may
@@ -154,6 +178,10 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
      *  SNAP. */
     const refusals = new Map<string, string>();
     const barred = new Set<string>();
+    /** The sentences for the results that were taken out: of a whole call, and
+     *  of one that gave others. */
+    const stopped = new Set<string>();
+    const leftOut = new Set<string>();
     /** Programs with a SNAP result in this chat, and in this answer. */
     const calculated = new Set(history.flatMap((outcome) => snapResultFor(outcome) ?? []));
     const given: Given[] = [];
@@ -162,7 +190,9 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
     const note = (outcome: ToolOutcome) => {
       outcomes.push(outcome);
       for (const slug of refusedIn(outcome)) paused.add(slug);
-      const { kind, program, error, taken_as_given } = fields(outcome.result);
+      const { kind, program, error, taken_as_given, not_calculated } = fields(outcome.result);
+      if (kind === STOPPED) stopped.add(String(error));
+      for (const { reason } of list(not_calculated)) leftOut.add(String(reason));
       if (kind === MEMBER_REFUSAL) barred.add(String(error));
       if (SNAP_REFUSALS.has(String(kind))) refusals.set(String(program), String(error));
       // The tools wait for this question, so it's shown after a result too.
@@ -177,20 +207,28 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
     const shown = () => [
       ...[...paused].map(pausedReply),
       ...barred,
+      ...stopped,
       ...[...refusals].flatMap(([program, text]) => (calculated.has(program) ? [] : [text])),
     ];
     const release = (atEnd: boolean): string => {
       let text = held;
       held = "";
       const replies = shown();
-      if (paused.size > 0 && given.length === 0) {
-        text = text.split("\n").filter((line) => !(SNAP.test(line) && DOLLARS.test(line))).join("\n");
-      }
+      const without = (pattern: RegExp) => {
+        text = text.split("\n").filter((line) => !(pattern.test(line) && DOLLARS.test(line))).join("\n");
+      };
+      const snapPaused = [...paused].some((slug) => getProgram(slug)?.program_id === "snap");
+      if (snapPaused && given.length === 0) without(SNAP);
+      // No other tool gave an amount, so none in the text has a source.
+      if ([...paused].some((slug) => getProgram(slug)?.program_id !== "snap") && !outcomes.some(calculatedFor)) without(DOLLARS);
       // The question is the whole reply, unless the answer calculated something.
       if (replies.length > paused.size && !outcomes.some(calculatedFor)) text = "";
       for (const reply of new Set(replies)) {
         if (sent.includes(reply)) text = text.replace(reply, "");
         else if (atEnd && !text.includes(reply)) text = [reply, text].filter((t) => t.trim()).join("\n\n");
+      }
+      if (atEnd && (sent + text).trim()) {
+        for (const reason of leftOut) if (!(sent + text).includes(reason)) text = [text.trimEnd(), reason].filter(Boolean).join("\n\n");
       }
       if (atEnd && given.length > 0 && (sent + text).trim()) text = `${text.trimEnd()}\n\n${givenLines(given)}`;
       if (text.trim() === "") return "";
@@ -201,7 +239,7 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
     return new TransformStream<TextStreamPart<TOOLS>, TextStreamPart<TOOLS>>({
       transform(part, controller) {
         if (part.type === "text-delta") {
-          if ((aboutSnap && given.length === 0) || paused.size > 0 || refusals.size > 0 || barred.size > 0) held += part.textDelta;
+          if ((aboutSnap && given.length === 0) || paused.size > 0 || refusals.size > 0 || barred.size > 0 || stopped.size > 0) held += part.textDelta;
           else {
             sent += part.textDelta;
             controller.enqueue(part);
@@ -213,7 +251,10 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
           const last = part.type === "finish" || (part.type === "step-finish" && part.finishReason !== "tool-calls");
           const text = release(last);
           if (text) controller.enqueue({ type: "text-delta", textDelta: text });
-          if (last) given.length = 0;
+          if (last) {
+            given.length = 0;
+            leftOut.clear();
+          }
         }
         controller.enqueue(part);
       },
@@ -227,12 +268,23 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
 
 // -- The compare column ------------------------------------------------------
 
-/** The paused State's reply for the column without tools, when the visitor's
- *  last message asks for SNAP and names that State, in full, and no other;
- *  null otherwise. */
+/** The words that ask for a kind of program. */
+const ASKED: Array<{ kinds: string[]; words: RegExp }> = [
+  { kinds: ["snap"], words: SNAP },
+  { kinds: ["tanf", "tca"], words: /\b(tanf|tca|tfa|calworks|welfare|cash (assistance|aid|benefits?)|temporary (cash|family) assistance)\b/i },
+  { kinds: ["scretd"], words: /\b(property|real[- ]estate) tax(es)? deferral\b|\bdefer\b.*\b(property|real[- ]estate) tax(es)?\b/i },
+];
+
+/** The reply for the column without tools, when the visitor's last message
+ *  names one State, in full, and asks for a program that is paused there; null
+ *  otherwise. */
 export function pausedComparison(chat: readonly ChatTurn[]): string | null {
   const last = chat.findLast((turn) => turn.role === "user")?.text ?? "";
-  const paused = pausedStatesIn(last);
-  const named = Object.values(STATE_NAMES).filter((names) => names.some((name) => new RegExp(`\\b${name}\\b`, "i").test(last)));
-  return SNAP.test(last) && paused.length === 1 && named.length === 1 ? pausedReply(paused[0]) : null;
+  const named = Object.keys(STATE_NAMES).filter((code) => STATE_NAMES[code].some((name) => new RegExp(`\\b${name}\\b`, "i").test(last)));
+  if (named.length !== 1) return null;
+  const kinds = ASKED.filter(({ words }) => words.test(last)).flatMap((asked) => asked.kinds);
+  return getCatalog().programs
+    .filter((p) => p.jurisdiction === `us-${named[0]}` && kinds.includes(p.program_id) && isPaused(p.slug))
+    .map((p) => pausedReply(p.slug))
+    .join("\n\n") || null;
 }
