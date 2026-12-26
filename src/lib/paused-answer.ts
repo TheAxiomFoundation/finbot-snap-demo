@@ -36,11 +36,12 @@ import {
 import { isPaused, pausedReply, pausedSnapOf } from "./paused-programs";
 import { givenLines, type Given } from "./snap-given";
 import { SNAP_TABLE_VALUES, type ChatTurn } from "./snap-household";
+import { forVisitor } from "./spanish";
 import { STATE_NAMES } from "./state-names";
 import { activeStops, DENIED, withoutOneByOne } from "./stopped-results";
 
-const SNAP = /\b(snap|food[- ]?stamps?|food (assistance|benefits?)|nutrition assistance|calfresh|ebt)\b/i;
-const DOLLARS = /\$\s?\d|\b\d[\d,.]*\s?(dollars|usd|bucks)\b/i;
+const SNAP = /\b(snap|food[- ]?stamps?|food (assistance|benefits?)|nutrition assistance|calfresh|ebt|cupones|estampillas|(asistencia|ayuda|beneficios?) (alimentari[ao]s?|nutricional|de alimentos))\b/i;
+const DOLLARS = /\$\s?\d|\b\d[\d,.]*\s?(dollars|d[oó]lares|usd|bucks)\b/i;
 
 /** One tool call with its result, from the history or the running answer. */
 export interface ToolOutcome {
@@ -344,7 +345,7 @@ export function answerStream<TOOLS extends ToolSet>(
           const last = part.type !== "step-finish" || part.finishReason !== "tool-calls";
           if (!last) release(false);
           else if (!done) {
-            const text = answer();
+            const text = forVisitor(answer(), chat);
             if (text) controller.enqueue({ type: "text-delta", textDelta: text });
             done = text !== "";
           }
@@ -352,7 +353,7 @@ export function answerStream<TOOLS extends ToolSet>(
         controller.enqueue(part);
       },
       flush(controller) {
-        const text = done ? "" : answer();
+        const text = done ? "" : forVisitor(answer(), chat);
         if (text) controller.enqueue({ type: "text-delta", textDelta: text });
       },
     });

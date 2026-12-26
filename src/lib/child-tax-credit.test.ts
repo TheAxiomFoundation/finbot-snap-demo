@@ -299,21 +299,21 @@ describe("the total income", () => {
   });
 });
 
-describe("the reader's families", () => {
-  /** What each got before the check, and must not get now. */
-  const families: Array<[string, Family, Facts, "asks" | "stopped", number]> = [
-    ["a couple with $30,000 of capital gains", { children: 2, tax: 77000, wages: 390000, limit: 400000 }, { filing_status: 1, [WAGES]: 390000, taxable_income: 387800, long_term_capital_gains: 30000 }, "stopped", 4400],
-    ["the same without a word about the gains", { children: 2, tax: 77000, wages: 390000, limit: 400000 }, { filing_status: 1, [WAGES]: 390000, taxable_income: 387800 }, "asks", 4400],
-    ["foreign interest, and its tax credit", { children: 1, tax: 2769 }, { filing_status: 3, taxable_income: 26025, ordinary_foreign_tax_credit: 2769 }, "stopped", 2200],
-    ["$4,000 of foreign wages left out", { children: 1, tax: 500, wages: 29150 }, head(29150, 5000, { ctc_foreign_earned_income_exclusion_adjustment: 4000 }), "stopped", 2200],
-    ["$600,000 of wages and a blank total income", { children: 2, tax: 140000, wages: 600000, limit: 400000 }, { filing_status: 1, [WAGES]: 600000, taxable_income: 567800, adjusted_gross_income: " " }, "asks", 4400],
-    ["a saver's credit at the edge of the tax table", { children: 1, tax: 604, wages: 30190 }, head(30190, 6040, { savers_credit: 104 }), "stopped", 2200],
-    ["$15,000 of wages", { children: 1, wages: 15000, eitc: 4427 }, head(15000), "stopped", 2200],
-    ["a dependent-care credit", { children: 1, tax: 600, wages: 30150 }, head(30150, 6000, { cdcc: 200 }), "stopped", 2200],
-    ["an adult dependent alone", { children: 0, dependents: 1 }, head(0), "stopped", 500],
-    ["two children and another dependent without a tax", { children: 2, dependents: 1 }, head(0), "stopped", 4900],
-  ];
+/** What each got before the check, and must not get now. */
+const families: Array<[string, Family, Facts, "asks" | "stopped", number]> = [
+  ["a couple with $30,000 of capital gains", { children: 2, tax: 77000, wages: 390000, limit: 400000 }, { filing_status: 1, [WAGES]: 390000, taxable_income: 387800, long_term_capital_gains: 30000 }, "stopped", 4400],
+  ["the same without a word about the gains", { children: 2, tax: 77000, wages: 390000, limit: 400000 }, { filing_status: 1, [WAGES]: 390000, taxable_income: 387800 }, "asks", 4400],
+  ["foreign interest, and its tax credit", { children: 1, tax: 2769 }, { filing_status: 3, taxable_income: 26025, ordinary_foreign_tax_credit: 2769 }, "stopped", 2200],
+  ["$4,000 of foreign wages left out", { children: 1, tax: 500, wages: 29150 }, head(29150, 5000, { ctc_foreign_earned_income_exclusion_adjustment: 4000 }), "stopped", 2200],
+  ["$600,000 of wages and a blank total income", { children: 2, tax: 140000, wages: 600000, limit: 400000 }, { filing_status: 1, [WAGES]: 600000, taxable_income: 567800, adjusted_gross_income: " " }, "asks", 4400],
+  ["a saver's credit at the edge of the tax table", { children: 1, tax: 604, wages: 30190 }, head(30190, 6040, { savers_credit: 104 }), "stopped", 2200],
+  ["$15,000 of wages", { children: 1, wages: 15000, eitc: 4427 }, head(15000), "stopped", 2200],
+  ["a dependent-care credit", { children: 1, tax: 600, wages: 30150 }, head(30150, 6000, { cdcc: 200 }), "stopped", 2200],
+  ["an adult dependent alone", { children: 0, dependents: 1 }, head(0), "stopped", 500],
+  ["two children and another dependent without a tax", { children: 2, dependents: 1 }, head(0), "stopped", 4900],
+];
 
+describe("the reader's families", () => {
   it.each(families)("%s", async (_, family, facts, expected, before) => {
     own = numbers(family);
     expect(own[CREDIT]).toBe(before);
@@ -578,6 +578,36 @@ describe("the model's own knowledge", () => {
     const fine = "You get $3,360 a year, about $77 a week.\nThe child tax credit doesn't count.";
     expect(await shown([georgia], fine)).toBe(fine);
     expect(await shown([georgia], "You get $3,360 a year.\nThe child tax credit is $2,200.")).toContain(question);
+  });
+});
+
+describe("a visitor who writes in Spanish", () => {
+  const question = "Soy madre soltera. ¿Cuánto es mi crédito tributario por hijos, y mi EITC?";
+  const ENGLISH = /\b(the|and|your?|is|are|can't|yet|for|of|with|this|that|how|what|please)\b/i;
+
+  it.each(families)("reads the whole answer in Spanish: %s", async (_, family, facts, expected) => {
+    own = numbers(family);
+    const result = await compute(turn(), facts);
+    expect(state(result)).toBe(expected);
+    const text = await shown([result], "Your credit is $2,200.", { question });
+    expect(text).toMatch(/[áéíóúñ¿]/);
+    expect(text).not.toMatch(ENGLISH);
+    expect(text).not.toContain("2,200");
+  });
+
+  it("reads the assumptions in Spanish under the model's words, and both languages in doubt", async () => {
+    own = numbers({ children: 1, wages: 15000, eitc: 4427 });
+    const low = await compute(turn(), head(15000));
+    expect(await shown([low], "", { question })).toMatch(
+      /^\*\*Su crédito tributario por ingreso del trabajo \(EITC\) de 2026 es de \$4,427\.\*\* Esto supone que usted no tiene otros ingresos y que el IRS no le ha negado este crédito en un año anterior\.\n\nSu impuesto regular de 2026, antes de los créditos, es de \$0\./
+    );
+    const both = (await shown([low], "", { question: "$0" })).split("\n\n");
+    expect(both).toHaveLength(8);
+    expect(both.filter((paragraph) => ENGLISH.test(paragraph))).toHaveLength(4);
+    own = numbers({ children: 1, tax: 3948, wages: 60000 });
+    const given = await shown([await compute(turn(), head(60000))], "Su crédito tributario por hijos es de $2,200.", { question });
+    expect(given).toMatch(/^Su crédito tributario por hijos es de \$2,200\.\n\nEsto supone un ingreso total de no más de \$200,000, /);
+    expect(given).not.toMatch(ENGLISH);
   });
 });
 
