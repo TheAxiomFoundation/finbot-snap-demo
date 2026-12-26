@@ -22,10 +22,7 @@ import { tools } from "./tools";
 // lookup_value runs the engine; stub it so the payload test stays offline.
 vi.mock("./engine", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./engine")>()),
-  runCompiled: async () => ({
-    metadata: { requested_mode: "fast", actual_mode: "fast", fallback_reason: null },
-    results: [],
-  }),
+  runCompiled: (await import("../../scripts/mock-engine")).mockRun(),
 }));
 
 // Tool executes take (args, options); these tools ignore options.

@@ -48,6 +48,8 @@ describe("BBCE input plumbing", () => {
     const program = getProgram("us-co-snap")!;
     expect(CATALOG_OVERLAY[program.slug].default_overrides?.snap_expanded_categorical_eligible).toBeUndefined();
     expect(program.inputs.Household.find((s) => s.name === "snap_expanded_categorical_eligible")?.default).toBe(false);
+    // No note explains a $0 there: the tools give none (snap-undetermined.ts).
+    expect(CATALOG_OVERLAY[program.slug].notes).toBeUndefined();
     expect(() => buildRequest({ program, facts: { snap_expanded_categorical_eligible: true } }))
       .toThrow("Colorado SNAP encoding does not yet apply categorical eligibility exclusions");
   });
@@ -71,7 +73,7 @@ describe("BBCE input plumbing", () => {
   });
 
   it("includes each relevant limitation once per request and only on its program", () => {
-    for (const state of ["ma", "fl", "al", "tn", "co"]) {
+    for (const state of ["ma", "fl", "al", "tn"]) {
       const program = getProgram(`us-${state}-snap`)!;
       const built = buildRequest({ program, period: "2026-10" });
       for (const note of CATALOG_OVERLAY[program.slug].notes!) {

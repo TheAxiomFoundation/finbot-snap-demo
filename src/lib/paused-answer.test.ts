@@ -6,6 +6,7 @@ import { convertArrayToReadableStream, MockLanguageModelV1 } from "ai/test";
 import ts from "typescript";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { mockRun, passing } from "../../scripts/mock-engine";
 import { answers } from "../../scripts/snap-scenarios";
 import * as copy from "./copy";
 import { runCompiled } from "./engine";
@@ -16,6 +17,7 @@ import { PAUSED_PROGRAMS, pausedReply } from "./paused-programs";
 import * as prefetch from "./prefetch";
 import * as prompts from "./prompts";
 import { AGE_QUESTION, SAVINGS_QUESTION, STATE_QUESTION, type ChatTurn } from "./snap-household";
+import { UNDETERMINED } from "./snap-undetermined";
 import { createTools } from "./tools";
 
 vi.mock("./engine", async (importOriginal) => ({
@@ -275,6 +277,10 @@ describe("the routes", () => {
     const result = "**Estimated SNAP: $298/month.**";
     expect(await answer([madeUp, say(result)], question, TWO_QUESTIONS, "None, no.")).toBe(result);
     expect(runCompiled).toHaveBeenCalled();
+    // Colorado's "not eligible" isn't shown, whatever the model makes of it.
+    vi.mocked(runCompiled).mockImplementation(mockRun((rule) => (rule === "snap_eligible" ? "not_holds" : passing(rule))));
+    expect(await answer([madeUp, say("You don't qualify: $0.")], question, TWO_QUESTIONS, "None, no.")).toBe(UNDETERMINED["us-co-snap"]);
+    vi.mocked(runCompiled).mockImplementation(mockRun());
     // Beside another program's result, before the answer about that.
     const both = [...callTool("lookup_value", { program: "us-co-tanf", output: "co_tanf" }), ...madeUp];
     expect(await answer([both, say("**TANF: $559/month.**")], "SNAP and TANF in Colorado?")).toBe(`${TWO_QUESTIONS}\n\n**TANF: $559/month.**`);

@@ -41,7 +41,8 @@ import {
   type Stamps,
 } from "./request-builder";
 import { householdQuestion, otherState, SNAP_TABLE_VALUES, takenAsGiven, visitorSays, withResidence, type ChatTurn, type Household, type HouseholdQuestion, type VisitorSays } from "./snap-household";
-import { memberRefusal } from "./snap-members";
+import { memberRefusal, memberRules } from "./snap-members";
+import { undeterminedSnap } from "./snap-undetermined";
 
 const FactsSchema = z
   .record(z.union([z.boolean(), z.number(), z.string()]))
@@ -434,8 +435,8 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           const options: BuildOptions = { program, period, facts: withResidence(program, facts), members, extraOutputs: validExtras };
           const refusal = beforeSnap(options, { household_state, facts, members }, false, visitor);
           if (refusal) return refusal;
-          const [full, withheld] = await Promise.all([computeProgram(options), memberRefusal(options)]);
-          if (withheld) return withheld;
+          const [full, barred, undetermined] = await Promise.all([computeProgram(options), memberRefusal(options), undeterminedSnap(options)]);
+          if (barred ?? undetermined) return barred ?? undetermined;
           const { provenance, stamps, ...rest } = full;
           const result = { ...rest, applied: withGiven(program, { facts, members }, rest.applied) };
           onProvenance?.({ type: "provenance", tool: "compute", program: program.slug, stamps, provenance });
@@ -480,8 +481,12 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           const tableValue = SNAP_TABLE_VALUES.has(meta.name);
           const refusal = beforeSnap(options, { household_state, facts, members }, tableValue, visitor);
           if (refusal) return refusal;
-          const [shaped, withheld] = await Promise.all([computeProgram(options), tableValue ? null : memberRefusal(options)]);
-          if (withheld) return withheld;
+          // A rule about one person (citizenship, say) rests on no income limit.
+          const personal = tableValue || memberRules(program).some((rule) => rule.name === meta.name);
+          const [shaped, barred, undetermined] = await Promise.all([
+            computeProgram(options), tableValue ? null : memberRefusal(options), personal ? null : undeterminedSnap(options),
+          ]);
+          if (barred ?? undetermined) return barred ?? undetermined;
           onProvenance?.({
             type: "provenance",
             tool: "lookup_value",

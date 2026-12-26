@@ -116,7 +116,7 @@ const compute = (members: Facts[], extra: Partial<Parameters<typeof computeProgr
   computeProgram({ program: fl, period: "2026-10", facts: { household_size: members.length }, members: members.map((facts) => ({ facts })), ...extra });
 // Through the assistant's tool, so on a State whose SNAP isn't paused.
 const lookup = async (facts: Facts, period = "2026-10", output = CHECK) =>
-  (await tools.lookup_value.execute!({ program: "us-co-snap", output, period, ...answers("us-co-snap"), members: [{ facts }] }, context)) as Record<string, unknown>;
+  (await tools.lookup_value.execute!({ program: "us-co-snap", output, period, ...answers("us-co-snap"), members: [{ facts: { snap_member_is_elderly_or_disabled: Number(facts.member_age) >= 60, ...facts } }] }, context)) as Record<string, unknown>;
 const citizenshipFailure = (failed: Array<{ name: string; amended_by?: unknown }> | undefined) => failed?.find((f) => f.name === CHECK);
 type Entry = { name: string; value?: unknown; amended_by?: Record<string, unknown> };
 type Result = Awaited<ReturnType<typeof computeProgram>>;

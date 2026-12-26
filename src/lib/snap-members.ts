@@ -10,7 +10,7 @@
  */
 import type { CatalogOutput, CatalogProgram } from "./catalog";
 import { EngineError, readOutput, runCompiled } from "./engine";
-import { buildRequest, isMemberCountSlot, queryKey, type BuildOptions, type Facts } from "./request-builder";
+import { buildRequest, isMemberCountSlot, queryKey, type BuildOptions, type Facts, type MemberSpec } from "./request-builder";
 import { memberFacts, statedAge } from "./snap-household";
 
 /** The member rules, as California, Colorado and New York name them, and the
@@ -172,18 +172,22 @@ export function readStrictly(facts: Facts): Facts {
   return added;
 }
 
-/** Whether every listed member passes the member rules. Null when the rules
+/** Whether every listed member passes the member rules, on the facts as sent
+ *  or with what they leave open filled in (readStrictly). Null when the rules
  *  gave no answer for one of them. */
-async function everybodyPasses(options: BuildOptions, size: number | null): Promise<boolean | null> {
+export async function everybodyPasses(options: BuildOptions, size: number | null, strictly = true): Promise<boolean | null> {
   const { program } = options;
   const rules = memberRules(program);
   const known = new Set((program.inputs[program.member_entity ?? ""] ?? []).map((s) => s.name));
   // A household given only by its size shares its facts: one check covers it.
-  const listed = options.members?.length ? options.members : Array.from({ length: Math.min(size ?? 1, 20) }, () => ({}));
+  const listed: MemberSpec[] = options.members?.length ? options.members : Array.from({ length: Math.min(size ?? 1, 20) }, () => ({}));
   const everyone = memberFacts({ facts: options.facts, members: listed });
   const members = listed.map((member, i) => ({
     ...member,
-    facts: { ...member.facts, ...Object.fromEntries(Object.entries(readStrictly(everyone[i])).filter(([name]) => known.has(name))) },
+    facts: {
+      ...member.facts,
+      ...(strictly && Object.fromEntries(Object.entries(readStrictly(everyone[i])).filter(([name]) => known.has(name)))),
+    },
   }));
   const built = buildRequest({ ...options, members, extraOutputs: undefined, outputsOverride: [], memberChecks: rules.map((r) => r.name), mode: "fast" });
   try {

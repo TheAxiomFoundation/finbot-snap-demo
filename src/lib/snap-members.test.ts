@@ -29,6 +29,7 @@ async function results(program: string, facts: Facts = {}, members?: Facts[]): P
   ];
 }
 const withheld = async (...args: Parameters<typeof results>) => {
+  onProvenance.mockClear();
   for (const { _ms, ...result } of await results(...args)) {
     expect(result, JSON.stringify(args)).toEqual({ error: MEMBER_CANNOT_GET_SNAP, kind: "member_cannot_get_snap", program: args[0], hint: expect.any(String) });
   }

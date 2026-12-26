@@ -190,9 +190,10 @@ export function withoutStaleAnswers<M extends ChatMessage>(messages: readonly M[
 // -- The running answer ------------------------------------------------------
 
 /** What the tools return in place of a SNAP result for the other States
- *  (snap-household.ts, snap-members.ts). */
+ *  (snap-household.ts, snap-members.ts, snap-undetermined.ts). */
 const SNAP_REFUSALS = new Set([
   "household_facts_missing", "age_contradicts_answer", "student_facts_missing", "members_missing", "member_cannot_get_snap",
+  "snap_not_determined",
 ]);
 
 /** For streamText's experimental_transform. Text is held until its step is
