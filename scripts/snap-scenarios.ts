@@ -44,7 +44,7 @@ export function snapProgram(state: string): CatalogProgram {
   return program;
 }
 
-/** The answers the tools ask a SNAP household for, as a household in the
+/** The answers the tools ask a SNAP household for, as one person in the
  *  program's State without savings gives them; no facts for a program that
  *  asks nothing. Spread it into a tool call. */
 export function answers(slug: string): { household_state?: string; facts: Facts } {
@@ -57,7 +57,10 @@ export function answers(slug: string): { household_state?: string; facts: Facts 
   const names = requiredSnapFacts(program).map((f) => f.name);
   return {
     ...(names.length > 0 && { household_state: snapState(program) }),
-    facts: Object.fromEntries(names.filter((name) => name in given).map((name) => [name, given[name]])),
+    facts: {
+      ...(names.length > 0 && { household_size: 1 }),
+      ...Object.fromEntries(names.filter((name) => name in given).map((name) => [name, given[name]])),
+    },
   };
 }
 

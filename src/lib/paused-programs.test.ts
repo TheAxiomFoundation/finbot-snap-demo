@@ -35,10 +35,7 @@ import { createTools } from "./tools";
 // No engine: a paused program must not reach it, and the others only have to.
 vi.mock("./engine", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./engine")>()),
-  runCompiled: vi.fn(async () => ({
-    metadata: { requested_mode: "fast", actual_mode: "fast", fallback_reason: null },
-    results: [],
-  })),
+  runCompiled: vi.fn((await import("../../scripts/mock-engine")).mockRun()),
 }));
 
 const programs = catalog.getCatalog().programs;
@@ -219,7 +216,7 @@ describe("the names of a State", () => {
       only(`How much SNAP in ${PAUSED_PROGRAMS[slug].state}?`, slug);
       only(`how much snap in ${PAUSED_PROGRAMS[slug].state.toLowerCase()}`, slug);
       only(`Family of 3 in ${slug.slice(3, 5).toUpperCase()}, no income`, slug);
-      only(`snap in ${slug.slice(3, 5)}?`, slug);
+      only(`snap for 3 in Springfield, ${slug.slice(3, 5)}?`, slug);
     }
     only("I'm in Atlanta, Ga. and out of work", "us-ga-snap");
     for (const text of ["My ma gets SNAP in New York", "Al and I live in California", "What does SNAP pay in Colorado?", "an old flat in Reno"]) {

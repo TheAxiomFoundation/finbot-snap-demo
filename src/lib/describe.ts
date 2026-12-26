@@ -98,7 +98,7 @@ export function describeProgramPayload(program: CatalogProgram, inputsSearch?: s
     ...(required.length > 0 && {
       required_facts: required.map((f) => `${f.name}: ${f.takes}`),
       required_facts_note:
-        "The user must give these; they have no default. Until all are in the request, compute and lookup_value return a question to ask instead of a result (a table value by household size needs the State only). Never fill one in yourself.",
+        "The user must say these; they have no default. Until all are said and in the request, compute and lookup_value return the questions to put instead of a result (a table value by household size needs the State only). Never fill one in yourself.",
     }),
     ...(Object.keys(defaultOverrides).length > 0 && {
       default_overrides: defaultOverrides,

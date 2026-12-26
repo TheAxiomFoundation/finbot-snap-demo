@@ -12,6 +12,7 @@
  * the app warns about it any more.
  */
 import type { CatalogOutput, CatalogProgram } from "./catalog";
+import { statesNamed } from "./state-names";
 
 const NO_SAVINGS_OR_RESIDENCE_TEST = "don't check a household's savings or whether it lives in the State";
 const NO_ELIGIBILITY_TEST = "don't test whether a household qualifies at all";
@@ -47,19 +48,9 @@ export function pausedNotice(slug: string): string {
   return `${pausedReason(slug)} The chatbot can still explain the law, or estimate other programs.`;
 }
 
-/** The paused programs whose State a text names: by name, or by its code. A
- *  code counts in any case unless it is also a word ("my ma"), which needs
- *  capitals or "in" before it. */
-export function pausedStatesIn(text: string): string[] {
-  return Object.keys(PAUSED_PROGRAMS).filter((slug) => {
-    const code = slug.split("-")[1];
-    const upper = code.toUpperCase();
-    const asCode = ["al", "ma"].includes(code)
-      ? new RegExp(`\\b${upper}\\b|\\b[Ii][Nn] ${code}\\b`)
-      : new RegExp(`\\b${code}\\b`, "i");
-    return new RegExp(`\\b${PAUSED_PROGRAMS[slug].state}\\b`, "i").test(text) || asCode.test(text);
-  });
-}
+/** The paused programs whose State a text names. */
+export const pausedStatesIn = (text: string): string[] =>
+  statesNamed(text).map((code) => `us-${code}-snap`).filter(isPaused);
 
 /** Whether a rule under another program is a food stamp rule. Florida's cash
  *  program is encoded from a manual that covers both, which numbers its food

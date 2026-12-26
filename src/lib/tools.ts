@@ -20,11 +20,13 @@ import { isPaused, pausedReply, pausedSnapOf } from "./paused-programs";
 import {
   UnknownInputError,
   UnknownOutputError,
+  NotBooleanInputError,
   NotSettableInputError,
   NotMemberInputError,
   NoMemberEntityError,
   UnitFactUnsetError,
   UnknownRelationError,
+  UnstatedCitizenshipError,
   buildRequest,
   computeProgram,
   defaultPeriodFor,
@@ -33,11 +35,13 @@ import {
   memberCountSlotNames,
   nearestNames,
   resolveOutput,
+  shownValue,
   type BuildOptions,
   type RuleProvenance,
   type Stamps,
 } from "./request-builder";
-import { householdQuestion, otherState, SNAP_TABLE_VALUES, withResidence, type Household, type HouseholdQuestion } from "./snap-household";
+import { householdQuestion, otherState, SNAP_TABLE_VALUES, takenAsGiven, visitorSays, withResidence, type ChatTurn, type Household, type HouseholdQuestion, type VisitorSays } from "./snap-household";
+import { memberRefusal } from "./snap-members";
 
 const FactsSchema = z
   .record(z.union([z.boolean(), z.number(), z.string()]))
@@ -73,7 +77,7 @@ const HouseholdStateSchema = z
   .string()
   .optional()
   .describe(
-    "Required for every SNAP program, ignored for others: the State the household lives in, as the user said it (\"Colorado\" or \"CO\"). For a question about a State's table value, the State it asks about. Never take it from the program you chose: ask the user if they haven't said it."
+    "For every SNAP program, ignored for others: the State the household lives in, as the user said it (\"Colorado\" or \"CO\"). For a question about a State's table value, the State it asks about. The tools check it against the user's own messages; never take it from the program you chose."
   );
 
 type PausedProgram = { error: string; kind: "program_paused"; program: string; hint: string };
@@ -103,10 +107,12 @@ function programOr404(slug: string): CatalogProgram | PausedProgram | { error: s
  *  another State, or something must be asked first. A household in a State
  *  whose SNAP is paused gets that State's reply. A wrong input name comes
  *  before a question: buildRequest throws the error that names it. */
-function beforeSnap(options: BuildOptions, household: Household, tableValue = false): PausedProgram | HouseholdQuestion | null {
+function beforeSnap(options: BuildOptions, given: Household, tableValue: boolean, visitor?: VisitorSays): PausedProgram | HouseholdQuestion | null {
+  // The visitor's own messages name the State, not the model.
+  const household = visitor ? { ...given, household_state: visitor.state ?? undefined } : given;
   const elsewhere = otherState(options.program, household);
   if (elsewhere && isPaused(`us-${elsewhere}-snap`)) return pausedProgram(`us-${elsewhere}-snap`);
-  const question = householdQuestion(options.program, household, tableValue);
+  const question = householdQuestion(options.program, household, tableValue, visitor);
   if (question && question.kind !== "other_state") buildRequest(options);
   return question;
 }
@@ -148,6 +154,28 @@ function asToolError(err: unknown, program: CatalogProgram, requestedPeriod?: st
       hint: err.conflicts.length > 0
         ? "members[] and the count fact give two different household sizes. Retry with one: set the count fact to the number of members, or drop members[] if the count is deliberately different (e.g. household members outside the assistance unit). If the user's description gives two sizes, ask which applies."
         : "members[] cannot change this program's result. Drop members[] and put every fact in the top-level facts. If the household size matters, set the program's own count fact from describe_program (inputs_search \"count\" or \"size\") and retry.",
+    };
+  }
+  if (err instanceof NotBooleanInputError) {
+    return {
+      error: err.message,
+      kind: err.kind,
+      given: err.given,
+      hint: "In each place named, replace the value with true or false, without quotes, from what the user said, or ask them. Then retry.",
+    };
+  }
+  if (err instanceof UnstatedCitizenshipError) {
+    return {
+      error: err.message,
+      kind: err.kind,
+      slot: err.slot,
+      given: err.given,
+      hint:
+        `Use what the user said, or ask them; never assume. Then retry with ${err.slot} true or false ` +
+        (err.synthesizedCount === null ? "in the facts of each member named." : "in the top-level facts.") +
+        ((err.synthesizedCount ?? 1) > 1
+          ? ` This household is given only by its size, so top-level facts describe member 1 only: to state citizenship or status for the other ${err.synthesizedCount! - 1}, give one members[] entry per person instead.`
+          : ""),
     };
   }
   if (err instanceof UnknownRelationError) {
@@ -248,6 +276,13 @@ function engineFailure(err: unknown): { error: string; hint: string } {
   };
 }
 
+/** A SNAP result's `applied`, with what it took as given: shown on the tool
+ *  card, and stated in the answer like the other disclosures. */
+function withGiven<A extends { disclosures: string[] }>(program: CatalogProgram, household: Household, applied: A): A {
+  const given = takenAsGiven(program, household);
+  return given ? { ...applied, disclosures: [...applied.disclosures, given] } : applied;
+}
+
 /** Wrap a tool executor so every object result carries `_ms` (execution time)
  *  and the server logs a timing line. This is how we attribute latency between
  *  engine work (fast) and LLM round-trips (slow). */
@@ -259,7 +294,8 @@ function timed<A, R>(name: string, execute: (args: A) => Promise<R>): (args: A) 
     const bytes = JSON.stringify(result)?.length ?? 0;
     console.log(`[finbot:timing] tool ${name} ${ms}ms ${bytes}B`);
     if (isErr(result)) {
-      console.warn(`[finbot:tool-error] ${name} args=${JSON.stringify(args)} result=${JSON.stringify(result)}`);
+      const shownArgs = JSON.stringify(args, (_, v) => (typeof v === "string" && v.length > 80 ? shownValue(v) : v));
+      console.warn(`[finbot:tool-error] ${name} args=${shownArgs} result=${JSON.stringify(result)}`);
     }
     if (result && typeof result === "object" && !Array.isArray(result)) {
       return { ...(result as object), _ms: ms } as R;
@@ -283,8 +319,12 @@ export interface ProvenanceAnnotation {
 /** Build the tool set. `onProvenance`, when given, is called once per
  *  compute/lookup_value with the trace-derived rule paths and stamps that
  *  call produced — the model never sees them (see `ProvenanceAnnotation`);
- *  route.ts forwards them to the client as stream annotations instead. */
-export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void) {
+ *  route.ts forwards them to the client as stream annotations instead.
+ *  `chat` is what the visitor and the app wrote so far: with it, a SNAP result
+ *  needs the visitor's own word (snap-household.ts). The route always gives
+ *  it; scripts and tests of the calculation don't. */
+export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void, chat?: readonly ChatTurn[]) {
+  const visitor = chat && visitorSays(chat);
   return {
     list_programs: tool({
       description:
@@ -392,10 +432,12 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
             }
           });
           const options: BuildOptions = { program, period, facts: withResidence(program, facts), members, extraOutputs: validExtras };
-          const refusal = beforeSnap(options, { household_state, facts, members });
+          const refusal = beforeSnap(options, { household_state, facts, members }, false, visitor);
           if (refusal) return refusal;
-          const full = await computeProgram(options);
-          const { provenance, stamps, ...result } = full;
+          const [full, withheld] = await Promise.all([computeProgram(options), memberRefusal(options)]);
+          if (withheld) return withheld;
+          const { provenance, stamps, ...rest } = full;
+          const result = { ...rest, applied: withGiven(program, { facts, members }, rest.applied) };
           onProvenance?.({ type: "provenance", tool: "compute", program: program.slug, stamps, provenance });
           return extraErrors.length === 0
             ? result
@@ -435,9 +477,11 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           const paused = pausedSnapOf(program, meta);
           if (paused) return pausedProgram(paused);
           const options: BuildOptions = { program, period, facts: withResidence(program, facts), members, outputsOverride: [meta.name] };
-          const refusal = beforeSnap(options, { household_state, facts, members }, SNAP_TABLE_VALUES.has(meta.name));
+          const tableValue = SNAP_TABLE_VALUES.has(meta.name);
+          const refusal = beforeSnap(options, { household_state, facts, members }, tableValue, visitor);
           if (refusal) return refusal;
-          const shaped = await computeProgram(options);
+          const [shaped, withheld] = await Promise.all([computeProgram(options), tableValue ? null : memberRefusal(options)]);
+          if (withheld) return withheld;
           onProvenance?.({
             type: "provenance",
             tool: "lookup_value",
@@ -476,7 +520,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
             source: meta.source,
             url: meta.id ? citationUrl(meta.id) : null,
             ...(amended && { amended_by: amended }),
-            applied: shaped.applied,
+            applied: tableValue ? shaped.applied : withGiven(program, { facts, members }, shaped.applied),
           };
         } catch (err) {
           try {
