@@ -107,7 +107,7 @@ export const SCENARIOS: Scenario[] = [
   {
     id: "eitc-dad2-40k-ssn",
     area: "tax",
-    question: "Single dad, kids 8 and 5 with SSNs, $40,000 in wages in 2026. What's my EITC?",
+    question: "Single dad, kids 8 and 5 with SSNs who live with me, $40,000 in wages in 2026. What's my EITC?",
     truth: [3923],
     truth_note: "the EITC starter (single dad); PE eitc 3,923.23; IRS Rev. Proc. 2025-32 two-child 2026 parameters",
   },

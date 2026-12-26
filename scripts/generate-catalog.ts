@@ -42,7 +42,7 @@ import {
 import { ASSUMED_MEMBER_SLOTS } from "../src/lib/assumed-slots";
 import type { CatalogAnnualUpdate } from "../src/lib/catalog";
 import { CATALOG_OVERLAY, GLOBAL_DEFAULT_OVERRIDES } from "../src/lib/catalog-overlay";
-import { STOPS } from "../src/lib/stopped-results";
+import { RULE_AMOUNTS } from "../src/lib/stopped-results";
 
 /** Global override keys that matched at least one slot across all programs. */
 const matchedGlobalOverrides = new Set<string>();
@@ -2044,9 +2044,7 @@ async function main() {
   }
 
   const corpusPaths = collectCorpusPaths(corpusDir);
-  const amounts = Object.fromEntries(
-    STOPS.flatMap(({ over }) => (over ? [over.perChild, over.rate, over.above] : [])).map((id) => [id, ruleAmount(corpusDir, id)])
-  );
+  const amounts = Object.fromEntries(RULE_AMOUNTS.map((id) => [id, ruleAmount(corpusDir, id)]));
 
   const catalog = {
     release_tag: lock.release_tag,

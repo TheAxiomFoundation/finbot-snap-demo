@@ -41,6 +41,9 @@ export interface Stop {
   sentence: string;
   /** Facts that the sentence asks for. */
   waitsFor?: readonly string[];
+  /** The credit that this result is a part of. Where that one is stopped with
+   *  its own sentence, this entry's isn't shown beside it. */
+  partOf?: string;
   /** The result to look up instead of an amount that the law has raised or
    *  replaced since. The program's page and the prompt don't name such an
    *  entry: nothing is missing. */
@@ -77,13 +80,15 @@ export interface CreditOverTax {
   above: string;
   /** Facts under which nothing is paid out. */
   unpaidWhere: readonly string[];
-  /** What to ask while none of a line's facts was sent. */
+  /** What to ask while none of a line's facts was sent: first the earnings. */
   asks: ReadonlyArray<{ facts: readonly string[]; question: string }>;
   why: string;
   /** The credit gets smaller above this result, a limit on the `total` income.
-   *  While nobody sent that one, and what was sent is above the limit already,
-   *  the question stands in place of the credit. */
-  highIncome: { limit: string; total: string; question: string };
+   *  While nobody sent that one, and it must be above the limit already, the
+   *  question stands in place of the credit. It is at least the earnings, and
+   *  at least the income that the tax is on with the deduction for this filing
+   *  status put back: legal ids by the status's code, as below. */
+  highIncome: { limit: string; total: string; taxed: string; status: string; deductions: Readonly<Record<string, string>>; question: string };
   /** What the family reads in place of its credit. */
   sentence: string;
   /** Results that go with the credit from the same calculation. By themselves
@@ -269,6 +274,15 @@ export const STOPS: Stop[] = [
       highIncome: {
         limit: "ctc_phaseout_threshold",
         total: "adjusted_gross_income",
+        taxed: "taxable_income",
+        status: "filing_status",
+        deductions: {
+          0: "us:policies/irs/rev-proc-2025-32/standard-deduction#unmarried_individual_standard_deduction_amount",
+          1: "us:policies/irs/rev-proc-2025-32/standard-deduction#joint_or_surviving_spouse_standard_deduction_amount",
+          2: "us:policies/irs/rev-proc-2025-32/standard-deduction#married_filing_separately_standard_deduction_amount",
+          3: "us:policies/irs/rev-proc-2025-32/standard-deduction#head_of_household_standard_deduction_amount",
+          4: "us:policies/irs/rev-proc-2025-32/standard-deduction#joint_or_surviving_spouse_standard_deduction_amount",
+        },
         question: "What is your total income for the year before deductions (your adjusted gross income)? The credit gets smaller for high incomes.",
       },
       why: "Axiom needs this for the child tax credit: when the credit is larger than your tax, you may get only part of the rest.",
@@ -293,6 +307,7 @@ export const STOPS: Stop[] = [
     missing: [],
     alsoMissing: ["the yearly increase of the refundable amount per child (26 USC 24(i)(1))"],
     outputs: ["ctc_refundable_maximum_under_subsection_h"],
+    partOf: "ctc_after_advance_payments",
     sentence:
       "Axiom can't say yet how much of the child tax credit can be paid out: the yearly increase of that amount is missing. " +
       "The IRS or a tax preparer can tell you the amount.",
@@ -423,7 +438,7 @@ export const FAMILIES: readonly Family[] = [
     amounts: ["ga_tanf_annual_benefit", "ga_tanf_monthly_benefit"],
     facts: ["household_has_minor_or_pregnant_member"],
     question: "Is there a child under 18 in your family, or somebody who is pregnant?",
-    none: `Georgia's cash assistance is for families with a child under 18 or somebody who is pregnant. ${CASH_OFFICE}`,
+    none: `Georgia's cash assistance is for families with a child under 18 or somebody who is pregnant, so the amount here is $0. ${CASH_OFFICE}`,
   },
   {
     program: "us-tx-tanf",
@@ -433,7 +448,7 @@ export const FAMILIES: readonly Family[] = [
     ],
     facts: ["tanf_case_is_caretaker_without_second_parent", "tanf_case_is_caretaker_with_second_parent", "tanf_case_is_non_caretaker"],
     question: "Who takes care of the children: one parent, two parents, or neither of them?",
-    none: `Texas's cash assistance is for families with children. ${CASH_OFFICE}`,
+    none: `Texas's cash assistance is for families with children, so the amount here is $0. ${CASH_OFFICE}`,
   },
   {
     // The fact is the same as Georgia's, but Alabama's State plan (2024, page 2)
@@ -442,7 +457,7 @@ export const FAMILIES: readonly Family[] = [
     amounts: ["al_tanf_annual_benefit", "al_tanf_monthly_benefit"],
     facts: ["household_has_minor_or_pregnant_member"],
     question: "Is there a child under 18 in your family, or one under 19 who is a full-time student?",
-    none: `Alabama's cash assistance is for families with a child under 18, or under 19 for a full-time student. ${CASH_OFFICE}`,
+    none: `Alabama's cash assistance is for families with a child under 18, or under 19 for a full-time student, so the amount here is $0. ${CASH_OFFICE}`,
   },
 ];
 
@@ -531,6 +546,11 @@ export function familyAtZero(
 /** An amount from a rule file of the release (catalog.ts). */
 export type RuleAmounts = Readonly<Record<string, { value: number; from: string; to?: string }>>;
 
+/** The legal ids that the entries read from the rule files. */
+export const RULE_AMOUNTS: readonly string[] = [
+  ...new Set(STOPS.flatMap(({ over }) => (over ? [over.perChild, over.rate, over.above, ...Object.values(over.highIncome.deductions)] : []))),
+];
+
 /** The entry of a credit that is looked up by itself, or undefined. */
 export const creditEntry = (slug: string, name: string): Stop | undefined =>
   entriesFor(slug).find((stop) => stop.over && stop.outputs!.includes(name));
@@ -554,8 +574,14 @@ export function creditOverTax(
   const credit = Math.max(...stop.outputs!.map(value));
   if (credit <= 0) return null;
   const { highIncome } = over;
-  if (!given([highIncome.total]) && Math.max(...over.asks.map((ask) => total(ask.facts))) > value(highIncome.limit)) {
-    return { ...stop, outputs, sentence: highIncome.question, waitsFor: [highIncome.total] };
+  if (!sent(facts, members, [highIncome.total], (fact) => Number(fact ?? 0) !== 0)) {
+    // $0 beside an income above the limit is no answer. The deduction is the
+    // one for 2026 in every year, and the largest where the status is unclear.
+    const deduction = amounts[highIncome.deductions[String(facts[highIncome.status])]]?.value
+      ?? Math.max(...Object.values(highIncome.deductions).map((id) => amounts[id]?.value ?? 0));
+    const taxed = total([highIncome.taxed]);
+    const least = Math.max(total(over.asks[0].facts), taxed && taxed + deduction);
+    if (least > value(highIncome.limit)) return { ...stop, outputs, sentence: highIncome.question, waitsFor: [highIncome.total] };
   }
   const left = credit - Math.max(0, value(over.tax) - total(over.firstCredits));
   const amount = (id: string) => {
@@ -577,6 +603,13 @@ export function creditOverTax(
     ...(question && { waitsFor: open.flatMap((ask) => ask.facts) }),
   };
 }
+
+/** Those among an answer's sentences that say again why a part is missing,
+ *  beside the one for the whole credit. */
+export const sentencesOfParts = (sentences: ReadonlySet<string>): string[] =>
+  STOPS.filter(({ partOf, sentence }) =>
+    partOf && sentences.has(sentence) && STOPS.some(({ over, outputs }) => over && outputs!.includes(partOf) && sentences.has(over.sentence))
+  ).map(({ sentence }) => sentence);
 
 /** The same sentence for where the credit is shown, or for where it isn't;
  *  null for a sentence that doesn't name it. An answer needs only the last. */

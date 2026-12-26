@@ -231,6 +231,20 @@ describe.skipIf(!hasEngine)("the child tax credit in a whole calculation for 202
       expect(values(result)).toMatchObject({ ctc_after_advance_payments: amount });
       expect(reasons(result)).toHaveLength(1);
     }
+    // Taxable income alone: $400,000 for the couple and $200,000 for the
+    // single parent, once the standard deduction is back on it.
+    const taxed = (status: 1 | 3, taxable: number) => {
+      const given = args({ status, children: 1, wages: 0, taxable });
+      return { ...given, facts: { filing_status: status, taxable_income: taxable } as Facts };
+    };
+    for (const [status, highest] of [[1, 367800], [3, 175850]] as const) {
+      expect(values(await run(taxed(status, highest))), `${status}`).toMatchObject({ ctc_after_advance_payments: 2200 });
+      for (const taxable of [highest + 1, status === 1 ? 400000 : 195000]) {
+        const result = await run(taxed(status, taxable));
+        expect(values(result), `${taxable}`).not.toHaveProperty("ctc_after_advance_payments");
+        expect(reasons(result), `${taxable}`).toContain(over!.highIncome.question);
+      }
+    }
     // The limit is a couple's, and somebody else's is half of it.
     const single = args({ status: 3, children: 1, wages: 200001 });
     const { adjusted_gross_income, ...facts } = single.facts;

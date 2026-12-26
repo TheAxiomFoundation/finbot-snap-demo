@@ -114,7 +114,7 @@ const incomeQuestion = ({ program, sentence, waitsFor = [] }: Stop) => ({
   error: sentence,
   kind: "family_facts_missing" as const,
   program,
-  hint: `If the user already said this, state it (${waitsFor.join(", ")}; 0 for none) and call again. Otherwise ask it, word for word. Give no amount for the credit, not $0 either.`,
+  hint: `If the user already said this, state it (${waitsFor.join(", ")}; 0 only where they said there is none) and call again. Otherwise ask it, word for word. Give no amount for the credit, not $0 either.`,
 });
 
 const startOf = ({ program, period }: BuildOptions) => periodStartDate(period?.trim() || defaultPeriodFor(program));

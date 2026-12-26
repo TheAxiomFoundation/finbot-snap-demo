@@ -26,7 +26,7 @@ import { detectProgramSlugs } from "./prefetch";
 import { buildSystemPrompt } from "./prompts";
 import { queryKey, type Facts } from "./request-builder";
 import type { ChatTurn } from "./snap-household";
-import { activeStops, creditOverTax, FAMILIES, familyAtZero, partialStops, publishedResults, STOPS, withoutStopped, type Stop } from "./stopped-results";
+import { activeStops, creditOverTax, FAMILIES, familyAtZero, partialStops, publishedResults, RULE_AMOUNTS, STOPS, withoutStopped, type Stop } from "./stopped-results";
 import { createTools } from "./tools";
 
 vi.mock("./engine", async (importOriginal) => ({
@@ -155,7 +155,7 @@ describe("the list", () => {
       const note = gapNote(stop, waits(program));
       if (note) wrong.push(note);
       if (missing.length + alsoMissing.length === 0) wrong.push(`${program}: an entry names no gap`);
-      const facts = [...(when?.given ?? []), ...(over ? [...over.firstCredits, ...over.unpaidWhere, over.highIncome.total, ...over.asks.flatMap((ask) => ask.facts)] : [])];
+      const facts = [...(when?.given ?? []), ...(over ? [...over.firstCredits, ...over.unpaidWhere, over.highIncome.total, over.highIncome.taxed, over.highIncome.status, ...over.asks.flatMap((ask) => ask.facts)] : [])];
       for (const name of facts) if (!slots.has(name)) wrong.push(`${program} has no fact ${name}`);
       const results = new Set(catalogued.outputs.map((o) => o.name));
       const named = [...(outputs ?? []), ...under, ...(instead ? [instead] : []), ...(over ? [over.tax, over.children, over.phaseOut, over.earnings, over.highIncome.limit, ...over.alongside] : [])];
@@ -449,6 +449,12 @@ describe("some results of a program", () => {
     }
   });
 
+  it("the sentence names the $0, and the card names the credit as people do", async () => {
+    for (const { none, program } of FAMILIES) expect(none, program).toMatch(/, so the amount here is \$0\. /);
+    own = { ctc_after_advance_payments: 0, ctc_before_advance_payments: 0 };
+    expect(await call(tools.lookup_value, { program: "us-fiit", output: "ctc_after_advance_payments" })).toMatchObject({ label: "Child tax credit" });
+  });
+
   it("Alabama's words speak of a child only", () => {
     const alabama = FAMILIES.find((family) => family.program === "us-al-tanf")!;
     for (const words of [alabama.question, alabama.none]) {
@@ -539,7 +545,7 @@ describe("the child tax credit", () => {
 
   it("stays where all of it is certainly paid, to the cent of the law's limits", () => {
     const { amounts } = getCatalog();
-    expect(Object.keys(amounts).sort()).toEqual([over.perChild, over.rate, over.above].sort());
+    expect(Object.keys(amounts).sort()).toEqual([...RULE_AMOUNTS].sort());
     const [perChild, rate, above] = [over.perChild, over.rate, over.above].map((id) => amounts[id].value);
     const given = { taxable_income: 1, [wages]: 1, adjusted_gross_income: 1 };
     const stop = (children: number, value: number, tax: number, earned: number, facts: Facts = {}, start = "2026-01-01", from = amounts) =>
@@ -652,12 +658,25 @@ describe("the child tax credit", () => {
       [{ [wages]: 200001 }, true],
       [{ [wages]: 200000 }, false],
       [{ [wages]: 150000, net_earnings_from_self_employment_after_self_employment_tax_deduction: 50001 }, true],
-      [{ [wages]: 0, taxable_income: 200001 }, true],
       [{ [wages]: 600000, adjusted_gross_income: 600000 }, false],
-      [{ [wages]: 600000, adjusted_gross_income: 0 }, false],
+      // $0 can't be right beside it, a loss can.
+      [{ [wages]: 600000, adjusted_gross_income: 0 }, true],
+      [{ [wages]: 150000, adjusted_gross_income: 0 }, false],
+      [{ [wages]: 600000, adjusted_gross_income: -5 }, false],
+      [{ [wages]: 600000, adjusted_gross_income: 150000 }, false],
+      // Taxable income comes after deductions: at least the standard one is
+      // on top of it, the largest while nobody says how they file.
+      ...([[0, 16100], [1, 32200], [2, 16100], [3, 24150], [4, 32200], [undefined, 32200]] as const).flatMap(([filing_status, deduction]): Array<[Facts, boolean]> => {
+        const facts = filing_status === undefined ? {} : { filing_status };
+        return [
+          [{ ...facts, [wages]: 0, taxable_income: 200000 - deduction }, false],
+          [{ ...facts, [wages]: 0, taxable_income: 200001 - deduction }, true],
+          [{ ...facts, [wages]: 0, taxable_income: 200001 - deduction, adjusted_gross_income: 0 }, true],
+        ];
+      }),
     ];
     for (const [facts, asks] of cases) {
-      const run = () => compute({ filing_status: 1, taxable_income: 150000, ...facts });
+      const run = () => compute({ taxable_income: 150000, ...facts });
       const result = await run();
       if (asks) {
         expect(result.not_calculated, JSON.stringify(facts)).toContainEqual({ outputs: [credit], reason: question, waits_for: ["adjusted_gross_income"] });
@@ -819,6 +838,25 @@ describe("in one answer", () => {
     };
     expect(await shown([await lookup(earned)], "You get $1,700.")).toBe(question);
     expect(await shown([await lookup({ ...earned, taxable_income: 0 })], "You get $1,700.")).toBe(over!.sentence);
+  });
+
+  it("the reason for a part of the credit isn't given beside the one for the whole", async () => {
+    const { over } = STOPS.find((stop) => stop.over)!;
+    const part = STOPS.find((stop) => stop.partOf)!;
+    own = { ctc_after_advance_payments: 2200, ctc_before_advance_payments: 2200, [over!.tax]: 0, [over!.children]: 1, earned_income: 0 };
+    const facts = { taxable_income: 0, employee_compensation_includible_in_gross_income: 0 };
+    const lookup = async (output: string) =>
+      outcome("us-fiit", await call(tools.lookup_value, { program: "us-fiit", period: "2026", output, facts }), { output, facts }, "lookup_value");
+    const [credit, refundable] = [await lookup("ctc_after_advance_payments"), await lookup(part.outputs![0])];
+    expect(await shown([credit, refundable], "")).toBe(over!.sentence);
+    expect(await shown([refundable, credit], `${over!.sentence}\n\n${part.sentence}`)).toBe(over!.sentence);
+    // The same beside a whole calculation.
+    const whole = outcome("us-fiit", await call(tools.compute, { program: "us-fiit", period: "2026", facts }), { facts });
+    const text = await shown([whole, refundable], `Your earned income tax credit is $0.\n\n${part.sentence}`);
+    expect(text).toContain(over!.sentence);
+    expect(text).not.toContain(part.sentence);
+    // Asked for by itself, it's the reply.
+    expect(await shown([refundable], "")).toBe(part.sentence);
   });
 
   it("the sentence about an old amount goes once the right one is looked up", async () => {

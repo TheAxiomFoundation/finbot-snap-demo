@@ -28,7 +28,7 @@ import { isPaused, pausedReply, pausedSnapOf } from "./paused-programs";
 import { givenLines, type Given } from "./snap-given";
 import { SNAP_TABLE_VALUES, type ChatTurn } from "./snap-household";
 import { STATE_NAMES } from "./state-names";
-import { activeStops, otherWording } from "./stopped-results";
+import { activeStops, otherWording, sentencesOfParts } from "./stopped-results";
 
 const SNAP = /\b(snap|food[- ]?stamps?|food (assistance|benefits?)|nutrition assistance|calfresh|ebt)\b/i;
 const DOLLARS = /\$\s?\d|\b\d[\d,.]*\s?(dollars|usd|bucks)\b/i;
@@ -230,7 +230,10 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
     const release = (atEnd: boolean): string => {
       let text = held;
       held = "";
-      const replies = shown();
+      const parts = sentencesOfParts(new Set([...stopped, ...leftOut]));
+      // The model repeats a refusal's sentence, as it is told to.
+      for (const part of parts) text = text.replace(part, "").trim();
+      const replies = shown().filter((reply) => !parts.includes(reply));
       const without = (pattern: RegExp) => {
         text = text.split("\n").filter((line) => !(pattern.test(line) && DOLLARS.test(line))).join("\n");
       };
@@ -245,7 +248,7 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
         else if (atEnd && !text.includes(reply)) text = [reply, text].filter((t) => t.trim()).join("\n\n");
       }
       if (atEnd && (sent + text).trim()) {
-        for (const reason of leftOut) if (!(sent + text).includes(reason)) text = [text.trimEnd(), reason].filter(Boolean).join("\n\n");
+        for (const reason of leftOut) if (!parts.includes(reason) && !(sent + text).includes(reason)) text = [text.trimEnd(), reason].filter(Boolean).join("\n\n");
       }
       if (atEnd && given.length > 0 && (sent + text).trim()) text = `${text.trimEnd()}\n\n${givenLines(given)}`;
       if (text.trim() === "") return "";
