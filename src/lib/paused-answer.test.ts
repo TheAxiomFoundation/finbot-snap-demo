@@ -331,9 +331,9 @@ describe("the routes", () => {
     expect(await answer(steps, "TANF and SNAP in Georgia?")).toBe(`${GEORGIA}\n\n${text}`);
   });
 
-  it("stream a chat without SNAP piece by piece, and hold one about SNAP until it's clear that nothing was refused", async () => {
+  it("arrive in one piece, once it's clear that nothing was refused", async () => {
     const text = "Your tax is $4,120 this year.";
-    expect(await pieces([say(text)], "What's my federal tax on $60,000 in Georgia?")).toEqual(text.split(/(?<= )/));
+    expect(await pieces([say(text)], "What's my federal tax on $60,000 in Georgia?")).toEqual([text]);
     expect(await pieces([say(text)], "How much SNAP in New York?")).toEqual([text]);
   });
 

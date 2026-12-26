@@ -26,7 +26,7 @@ export async function POST(req: Request) {
   // The tools and the answer's own check read the chat as it stood on the
   // page; the model gets it without SNAP results for a State now paused.
   const chat = chatTurns(body.messages);
-  const { messages, outcomes } = withoutPausedResults(body.messages);
+  const { messages, outcomes, calls, openCredit } = withoutPausedResults(body.messages);
 
   // Server-side describe pre-fetch: appended AFTER the static prompt so the
   // cacheable prefix stays byte-identical across requests. Detection runs
@@ -69,7 +69,7 @@ export async function POST(req: Request) {
         // recursive JSONValue index signature; round-tripping through
         // JSON satisfies it without weakening those types elsewhere.
         dataStream.writeMessageAnnotation(JSON.parse(JSON.stringify(event)));
-      }, chat);
+      }, chat, calls);
 
       const result = streamText({
         model: finbotModel(),
@@ -87,7 +87,8 @@ export async function POST(req: Request) {
         toolCallStreaming: true,
         // The server states a tool's refusal itself, and prints what a SNAP
         // result took as given, whatever the model writes (paused-answer.ts).
-        experimental_transform: answerStream<typeof tools>(chat, outcomes),
+        // The text arrives in one piece, once the answer is complete.
+        experimental_transform: answerStream<typeof tools>(chat, outcomes, openCredit),
         // The OpenAI Responses API (gpt-5.5-pro etc.) requires strict tool
         // schemas by default — every property must be marked required, which
         // breaks our zod .optional() fact fields. Disable strictSchemas to keep
