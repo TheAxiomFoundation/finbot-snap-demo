@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { passing } from "../../scripts/mock-engine";
 import { getCatalog, getProgram } from "./catalog";
 import {
-  CHECK_OUTPUTS, checkCredit, CREDIT, CREDIT_CHECK, CREDIT_OUTPUTS, DENIAL_FACTS, deniedIn, leftOutOf, LISTED_FACTS, namesAmount, RULE_AMOUNTS,
+  abroadIn, asksForEitc, CHECK_OUTPUTS, checkCredit, CREDIT, CREDIT_CHECK, CREDIT_OUTPUTS, DENIAL_FACTS, deniedIn, leftOutOf, LISTED_FACTS, namesAmount, otherMoneyIn, RULE_AMOUNTS,
   SENTENCES, TAX, withoutHeldCredit, type CheckedCredit,
 } from "./child-tax-credit";
 import { runCompiled, type OutputValue } from "./engine";
@@ -95,13 +95,13 @@ const credits = (o: ToolOutcome) => {
 
 /** What the visitor reads: the pieces, from the calls and the model's words
  *  before and after them. */
-async function pieces(outcomes: ToolOutcome[], after: string, { before = "", open = null as string | null, question = "How much is it?" } = {}): Promise<string[]> {
+async function pieces(outcomes: ToolOutcome[], after: string, { before = "", open = null as string | null, question = "How much is it?", history = [] as ToolOutcome[] } = {}): Promise<string[]> {
   const parts = [
     ...(before ? [{ type: "text-delta", textDelta: before }] : []),
     ...outcomes.map((o) => ({ type: "tool-result", ...o })), ...(outcomes.length > 0 ? [{ type: "step-finish", finishReason: "tool-calls" }] : []),
     ...after.split(/(?<= )/).filter(Boolean).map((textDelta) => ({ type: "text-delta", textDelta })), { type: "step-finish", finishReason: "stop" }, { type: "finish" },
   ];
-  const stream = answerStream([{ role: "user", text: question }], [], open)({ tools: {}, stopStream() {} } as never) as unknown as TransformStream<object, { type: string; textDelta?: string }>;
+  const stream = answerStream([{ role: "user", text: question }], history, open)({ tools: {}, stopStream() {} } as never) as unknown as TransformStream<object, { type: string; textDelta?: string }>;
   const reader = convertArrayToReadableStream<object>(parts).pipeThrough(stream).getReader();
   const found: string[] = [];
   for (;;) {
@@ -138,7 +138,7 @@ describe("the numbers and the names", () => {
   it("are not in a sentence for the visitor, and each says who can tell", () => {
     for (const [name, sentence] of Object.entries(SENTENCES)) {
       expect(sentence, name).not.toMatch(/[_`]|encod|engine|input|slug|release|rulespec|\d/i);
-      if (!["total", "why", "unchecked", "notDenied"].includes(name)) expect(sentence, name).toMatch(/The IRS or a tax preparer can tell you the amount\.$/);
+      if (!["total", "eitcTotal", "eitcStops", "why", "unchecked", "notDenied"].includes(name)) expect(sentence, name).toMatch(/The IRS or a tax preparer can tell you the amount\.$/);
     }
   });
 });
@@ -157,7 +157,7 @@ describe("the closed list of facts", () => {
         if (LISTED_FACTS.has(slot.name)) continue;
         tested++;
         for (const text of [value, String(value)]) {
-          expect(check(family, head(60000, undefined, { [slot.name]: text })), slot.name).toEqual({ check: CREDIT_CHECK, state: "stopped", sentence: SENTENCES.special });
+          expect(check(family, head(60000, undefined, { [slot.name]: text })), slot.name).toMatchObject({ check: CREDIT_CHECK, state: "stopped", sentence: SENTENCES.special });
           if (entity === "Person") expect(check(family, head(60000), { members: [{}, { facts: { [slot.name]: text } }] }).state, slot.name).toBe("stopped");
         }
       }
@@ -417,7 +417,7 @@ describe("the chat", () => {
     const first = await compute(turn(), gains);
     expect(state(first)).toBe("stopped");
     const later = await compute(turn([first]), head(60000));
-    expect((later.result as Result).child_tax_credit).toEqual({ check: CREDIT_CHECK, state: "stopped", sentence: SENTENCES.earlier });
+    expect((later.result as Result).child_tax_credit).toMatchObject({ check: CREDIT_CHECK, state: "stopped", sentence: SENTENCES.earlier });
     for (const value of [0, "0", false, " "] as never[]) {
       const again = await compute(turn([first]), head(60000, undefined, { long_term_capital_gains: value }));
       expect(state(again), String(value)).toBe("stopped");
@@ -504,6 +504,68 @@ describe("the chat", () => {
   });
 });
 
+describe("other income and other credits in the visitor's own words", () => {
+  const base = "Head of household, my child is 8, we both have Social Security numbers.";
+
+  it("stop the credit where the model drops the fact", async () => {
+    // $30,190 with a saver's credit, and $30,150 with one for care: without the fact each would get $2,200.
+    for (const [wages, tax, says] of [
+      [30190, 604, "I earned $30,190 and get a $104 saver's credit."], [30150, 600, "I earned $30,150 and have a $200 child and dependent care credit."],
+      [60000, 3948, "I earned $60,000 and sold stock."], [60000, 3948, "I earned $60,000 and have interest from a bank."],
+    ] as const) {
+      own = numbers({ children: 1, tax, wages });
+      expect(state(await compute(turn(), head(wages))), says).toBe("shown");
+      const tools = turn([], `${base} ${says} How much is my child tax credit?`);
+      const calls = [await compute(tools, head(wages)), ...(await Promise.all(CREDIT_OUTPUTS.map((output) => lookup(tools, output, head(wages)))))];
+      for (const o of calls) expect((o.result as Result).child_tax_credit, says).toMatchObject({ state: "stopped", sentence: SENTENCES.special });
+      expect(calls.flatMap(credits).filter((value) => value !== undefined), says).toEqual([]);
+      expect(await shown(calls, "You get $2,200.")).not.toContain("2,200");
+    }
+  });
+
+  it("are a closed list, in English and Spanish", () => {
+    const user = (text: string) => [{ role: "user", text }];
+    for (const text of [
+      "I made $30,000 from selling stock", "some long-term gains", "I'm self-employed", "I drive for Uber", "a 1099", "I rent out a room", "We get rental income", "I get Social Security",
+      "unemployment benefits", "my pension", "income from a foreign bank", "I worked abroad", "a saver's credit of $104", "the savers credit", "daycare costs $500", "the dependent care credit",
+      "child and dependent care credit", "tuition for my son", "solar panels", "I put $3,000 in an IRA", "my 401(k)", "Tengo un negocio pequeño", "intereses del banco", "trabajo por cuenta propia",
+      "recibo Seguro Social", "crédito por el cuidado de hijos", "cobro alquiler", "ingresos del extranjero",
+    ]) expect(otherMoneyIn(user(text)), text).toBe(true);
+    for (const text of [
+      base, "Single dad, kids 8 and 5 with SSNs, $40,000 in wages in 2026. What's my EITC?", "I had no earnings and no other income in 2026.", "We all have valid Social Security numbers.",
+      "We earned $600,000 in wages in 2026 and our taxable income is $567,800. How much is our child tax credit?", "I pay $1,500 rent and have no savings.", "I'm interested in the credit.",
+      "Todos tenemos número de seguro social y gané $40,000 en salarios.", "How much is the credit for other dependents?", "I live in the capital.",
+    ]) expect(otherMoneyIn(user(text)), text).toBe(false);
+    expect(otherMoneyIn([{ role: "assistant", text: SENTENCES.special }])).toBe(false);
+    expect(abroadIn(user("I worked overseas"))).toBe(true);
+    expect(abroadIn(user("I sold stock"))).toBe(false);
+    expect(asksForEitc(user("How much are my child tax credit and my earned income credit?"))).toBe(true);
+    expect(asksForEitc(user("How much is my child tax credit?"))).toBe(false);
+  });
+});
+
+describe("the model's own knowledge", () => {
+  it("gives no amount for the credit where no call of the chat gave one", async () => {
+    const question = `How do you file: single, jointly, separately or as head of household, and how much did you earn from work in the year, and what is your taxable income, after deductions? ${SENTENCES.why}`;
+    for (const say of [
+      "The child tax credit is $2,200 per child.", "Child tax credit:\n- up to 2,200 dollars", "| CTC | $1,700 |", "Your child tax credits come to two thousand dollars.",
+      "El crédito tributario por hijos es de $2,200.", "El crédito por hijos: 2.200 dólares",
+    ]) expect(await shown([], say), say).toBe(question);
+    own.eitc_maximum = 4427;
+    expect(await shown([await lookup(turn(), "eitc_maximum")], "The most is $4,427. The child tax credit is $2,200 per child.")).toContain(question);
+    // Without an amount, or with one that a call gave, the text stays.
+    for (const say of ["The child tax credit needs your income. How much did you earn in 2026?", "Form 8812 is for the child tax credit."]) expect(await shown([], say), say).toBe(say);
+    own = numbers({ children: 1, tax: 3948, wages: 60000 });
+    const history = [await compute(turn(), head(60000))];
+    expect(await shown([], "Your child tax credit was $2,200.", { history })).toBe("Your child tax credit was $2,200.");
+    // Beside another program's result, only a line with both counts.
+    const georgia: ToolOutcome = { toolName: "compute", args: { program: "us-ga-tanf" }, result: { program: "us-ga-tanf", outputs: [{ name: "ga_tanf_annual_benefit", value: 3360 }] } };
+    const fine = "You get $3,360 a year, about $77 a week.\nThe child tax credit doesn't count.";
+    expect(await shown([georgia], fine)).toBe(fine);
+    expect(await shown([georgia], "You get $3,360 a year.\nThe child tax credit is $2,200.")).toContain(question);
+  });
+});
+
 describe("the app's own answer", () => {
   it("gives the other results that are certain, the reason, and what else is missing", async () => {
     own = numbers({ children: 1, wages: 15000, eitc: 4427 });
@@ -534,22 +596,28 @@ describe("the app's own answer", () => {
 
   it("names no result that isn't certain: another year, children who don't count, two answers", async () => {
     const separately = /^Please ask for your earned income tax credit in a separate question/;
+    const question = "What's my EITC?";
     own = numbers({ children: 2, wages: 15000, eitc: 4427, eitcChildren: 1 });
-    expect(await shown([await compute(turn(), head(15000))], "")).toMatch(separately);
+    expect(await shown([await compute(turn(), head(15000))], "", { question })).toMatch(separately);
+    expect(await shown([await compute(turn(), head(15000))], "")).not.toContain("earned income tax credit");
     own = numbers({ children: 1, wages: 15000, eitc: 4427 });
     const tools = turn();
     const first = await compute(tools, head(15000));
     own.eitc = 300;
-    expect(await shown([first, await compute(tools, head(15000))], "")).toMatch(separately);
+    expect(await shown([first, await compute(tools, head(15000))], "", { question })).toMatch(separately);
     own.eitc = 4427;
-    const gains = await shown([await compute(turn(), head(15000, 0, { long_term_capital_gains: 5000 }))], "");
-    expect(gains).toMatch(separately);
-    expect(gains).not.toContain("regular tax for");
+    // With other income it needs the total income, and with one from abroad it isn't given.
+    const gains = await shown([await compute(turn(), head(15000, 0, { long_term_capital_gains: 5000 }))], "", { question });
+    expect(gains).toBe([SENTENCES.special, SENTENCES.eitcTotal, FINAL].join("\n\n"));
+    expect(await shown([await compute(turn(), head(15000, 0, { long_term_capital_gains: 5000, adjusted_gross_income: 20000 }))], "", { question }))
+      .toBe([`**Your earned income tax credit for 2026 is $4,427.** ${SENTENCES.notDenied}`, SENTENCES.special, FINAL].join("\n\n"));
+    expect(await shown([await compute(turn(), head(15000, 0, { ordinary_foreign_tax_credit: 50, adjusted_gross_income: 20000 }))], "", { question }))
+      .toBe([SENTENCES.special, SENTENCES.eitcStops, FINAL].join("\n\n"));
     const next = await shown([outcome((await compute(turn(), head(15000), { period: "2027" })).result as object)], "");
     expect(next).toContain("only for 2026 so far");
     expect(next).not.toMatch(/\$/);
     own.eitc = 0;
-    expect(await shown([await compute(turn(), head(0))], "")).toMatch(/^With this income there is no earned income tax credit\./);
+    expect(await shown([await compute(turn(), head(0))], "", { question })).toMatch(/^With this income there is no earned income tax credit\./);
   });
 
   it("puts another program's answer off, but not its refusal", async () => {

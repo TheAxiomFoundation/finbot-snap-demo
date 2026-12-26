@@ -31,7 +31,7 @@ import type { StreamTextTransform, TextStreamPart, ToolSet } from "ai";
 import { periodStartDate } from "./annual-updates";
 import { getCatalog, getProgram } from "./catalog";
 import {
-  CREDIT, CREDIT_CHECK, creditAfter, creditIn, deniedIn, heldAnswer, holdsCredit, isHeld, namesAmount, saysDenied, SENTENCES, TAX, type CheckedCredit,
+  askForAll, asksForEitc, CREDIT, CREDIT_CHECK, creditAfter, creditIn, deniedIn, heldAnswer, holdsCredit, isHeld, namesAmount, NAMES_CREDIT, saysDenied, SENTENCES, TAX, type CheckedCredit,
 } from "./child-tax-credit";
 import { isPaused, pausedReply, pausedSnapOf } from "./paused-programs";
 import { givenLines, type Given } from "./snap-given";
@@ -305,11 +305,13 @@ export function answerStream<TOOLS extends ToolSet>(
     /** The answer without a word of the model's. */
     const ownAnswer = (credit: CheckedCredit | null, sentence: string) => {
       const reasons = [...leftOut].flatMap(([words, { program }]) => (program === TAX && !/child tax credit/.test(words) ? [words] : []));
-      return [...shown((program) => program !== TAX), heldAnswer(outcomes, credit, sentence, reasons)].join("\n\n");
+      return [...shown((program) => program !== TAX), heldAnswer(outcomes, credit, sentence, reasons, asksForEitc(chat))].join("\n\n");
     };
     /** The amounts that this answer's calculations give. */
     const known = () =>
       [...JSON.stringify(outcomes.filter(calculatedFor).map((outcome) => outcome.result)).matchAll(/\d+(\.\d+)?/g)].flatMap(([n]) => [Math.floor(+n), Math.round(+n)]);
+    /** Whether an earlier answer of the chat gave the child tax credit. */
+    const checked = history.some((outcome) => creditIn(outcome.result)?.state === "shown");
     /** The visitor just said that a credit was denied, in a chat about taxes. */
     const deniedNow = openCredit === DENIED.sentence && deniedIn(chat.filter((turn) => turn.role === "user").slice(-1));
     const answer = () => {
@@ -320,6 +322,11 @@ export function answerStream<TOOLS extends ToolSet>(
       // answer checked nothing new.
       const silent = deniedNow && !outcomes.some(calculatedFor);
       if (credit === null && openCredit && (silent || namesAmount(ready, known()))) return ownAnswer(null, openCredit);
+      // An amount for the credit that no call of the chat gave is the model's
+      // own. Beside another program's result, only a line that names both.
+      const other = outcomes.some((outcome) => calculatedFor(outcome) && fields(outcome.args).program !== TAX);
+      const own = (text: string) => NAMES_CREDIT.test(text) && namesAmount(text, known());
+      if (credit === null && !checked && (other ? ready.split("\n") : [ready]).some(own)) return ownAnswer(null, askForAll());
       return ready;
     };
     return new TransformStream<TextStreamPart<TOOLS>, TextStreamPart<TOOLS>>({

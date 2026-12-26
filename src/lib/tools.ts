@@ -16,7 +16,7 @@ import { getCatalog, getProgram, searchOutputs, type CatalogProgram } from "./ca
 import { citationUrl, fetchCitation } from "./citations";
 import { programDisclosures } from "./catalog-overlay";
 import {
-  CHECK_OUTPUTS, checkCredit, CREDIT, CREDIT_OUTPUTS, creditTurn, deniedIn, EITC, isHeld, leftOutOf, saysDenied, stoppedCredit, TAX, type CheckedCredit,
+  abroadIn, CHECK_OUTPUTS, checkCredit, CREDIT, CREDIT_OUTPUTS, creditTurn, deniedIn, EITC, isHeld, leftOutOf, otherMoneyIn, saysDenied, stoppedCredit, TAX, type CheckedCredit,
   type HeldCredit,
 } from "./child-tax-credit";
 import { describeProgramPayload } from "./describe";
@@ -406,6 +406,7 @@ export function createTools(
       );
       credit = checkCredit({
         inputs: program.inputs, facts, members, start: periodStartDate(shaped.applied.period), results, amounts: getCatalog().amounts,
+        said: Boolean(chat && otherMoneyIn(chat)), abroad: Boolean(chat && abroadIn(chat)),
         leftOut: chat ? leftOutOf(program.inputs, taxCalls, facts, members) : {},
       });
     }

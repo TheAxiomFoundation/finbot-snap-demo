@@ -162,9 +162,36 @@ const DENIAL = new RegExp(`\\b(${[
   "desautoriz\\w*", "desestim\\w*", "descalific\\w*", "prohib\\w*", "vet(ado|ada|aron)", "inhabilit\\w*", "revoc\\w*", "quit(aron|ado|ada|o)",
   "no( \\w+)? (permit\\w*|dej(aron|o|an)|aprob\\w*|acept\\w*)",
 ].join("|")})\\b`);
-/** Whether somebody wrote one of these words, anywhere in the chat. */
-export const deniedIn = (turns: ReadonlyArray<{ role: string; text: string }>): boolean =>
-  turns.some((turn) => turn.role === "user" && DENIAL.test(turn.text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^\p{L}\p{N}-]+/gu, " ")));
+type Turns = ReadonlyArray<{ role: string; text: string }>;
+/** Whether the visitor wrote one of these words, anywhere in the chat. */
+const wrote = (turns: Turns, words: RegExp): boolean =>
+  turns.some((turn) => turn.role === "user" && words.test(turn.text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^\p{L}\p{N}-]+/gu, " ")));
+export const deniedIn = (turns: Turns): boolean => wrote(turns, DENIAL);
+
+// -- Other income and other credits ------------------------------------------
+
+/** The words for income that isn't wages, for other credits and for what comes
+ *  off the income, in English and Spanish. The credit isn't given to somebody
+ *  who wrote one: whether the model passes the fact on doesn't matter. */
+const OTHER_MONEY = new RegExp(`\\b(${[
+  "interest", "dividends?", "stocks?", "shares", "bonds", "(capital )?gains?", "crypto\\w*", "bitcoin", "invest\\w*", "royalt\\w+", "rental\\w*", "rent(ed|ing|s)? (it |them )?out",
+  "landlord", "tenants?", "self[- ]employ\\w*", "freelanc\\w*", "contractor", "gig", "uber", "lyft", "doordash", "1099\\w*", "k-1", "business\\w*", "farm\\w*", "partnership",
+  "pensions?", "annuit\\w+", "retire\\w*", "social security(?! (numbers?|nos?|cards?))", "ssdi", "unemployment", "alimony", "gambl\\w*", "lotter\\w+", "winnings", "scholarships?",
+  "abroad", "overseas", "foreign\\w*", "expat\\w*", "puerto rico", "exclu(de|des|ded|ding|sion|sions)",
+  "savers?( s)? (tax )?credit", "child ?care", "day ?care", "(dependent|care)( \\w+){0,2} (care|credit)", "babysit\\w*", "nanny", "tuition", "college", "university", "education\\w*",
+  "student loans?", "opportunity (tax )?credit", "lifetime learning", "solar", "energy", "electric (car|vehicle)s?", "ev credit", "adoption", "adopt(ed|ing)?", "premium tax credit",
+  "marketplace", "obamacare", "iras?", "401 ?k", "403 ?b", "hsa",
+  "interes(es)?", "dividendos?", "acciones", "ganancias?", "inversion(es)?", "criptomonedas?", "cobro( \\w+)? (alquiler|renta)", "alquilo", "por (mi )?cuenta propia", "autonom[oa]",
+  "independiente", "negocios?", "extranjer\\w+", "otro pais", "pension", "pensiones", "jubila\\w+", "(?<!numeros? de )seguro social", "desempleo", "loteria", "guarderia", "ninera",
+  "matricula", "universidad", "credito( \\w+){0,3} (ahorr\\w+|cuidado|educacion|adopcion)", "adopcion", "energia", "excluy\\w*", "exclusion",
+].join("|")})\\b`);
+export const otherMoneyIn = (turns: Turns): boolean => wrote(turns, OTHER_MONEY);
+/** Income from abroad: with some of its rules there is no earned income credit
+ *  either. */
+const ABROAD = /\b(abroad|overseas|foreign\w*|expat\w*|puerto rico|extranjer\w+|otro pais|exclu\w+)\b/;
+export const abroadIn = (turns: Turns): boolean => wrote(turns, ABROAD);
+/** Whether the visitor asked for the earned income credit. */
+export const asksForEitc = (turns: Turns): boolean => wrote(turns, /\b(eitc|eic|earned income( tax)? credits?|credito( \w+){0,2} (por|de) (ingreso|trabajo)\w*)\b/);
 
 // -- The check ---------------------------------------------------------------
 
@@ -182,6 +209,9 @@ export interface CheckedCredit {
   may_say?: string[];
   /** The earned income credit is stopped, too: one of them was denied before. */
   both?: true;
+  /** Where only it may be said after all: it waits for the total income, or it
+   *  can't be given here either. */
+  eitc?: "waits" | "stops";
 }
 
 const PREPARER = "The IRS or a tax preparer can tell you the amount.";
@@ -192,6 +222,8 @@ export const SENTENCES = {
   special: `Axiom can calculate the child tax credit so far only in simple cases: income from wages, and no other credits, adjustments or special rules. ${PREPARER}`,
   failed: `Axiom couldn't check the child tax credit just now, so it isn't shown. ${PREPARER}`,
   total: "What is your total income for the year before deductions (your adjusted gross income)? The credit gets smaller for high incomes.",
+  eitcTotal: "What is your total income for the year before deductions (your adjusted gross income)? Axiom needs it for your earned income tax credit.",
+  eitcStops: "Axiom can't give your earned income tax credit here either.",
   why: "Axiom needs this for the child tax credit: when the credit is larger than your tax, you may get only part of the rest.",
   earlier:
     "A fact from earlier in this chat keeps Axiom from calculating the child tax credit. If it no longer applies, please ask again in a new chat. " +
@@ -205,6 +237,12 @@ const QUESTIONS = [
   { fact: WAGES, words: "how much did you earn from work in the year" },
   { fact: TAXABLE, words: "what is your taxable income, after deductions" },
 ];
+const askFor = (open: typeof QUESTIONS): string => {
+  const words = open.map((question) => question.words).join(", and ");
+  return `${words[0].toUpperCase()}${words.slice(1)}? ${SENTENCES.why}`;
+};
+/** The question where nothing was calculated for the credit yet. */
+export const askForAll = (): string => askFor(QUESTIONS);
 
 export const stoppedCredit = (sentence: string, both = false): CheckedCredit => ({ check: CREDIT_CHECK, state: "stopped", sentence, ...(both && { both }) });
 
@@ -219,25 +257,39 @@ export interface CreditCall {
   amounts: RuleAmounts;
   /** Facts from earlier calls in this chat that this one leaves out. */
   leftOut?: Facts;
+  /** The visitor wrote of other income or another credit, and of one abroad. */
+  said?: boolean;
+  abroad?: boolean;
 }
 
 /** Whether the credit in a calculation can be given. */
-export function checkCredit({ inputs, facts = {}, members = [], start, results, amounts, leftOut = {} }: CreditCall): CheckedCredit {
+export function checkCredit({ inputs, facts = {}, members = [], start, results, amounts, leftOut = {}, said = false, abroad = false }: CreditCall): CheckedCredit {
   const perChild = amounts[PER_CHILD];
   // The amount per child is set for one year.
-  if (!perChild || start.slice(0, 4) !== perChild.from.slice(0, 4)) return stoppedCredit(perChild ? yearOnly(perChild.from.slice(0, 4)) : SENTENCES.failed);
+  if (!perChild) return stoppedCredit(SENTENCES.failed);
+  if (start.slice(0, 4) !== perChild.from.slice(0, 4)) return { ...stoppedCredit(yearOnly(perChild.from.slice(0, 4))), eitc: "stops" };
   const inForce = (id: string | undefined) => {
     const found = id === undefined ? undefined : amounts[id];
     return found && found.from <= start && (!found.to || start <= found.to) ? found.value : NaN;
   };
-  if (Object.keys(otherFacts(inputs, facts, members)).length > 0 || tooOld(facts, members)) return stoppedCredit(SENTENCES.special);
-  if (Object.keys(otherFacts(inputs, leftOut)).length > 0) return stoppedCredit(SENTENCES.earlier);
+  const others = Object.keys(otherFacts(inputs, facts, members));
+  const before = Object.keys(otherFacts(inputs, leftOut));
 
   const read = (name: string) => {
     const value = results?.find((result) => result.name === name)?.value;
     return typeof value === "number" ? value : NaN;
   };
   const got = Object.fromEntries(Object.entries(NEEDED).map(([key, name]) => [key, read(name)])) as Record<keyof typeof NEEDED, number>;
+  const [wages, taxable] = [amountOf(facts, WAGES), amountOf(facts, TAXABLE)];
+  const given = numeric(facts[TOTAL]);
+  // Not a family with wages alone: only the earned income credit may be said,
+  // and only from the total income.
+  if (said || others.length > 0 || before.length > 0 || tooOld(facts, members)) {
+    const stop = stoppedCredit(said || before.length === 0 || others.length > 0 ? SENTENCES.special : SENTENCES.earlier);
+    if (abroad || [...others, ...before].some((name) => /foreign|abroad|911/.test(name))) return { ...stop, eitc: "stops" };
+    if (wages === null || !(got.eitcChildren >= got.children)) return stop;
+    return given !== null && given > 0 && given >= wages ? { ...stop, may_say: [EITC] } : { ...stop, eitc: "waits" };
+  }
   const credit = Math.max(read(CREDIT), read("ctc_before_advance_payments"));
   const status = numeric(facts[STATUS]);
   const deduction = status === null ? 0 : inForce(DEDUCTIONS[String(status)]);
@@ -245,7 +297,6 @@ export function checkCredit({ inputs, facts = {}, members = [], start, results, 
   // A number that is missing here can't count for the credit.
   if (![...Object.values(got), credit, ...CREDIT_OUTPUTS.map(read), deduction, each, rate, above].every(Number.isFinite)) return stoppedCredit(SENTENCES.failed);
 
-  const [wages, taxable] = [amountOf(facts, WAGES), amountOf(facts, TAXABLE)];
   const may_say = [
     ...(got.eitcChildren >= got.children && wages !== null ? [EITC] : []),
     ...(status !== null && taxable !== null ? [REGULAR_TAX] : []),
@@ -254,17 +305,13 @@ export function checkCredit({ inputs, facts = {}, members = [], start, results, 
   const stops = (sentence: string): CheckedCredit => ({ ...stoppedCredit(sentence), may_say });
 
   // A total income below the wages can't be right, apart from adjustments.
-  const given = numeric(facts[TOTAL]);
   const total = given !== null && given >= (wages ?? 0) ? given : null;
   const high = Math.max(wages ?? 0, taxable ?? 0) > got.limit / 2;
   if (total === null && (high || !blank(leftOut[TOTAL]))) {
     return given !== null && given !== 0 ? stops(SENTENCES.special) : asks(SENTENCES.total, [TOTAL]);
   }
   const open = QUESTIONS.filter(({ fact }) => (fact === STATUS ? status === null : amountOf(facts, fact) === null));
-  if (open.length > 0) {
-    const words = open.map((question) => question.words).join(", and ");
-    return asks(`${words[0].toUpperCase()}${words.slice(1)}? ${SENTENCES.why}`, open.map((question) => question.fact));
-  }
+  if (open.length > 0) return asks(askFor(open), open.map((question) => question.fact));
 
   // Income that isn't wages, at least: it may be taxed at 0%.
   const other = Math.max(0, (total ?? 0) - wages!, taxable! - Math.max(0, wages! - deduction));
@@ -394,7 +441,7 @@ export function leftOutOf(inputs: Slots, calls: readonly Call[], facts: Facts = 
 /** The whole answer where the credit is held, from the results that may be
  *  given. `sentence` is what stands in the credit's place, `reasons` what else
  *  is missing from the tax. */
-export function heldAnswer(calls: readonly Call[], credit: CheckedCredit | null, sentence: string, reasons: readonly string[]): string {
+export function heldAnswer(calls: readonly Call[], credit: CheckedCredit | null, sentence: string, reasons: readonly string[], asked = true): string {
   const taxes = calls.filter((call) => taxCall(call) && !("error" in fields(call.result)));
   const outputs = taxes.flatMap((call) => {
     const result = fields(call.result);
@@ -413,14 +460,20 @@ export function heldAnswer(calls: readonly Call[], credit: CheckedCredit | null,
   } else if (eitc && eitc.value > 0) {
     const total = numeric(fields(fields(eitc.output.call.args).facts)[TOTAL]);
     lines.push(`**Your earned income tax credit for ${eitc.year} is ${formatValue(eitc.value, "USD")}.** ${total ? SENTENCES.notDenied : "This assumes that you have no other income, and that the IRS hasn't denied you this credit in an earlier year."}`);
+  } else if (!asked || !outputs.some((output) => output.name === EITC)) {
+    // Nobody asked for it, or no call gave it.
   } else if (eitc && !eitc.output.zero_because) {
     lines.push("With this income there is no earned income tax credit.");
-  } else if (outputs.some((output) => output.name === EITC) && !credit?.waits_for?.some((name) => name === WAGES || name === STATUS)) {
+  } else if (credit?.eitc) {
+    // Said below, after the reason.
+  } else if (!credit?.waits_for?.some((name) => name === WAGES || name === STATUS)) {
     lines.push("Please ask for your earned income tax credit in a separate question, with each child's age, how long the child lived with you, and whether all of you have Social Security numbers.");
   }
   const tax = only(REGULAR_TAX);
   if (tax) lines.push(`Your regular tax for ${tax.year}, before credits, is ${formatValue(tax.value, "USD")}.`);
-  lines.push(sentence, ...reasons);
+  lines.push(sentence);
+  if (asked && credit?.eitc && !eitc && outputs.some((output) => output.name === EITC)) lines.push(credit.eitc === "waits" ? SENTENCES.eitcTotal : SENTENCES.eitcStops);
+  lines.push(...reasons);
   const programs = calls.filter((call) => (call.toolName === "compute" || call.toolName === "lookup_value") && !taxCall(call) && !("error" in fields(call.result)));
   if (programs.length > 0) lines.push("Please ask about the other program in a separate question.");
   return [...new Set(lines)].join("\n\n");
@@ -435,6 +488,9 @@ const NUMBER = new RegExp(String.raw`(\p{Sc}\s?|\busd\s?)?(\d(?:[\d.,'’\u00a0\
 /** The most that six children could bring. A larger family's is a multiple of
  *  the amount per child, in full or as paid out. */
 const LARGEST = 13_200;
+
+/** The credit's name, in English and Spanish. */
+export const NAMES_CREDIT = /child tax credits?|\bctc\b|cr[eé]ditos?( tributarios?| fiscal(es)?| de impuestos)? (por|para|de) (hijos?|hij[oa]s|ni[nñ]os|menores)/i;
 
 /** Whether a text without a calculation of its own names an amount that could
  *  be the credit, in whatever language. In words it knows English and Spanish. */
