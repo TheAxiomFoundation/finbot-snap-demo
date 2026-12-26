@@ -21,7 +21,7 @@ import { runCompiled, type ExecutionRequest, type ExecutionResponse, type Output
 import { legalIdToUrl } from "./legal-links";
 import { formatValue } from "./money";
 import { answerStream, withoutPausedResults, type ToolOutcome } from "./paused-answer";
-import { pausedReply } from "./paused-programs";
+import { pausedReply, pausedSnapOf } from "./paused-programs";
 import { detectProgramSlugs } from "./prefetch";
 import { buildSystemPrompt } from "./prompts";
 import { queryKey, type Facts } from "./request-builder";
@@ -203,8 +203,19 @@ describe("a program that is stopped as a whole", () => {
       expect(pausedReply(slug)).toBe(refusal.error);
       expect(await call(tools.describe_program, { program: slug })).toEqual(refusal);
       expect(await call(tools.compute, { program: slug })).toEqual(refusal);
-      expect(await call(tools.compute, { program: slug, extra_outputs: [program.outputs[0].name] })).toEqual(refusal);
-      for (const { name, id } of program.outputs) expect(await call(tools.lookup_value, { program: slug, output: id ?? name }), name).toEqual(refusal);
+      // Florida's cash program holds that State's food stamp rules: they are SNAP.
+      const refusalOf = (output: (typeof program.outputs)[number]) => {
+        const snap = pausedSnapOf(program, output);
+        return snap ? { ...refusal, error: pausedReply(snap), program: snap } : refusal;
+      };
+      for (const output of program.outputs) {
+        const { name, id } = output;
+        expect(await call(tools.lookup_value, { program: slug, output: id ?? name }), name).toEqual(refusalOf(output));
+        expect(await call(tools.compute, { program: slug, extra_outputs: [name] }), name)
+          .toEqual(refusalOf(output) === refusal ? refusal : { ...refusal, extra_outputs_errors: [{ name, ...refusalOf(output) }] });
+      }
+      const food = program.outputs.filter((output) => refusalOf(output) !== refusal).length;
+      expect(food > 0, slug).toBe(slug === "us-fl-tca");
       expect(detectProgramSlugs(`${program.display_name}: how much would I get?`)).not.toContain(slug);
     }
     expect(runCompiled).not.toHaveBeenCalled();
