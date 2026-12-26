@@ -26,7 +26,7 @@ import { detectProgramSlugs } from "./prefetch";
 import { buildSystemPrompt } from "./prompts";
 import { queryKey, type Facts } from "./request-builder";
 import type { ChatTurn } from "./snap-household";
-import { activeStops, FAMILIES, partialStops, publishedResults, questionForZero, STOPS, withoutStopped, type Stop } from "./stopped-results";
+import { activeStops, FAMILIES, familyAtZero, partialStops, publishedResults, STOPS, withoutStopped, type Stop } from "./stopped-results";
 import { createTools } from "./tools";
 
 vi.mock("./engine", async (importOriginal) => ({
@@ -128,7 +128,7 @@ describe("the list", () => {
       "us-ny-snap: some results, with household_initial_month",
       "us-co-snap: some results, with initial_application_month",
     ]);
-    expect(FAMILIES.map(({ program }) => program)).toEqual(["us-ga-tanf", "us-tx-tanf"]);
+    expect(FAMILIES.map(({ program }) => program)).toEqual(["us-ga-tanf", "us-tx-tanf", "us-al-tanf"]);
   });
 
   it("still names its gaps, in the words of the pinned release", () => {
@@ -361,13 +361,14 @@ describe("some results of a program", () => {
       const asked = { error: question, kind: "family_facts_missing", program, hint: expect.stringContaining(family.join(", ")) };
       expect(await call(tools.compute, { program }), program).toEqual(asked);
       for (const output of amounts) expect(await call(tools.lookup_value, { program, output }), output).toEqual(asked);
-      const income = partial.find((stop) => stop.program === program && stop.without)!;
-      const facts = state(program, income.when!.given[0]);
-      for (const output of amounts.filter((name) => income.outputs!.includes(name))) {
-        expect(await call(tools.lookup_value, { program, output, facts }), output).toMatchObject({ kind: "result_stopped" });
+      // Income that stops the amount comes first.
+      for (const income of partial.filter((stop) => stop.program === program && stop.without)) {
+        for (const output of amounts.filter((name) => income.outputs!.includes(name))) {
+          expect(await call(tools.lookup_value, { program, output, facts: state(program, income.when!.given[0]) }), output).toMatchObject({ kind: "result_stopped" });
+        }
       }
     }
-    expect(partial.filter((stop) => stop.without).map((stop) => stop.program)).toEqual(FAMILIES.map((family) => family.program));
+    expect(FAMILIES.map((family) => family.program)).toEqual(expect.arrayContaining(partial.filter((stop) => stop.without).map((stop) => stop.program)));
     // Texas's payment standard stays with income, and is $0 for the same reason.
     const wages = { household_adjusted_gross_income: 200 };
     const texas = { error: FAMILIES[1].question, kind: "family_facts_missing" };
@@ -386,29 +387,53 @@ describe("some results of a program", () => {
     expect(await call(tools.compute, { program: "us-tx-tanf" })).toMatchObject({ primary_output: "tanf_first_month_grant_amount", not_calculated: [{ outputs: ["tx_tanf"] }] });
   });
 
-  it("\"no\" is an answer: the $0 stays, and says who the program is for", async () => {
+  it("\"no\" to each fact is an answer: the $0 stays, and says who the program is for", async () => {
     amount = "0";
     for (const { program, amounts, facts: family, none } of FAMILIES) {
-      const no: Facts = Object.fromEntries(family.map((fact) => [fact, false]));
-      // One of the facts is enough, and one stated for a member counts.
-      const said = [{ facts: no }, ...family.map((fact) => ({ facts: { [fact]: false } }))];
-      for (const args of said) {
-        const label = `${program} ${JSON.stringify(args)}`;
-        const result = await call(tools.compute, { program, ...args });
-        expect(result.outputs!.length, label).toBeGreaterThan(0);
-        expect(result.not_calculated!.map((entry) => entry.reason), label).toEqual([none]);
-        for (const output of amounts) {
-          expect(await call(tools.lookup_value, { program, output, ...args }), output).toMatchObject({ value: 0, not_calculated: [{ outputs: [], reason: none }] });
-        }
+      const facts: Facts = Object.fromEntries(family.map((fact) => [fact, false]));
+      const result = await call(tools.compute, { program, facts });
+      expect(result.outputs!.length, program).toBeGreaterThan(0);
+      expect(result.not_calculated!.map((entry) => entry.reason), program).toEqual([none]);
+      for (const output of amounts) {
+        expect(await call(tools.lookup_value, { program, output, facts }), output).toMatchObject({ value: 0, not_calculated: [{ outputs: [], reason: none }] });
       }
+      // One stated for a member counts.
       const zeros = amounts.map((name) => ({ name, value: 0 }));
-      expect(questionForZero(program, [], {}, [{ facts: no }], zeros), program).toBeNull();
-      expect(questionForZero(program, [], {}, [{}], zeros)?.program, program).toBe(program);
+      expect(familyAtZero(program, [], {}, [{ facts }], zeros), program).toMatchObject({ answered: true });
+      expect(familyAtZero(program, [], {}, [{}], zeros), program).toMatchObject({ answered: false });
     }
     // With income the payment standard is still $0 for the same reason.
-    const texas = await call(tools.compute, { program: "us-tx-tanf", facts: { tanf_case_is_non_caretaker: false, household_adjusted_gross_income: 200 } });
+    const no = Object.fromEntries(FAMILIES[1].facts.map((fact) => [fact, false]));
+    const texas = await call(tools.compute, { program: "us-tx-tanf", facts: { ...no, household_adjusted_gross_income: 200 } });
     expect(texas.outputs).toMatchObject([{ name: "tx_tanf_payment_standard" }]);
     expect(texas.not_calculated!.map((entry) => entry.reason)).toEqual([expect.stringContaining("with income yet"), FAMILIES[1].none]);
+  });
+
+  it("one \"no\" out of three leaves the question open, and one \"yes\" ends it", async () => {
+    amount = "0";
+    const [, { program, facts, question, none }] = FAMILIES;
+    // "No second parent" doesn't say that there are no children.
+    for (const left of facts) {
+      const some = Object.fromEntries(facts.filter((fact) => fact !== left).map((fact) => [fact, false]));
+      for (const said of [{ [facts.find((fact) => fact !== left)!]: false }, some]) {
+        expect(await call(tools.compute, { program, facts: said }), JSON.stringify(said)).toMatchObject({ error: question, kind: "family_facts_missing" });
+        expect(await call(tools.lookup_value, { program, output: "tx_tanf_payment_standard", facts: said }), JSON.stringify(said)).toMatchObject({ error: question });
+      }
+      const yes = await call(tools.compute, { program, facts: { ...some, [left]: true } });
+      expect(yes, left).toMatchObject({ outputs: expect.any(Array) });
+      expect(JSON.stringify(yes), left).not.toContain(none);
+    }
+  });
+
+  it("Alabama's $0 for a family whose wages are too high stays as it is", async () => {
+    amount = "0";
+    const [, , { program, question }] = FAMILIES;
+    expect(program).toBe("us-al-tanf");
+    const wages = { gross_earned_income: 3000 };
+    expect(await call(tools.compute, { program, facts: wages })).toMatchObject({ error: question });
+    const result = await call(tools.compute, { program, facts: { ...wages, household_has_minor_or_pregnant_member: true } });
+    expect(result.outputs).toMatchObject([{ name: "al_tanf_annual_benefit", value: 0 }]);
+    expect(result).not.toHaveProperty("not_calculated");
   });
 
   it("a result that could pass for the missing one carries the sentence when it is looked up alone", async () => {

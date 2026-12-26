@@ -41,6 +41,14 @@ describe.skipIf(!hasEngine)("the gaps in the pinned release", () => {
     expect(await unfiltered(slug, facts)).toMatchObject(wrong);
   });
 
+  it("us-in-tanf: a parent with children gets no amount for two to five people", async () => {
+    const amounts = (participating_members: number) => unfiltered("us-in-tanf", { participating_members });
+    for (const [size, amount] of [[1, 248], [6, 825]]) expect(await amounts(size)).toMatchObject({ in_tanf_new_application_monthly_benefit: amount });
+    for (const size of [2, 3, 4, 5]) {
+      await expect(amounts(size), `${size}`).rejects.toThrow(/recipient_parent_or_caretaker_ag_table` has no value for key/);
+    }
+  }, 60_000);
+
   it("us-co-snap: the published amount for a first month is the full month's", async () => {
     const alone = { household_size: 1, initial_application_month: true, application_date: "2026-01-16" };
     const { outputs } = await computeProgram({
@@ -102,7 +110,14 @@ describe.skipIf(!hasEngine)("what the tools give", () => {
       expect(new Set(Object.values(values(result))), program).toEqual(new Set([0]));
       expect(result.not_calculated.map((entry: { reason: string }) => entry.reason), program).toEqual([none]);
     }
-    expect(await looked("us-tx-tanf", "tx_tanf_payment_standard", { tanf_case_is_non_caretaker: false })).toMatchObject({ value: 0, not_calculated: [{ reason: FAMILIES[1].none }] });
+    expect(await looked("us-tx-tanf", "tx_tanf_payment_standard", { tanf_case_is_non_caretaker: false })).toMatchObject({ error: FAMILIES[1].question });
+  }, 60_000);
+
+  it("Alabama's amount with a child, and a question where nobody said whether there is one", async () => {
+    const family = { assistance_unit_size: 3 };
+    expect(values(await given("us-al-tanf", { ...family, household_has_minor_or_pregnant_member: true }))).toEqual({ al_tanf_annual_benefit: 4128 });
+    expect(await given("us-al-tanf", family)).toMatchObject({ kind: "family_facts_missing" });
+    expect(await looked("us-al-tanf", "al_tanf_monthly_benefit", family)).toMatchObject({ kind: "family_facts_missing" });
   }, 60_000);
 
   it("Colorado's SNAP for a full month, and none for the first", async () => {
@@ -113,7 +128,9 @@ describe.skipIf(!hasEngine)("what the tools give", () => {
       const first = await given("us-co-snap", { ...alone, ...month });
       expect(values(first)).toEqual({ snap_eligible: "holds" });
       expect(first.not_calculated).toEqual([{ outputs: ["snap_benefit"], reason: partialStops("us-co-snap")[0].sentence }]);
-      expect(await looked("us-co-snap", "snap_allotment", { ...alone, ...month })).toMatchObject({ kind: "result_stopped" });
+      for (const output of ["snap_allotment", "snap_days_in_application_month", "snap_initial_month_proration_days", "snap_initial_month_proration_factor"]) {
+        expect(await looked("us-co-snap", output, { ...alone, ...month }), output).toMatchObject({ kind: "result_stopped" });
+      }
     }
   }, 60_000);
 

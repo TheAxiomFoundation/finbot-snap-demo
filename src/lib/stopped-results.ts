@@ -48,12 +48,13 @@ export interface Family {
   program: string;
   /** The amounts that these facts decide on, published or not. */
   amounts: readonly string[];
-  /** The facts that say who is in the family. */
+  /** The facts that say who is in the family: one of them is "yes" for every
+   *  family that the program is for. */
   facts: readonly string[];
-  /** What to ask in place of the $0 while none of the facts was sent: "no" is
-   *  an answer, too. */
+  /** What to ask in place of the $0 until one of the facts is "yes" or each of
+   *  them was sent. */
   question: string;
-  /** What stands under a $0 that the answer leaves. */
+  /** What stands under the $0 where each of them is "no". */
   none: string;
 }
 
@@ -256,6 +257,8 @@ export const STOPS: Stop[] = [
     when: { given: ["initial_application_month", "application_date"] },
     outputs: [
       "snap_benefit", "snap_allotment", "snap_initial_month_prorated_allotment", "snap_initial_month_allotment_after_minimum_issuance",
+      "snap_days_in_application_month", "snap_initial_month_proration_days", "snap_initial_month_proration_factor",
+      "eligible_second_period_retroactive_prorated_benefit_amount",
     ],
     under: FULL_MONTH,
     answersWithout: true,
@@ -263,14 +266,14 @@ export const STOPS: Stop[] = [
   },
 ];
 
+const childOrPregnant = (state: string) => ({
+  facts: ["household_has_minor_or_pregnant_member"],
+  question: "Is there a child under 18 in your family, or somebody who is pregnant?",
+  none: `${state}'s cash assistance is for families with a child under 18 or somebody who is pregnant. ${CASH_OFFICE}`,
+});
+
 export const FAMILIES: readonly Family[] = [
-  {
-    program: "us-ga-tanf",
-    amounts: ["ga_tanf_annual_benefit", "ga_tanf_monthly_benefit"],
-    facts: ["household_has_minor_or_pregnant_member"],
-    question: "Is there a child under 18 in your family, or somebody who is pregnant?",
-    none: `Georgia's cash assistance is for families with a child under 18 or somebody who is pregnant. ${CASH_OFFICE}`,
-  },
+  { program: "us-ga-tanf", amounts: ["ga_tanf_annual_benefit", "ga_tanf_monthly_benefit"], ...childOrPregnant("Georgia") },
   {
     program: "us-tx-tanf",
     amounts: [
@@ -281,6 +284,7 @@ export const FAMILIES: readonly Family[] = [
     question: "Who takes care of the children: one parent, two parents, or neither of them?",
     none: `Texas's cash assistance is for families with children. ${CASH_OFFICE}`,
   },
+  { program: "us-al-tanf", amounts: ["al_tanf_annual_benefit", "al_tanf_monthly_benefit"], ...childOrPregnant("Alabama") },
 ];
 
 /** The sentence for a program that is stopped as a whole, or null. */
@@ -336,27 +340,25 @@ const withoutIncome = (slug: string, stops: readonly Stop[]) => partialStops(slu
 type Results = ReadonlyArray<{ name: string; value: unknown }>;
 
 /** The program's entry in FAMILIES where every amount of it that these results
- *  give is $0, or undefined. */
-function familyAtZero(slug: string, stops: readonly Stop[], results: Results): Family | undefined {
+ *  give is $0 and no fact says "yes", or null. While a fact wasn't sent, its
+ *  question stands in place of the $0; `answered` says that each of them is
+ *  "no". */
+export function familyAtZero(
+  slug: string, stops: readonly Stop[], facts: Facts = {}, members: Members = [], results: Results
+): (Family & { answered: boolean }) | null {
   const stopped = names(stops);
   const family = FAMILIES.find((entry) => entry.program === slug);
   const amounts = results.filter(({ name }) => family?.amounts.includes(name) && !stopped.has(name));
-  return amounts.length > 0 && amounts.every(({ value }) => value === 0) ? family : undefined;
+  if (!family || amounts.length === 0 || amounts.some(({ value }) => value !== 0) || sent(facts, members, family.facts, stated)) return null;
+  return { ...family, answered: family.facts.every((slot) => sent(facts, members, [slot], (value) => value !== undefined && value !== null)) };
 }
 
-/** The entry whose question stands in place of an amount that is $0 because
- *  nobody said who is in the family, or null. */
-export function questionForZero(slug: string, stops: readonly Stop[], facts: Facts = {}, members: Members = [], results: Results): Family | null {
-  const family = familyAtZero(slug, stops, results);
-  return family && !sent(facts, members, family.facts, (value) => value !== undefined && value !== null) ? family : null;
-}
-
-/** The sentences that stand under one result, looked up by itself. */
-export function besideLookup(slug: string, stops: readonly Stop[], result: Results[number]): NotCalculated[] {
-  const family = familyAtZero(slug, stops, [result]);
-  const reasons = family ? [family.none] : [
-    ...partialStops(slug).filter((stop) => (!stop.when || stops.includes(stop)) && stop.under?.includes(result.name)).map((stop) => stop.sentence),
-    ...withoutIncome(slug, stops).filter((stop) => stop.outputs!.includes(result.name)).map((stop) => stop.without!),
+/** The sentences that stand under one result, looked up by itself. `none` is
+ *  the family's, for a $0 that its answers leave. */
+export function besideLookup(slug: string, stops: readonly Stop[], name: string, none?: string): NotCalculated[] {
+  const reasons = none ? [none] : [
+    ...partialStops(slug).filter((stop) => (!stop.when || stops.includes(stop)) && stop.under?.includes(name)).map((stop) => stop.sentence),
+    ...withoutIncome(slug, stops).filter((stop) => stop.outputs!.includes(name)).map((stop) => stop.without!),
   ];
   return reasons.map((reason) => ({ outputs: [], reason }));
 }
@@ -378,10 +380,9 @@ export type GivenResult = Omit<ShapedResult, "primary_output"> & { primary_outpu
 /** The one place where a result loses what `stops` names, before it leaves the
  *  server: the outputs, and every note or check that speaks of them. It says
  *  what is missing, under an amount without income that it is one, and under a
- *  $0 for want of a child who the program is for. */
-export function withoutStopped(program: Published, result: ShapedResult, stops: readonly Stop[]): GivenResult {
+ *  $0 for want of a child who the program is for (`none`). */
+export function withoutStopped(program: Published, result: ShapedResult, stops: readonly Stop[], none?: string): GivenResult {
   const amounts = withoutIncome(program.slug, stops);
-  const none = familyAtZero(program.slug, stops, result.outputs)?.none;
   const labels = (none ? [none] : amounts
     .filter((stop) => !stops.some((other) => covers(stop, other)) && result.outputs.some(({ name, value }) => value !== null && stop.outputs!.includes(name)))
     .map((stop) => stop.without!)

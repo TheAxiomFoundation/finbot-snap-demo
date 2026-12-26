@@ -44,7 +44,7 @@ import { resultOf, takenAsGiven, type Given } from "./snap-given";
 import { ageContradiction, questionBefore, SNAP_TABLE_VALUES, type ChatTurn, type HouseholdQuestion } from "./snap-household";
 import { memberRefusal, memberRules, type MemberRefusal } from "./snap-members";
 import { undeterminedSnap } from "./snap-undetermined";
-import { activeStops, besideLookup, publishedResults, questionForZero, withoutStopped, type Family, type Stop } from "./stopped-results";
+import { activeStops, besideLookup, familyAtZero, publishedResults, withoutStopped, type Family, type Stop } from "./stopped-results";
 
 const FactsSchema = z
   .record(z.union([z.boolean(), z.number(), z.string()]))
@@ -105,7 +105,7 @@ const familyQuestion = ({ program, question, facts }: Family) => ({
   error: question,
   kind: "family_facts_missing" as const,
   program,
-  hint: `If the user already said this, "no" included, state it in ${facts.join(", ")} (false for no) and call again. Otherwise ask it, word for word. Never give $0 for it.`,
+  hint: `If the user already said this, "no" included, state it in ${facts.join(", ")} (true or false for each) and call again. Otherwise ask it, word for word. Never give $0 for it.`,
 });
 
 /** The program, or the error to return in its place. describe_program,
@@ -460,9 +460,9 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           if (withheld) return withheld;
           const stops = stopsFor(options);
           if (program.certified_outputs.every((name) => stops.some((stop) => stop.outputs?.includes(name)))) return stoppedCall(program.slug, stops);
-          const unanswered = questionForZero(program.slug, stops, facts, members, full.outputs);
-          if (unanswered) return familyQuestion(unanswered);
-          const { provenance, stamps, ...rest } = withoutStopped(program, full, stops);
+          const family = familyAtZero(program.slug, stops, facts, members, full.outputs);
+          if (family && !family.answered) return familyQuestion(family);
+          const { provenance, stamps, ...rest } = withoutStopped(program, full, stops, family?.none);
           const headline = rest.outputs.find((o) => o.name === program.primary_output) ?? rest.outputs.find((o) => o.published_output);
           const result = { ...rest, ...given(options, headline?.name ?? program.primary_output, headline?.value) };
           onProvenance?.({ type: "provenance", tool: "compute", program: program.slug, stamps, provenance });
@@ -517,8 +517,8 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           const stops = stopsFor(options);
           const stop = stops.find(({ outputs }) => outputs?.includes(meta.name));
           if (stop) return stoppedCall(program.slug, [stop]);
-          const unanswered = questionForZero(program.slug, stops, facts, members, shaped.outputs);
-          if (unanswered) return familyQuestion(unanswered);
+          const family = familyAtZero(program.slug, stops, facts, members, shaped.outputs);
+          if (family && !family.answered) return familyQuestion(family);
           onProvenance?.({
             type: "provenance",
             tool: "lookup_value",
@@ -527,7 +527,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
             provenance: shaped.provenance,
           });
           const value = shaped.outputs.find((o) => o.name === meta.name);
-          const beside = besideLookup(program.slug, stops, { name: meta.name, value: value?.value });
+          const beside = besideLookup(program.slug, stops, meta.name, family?.none);
           // A failed judgment names only what its inputs don't meet, as in
           // compute; one that holds lists the rule's whole requirement.
           const requires = value?.value === "not_holds" ? value.requires : meta.requires;
