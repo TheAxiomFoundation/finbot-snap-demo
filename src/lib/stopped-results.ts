@@ -258,9 +258,13 @@ export const besideLookup = (slug: string, stops: readonly Stop[], name: string)
 ].map((reason) => ({ outputs: [], reason }));
 
 /** The question to ask in place of an amount that comes out at $0 although no
- *  income was stated, or null. */
-export const questionForZero = (slug: string, stops: readonly Stop[], results: ReadonlyArray<{ name: string; value: unknown }>): string | null =>
-  withoutIncome(slug, stops).find((stop) => results.some(({ name, value }) => value === 0 && stop.outputs!.includes(name)))?.zeroAsks ?? null;
+ *  income was stated, or null. A result that `stops` takes out doesn't count:
+ *  Texas's grant after the needs test is always $0. */
+export function questionForZero(slug: string, stops: readonly Stop[], results: ReadonlyArray<{ name: string; value: unknown }>): string | null {
+  const stopped = names(stops);
+  const zeros = results.filter(({ name, value }) => value === 0 && !stopped.has(name)).map(({ name }) => name);
+  return withoutIncome(slug, stops).find((stop) => zeros.some((name) => stop.outputs!.includes(name)))?.zeroAsks ?? null;
+}
 
 /** What a program publishes without the results it never gives: for the
  *  system prompt, describe_program and list_programs. */
