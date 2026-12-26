@@ -42,6 +42,7 @@ import {
 import { ASSUMED_MEMBER_SLOTS } from "../src/lib/assumed-slots";
 import type { CatalogAnnualUpdate } from "../src/lib/catalog";
 import { CATALOG_OVERLAY, GLOBAL_DEFAULT_OVERRIDES } from "../src/lib/catalog-overlay";
+import { RULE_AMOUNTS } from "../src/lib/child-tax-credit";
 
 /** Global override keys that matched at least one slot across all programs. */
 const matchedGlobalOverrides = new Set<string>();
@@ -454,6 +455,19 @@ function ensureCorpusCheckout(
   } finally {
     rmSync(staging, { recursive: true, force: true });
   }
+}
+
+/** One amount from a rule file at the pinned commit, by its legal id. */
+function ruleAmount(corpusDir: string, id: string): { value: number; from: string; to?: string } {
+  const [source, name] = id.split("#");
+  const file = resolveContainedPath(corpusDir, `${source.replace(":", "/")}.yaml`, "corpus checkout");
+  const { rules = [] } = YAML.parse(readFileSync(file, "utf8")) as {
+    rules?: Array<{ name?: string; versions?: Array<{ effective_from?: string; effective_to?: string; formula?: unknown }> }>;
+  };
+  const version = rules.find((rule) => rule.name === name)?.versions?.at(-1);
+  const formula = String(version?.formula ?? "").trim();
+  if (!version?.effective_from || !/^\d+(\.\d+)?$/.test(formula)) throw new Error(`${id} doesn't hold one amount`);
+  return { value: Number(formula), from: version.effective_from, ...(version.effective_to && { to: version.effective_to }) };
 }
 
 /** Walk every rulespec YAML in the corpus and map legal-id prefixes
@@ -2030,11 +2044,13 @@ async function main() {
   }
 
   const corpusPaths = collectCorpusPaths(corpusDir);
+  const amounts = Object.fromEntries(RULE_AMOUNTS.map((id) => [id, ruleAmount(corpusDir, id)]));
 
   const catalog = {
     release_tag: lock.release_tag,
     corpus_sha: lock.corpus_sha,
     repo: lock.repo,
+    amounts,
     programs,
     corpus_paths: corpusPaths,
   };

@@ -8,6 +8,7 @@ import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 import { getCatalog } from "./catalog";
+import { withoutHeldCredit } from "./child-tax-credit";
 import * as coverage from "./coverage";
 import { programCoverageStatuses, summarizeCoverage } from "./coverage";
 import { legalIdToUrl } from "./legal-links";
@@ -40,6 +41,7 @@ describe("catalog coverage in tool cards", () => {
   const { AssistantTurn } = loadComponent<{ AssistantTurn: (props: { toolInvocations: ToolInvocation[]; programCoverage: typeof statuses }) => React.ReactElement }>("AssistantTurn.tsx", {
     "react/jsx-runtime": jsxRuntime,
     "react": { useState: () => [true, () => undefined] },
+    "@/lib/child-tax-credit": { withoutHeldCredit },
     "./ActivityTrail": {}, "./MarkdownText": {}, "./RunningPill": {}, "./ToolCallCard": { ToolCallCard },
   });
 

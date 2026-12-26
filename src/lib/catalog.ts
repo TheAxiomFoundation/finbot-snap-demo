@@ -198,6 +198,9 @@ export interface Catalog {
   repo: string;
   programs: CatalogProgram[];
   corpus_paths: Record<string, string>;
+  /** Amounts that a condition of this app reads straight from a rule file at
+   *  `corpus_sha`, by legal id, since no rule in a program gives them. */
+  amounts: Record<string, { value: number; from: string; to?: string }>;
 }
 
 const catalog = rawCatalog as unknown as Catalog;
