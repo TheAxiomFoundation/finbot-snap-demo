@@ -116,8 +116,14 @@ describe("an answer in which a program was refused beside another one's result",
       "us-fl-tca": "Florida", "us-az-tanf": "Arizona", "us-ct-tanf": "Connecticut", "us-de-tanf": "Delaware", "us-ca-tanf": "California",
       "us-in-tanf": "Indiana", "us-ks-tanf": "Kansas", "us-ny-tanf": "New York", "us-il-scretd": "Illinois",
     };
-    for (const { program } of STOPS.filter((stop) => !stop.outputs)) {
+    for (const { program, sentence } of STOPS.filter((stop) => !stop.outputs)) {
       const kind = program === "us-il-scretd" ? "Property tax deferral" : "Cash assistance";
+      // The reply itself isn't an amount that was left out, though some name $0.
+      const reply = pausedReply(program);
+      const call = await refused("compute", { program });
+      expect(await shown([...call, ...tax, text(`${reply}\n\n${RIGHT}`), ...END], ["What do I get?"]), program).toBe(`${reply}\n\n${RIGHT}`);
+      expect(await shown([...call, ...tax, text(`${sentence}\n\n${RIGHT}`), ...END], ["What do I get?"]), program).not.toContain(AMOUNT_LEFT_OUT);
+      expect(await shown([...call, ...tax, text(`${reply} About $303.\n\n${RIGHT}`), ...END], ["What do I get?"]), program).toBe(`${reply}\n\n${RIGHT}\n\n${AMOUNT_LEFT_OUT}`);
       for (const toolName of ["compute", "lookup_value"] as const) {
         const call = await refused(toolName, { program, output: "x" });
         for (const line of [`${kind}: $303 a month`, `${kind}: $0`, `In ${states[program]} you'd get $303.`, "- about 303 dollars", `Tax $3,923, ${kind.toLowerCase()} $303`]) {

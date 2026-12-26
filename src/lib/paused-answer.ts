@@ -291,8 +291,12 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
       if (paused.size > 0 && outcomes.some(calculatedFor)) {
         const calls = [...history, ...outcomes];
         const [sourced, legal] = [sourcedAmounts(chat, calls), legalAmounts(calls, paused)];
+        // The app's own sentences, as the model repeats them, aren't lines of
+        // its own: some say that a result would always be $0.
+        const sentences = replies.flatMap((reply) => reply.split(/(?<=[.?!]) /));
         const lines = text.split("\n");
-        const kept = lines.filter((line) => {
+        const kept = lines.filter((whole) => {
+          const line = sentences.reduce((rest, sentence) => rest.replaceAll(sentence, ""), whole);
           const amounts = amountsIn(line);
           const about = speaksOf(line, paused);
           if (amounts.length > 0 && amounts.every((n) => n === 0)) return !about && sourced.has(0);
