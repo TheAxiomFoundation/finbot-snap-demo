@@ -240,21 +240,25 @@ function FactChips({ facts }: { facts?: Record<string, unknown> }) {
 
 function ComputeCard({ result, hiddenNotes }: { result: any; hiddenNotes: readonly string[] }) {
   const outputs: any[] = result.outputs ?? [];
-  const primary = outputs.find((o: any) => o.name === result.primary_output) ?? outputs[0];
+  // Without its headline result, a program has none: another one in that place
+  // would read as the answer.
+  const headless = result.primary_output === null;
+  const primary = headless ? undefined : outputs.find((o: any) => o.name === result.primary_output) ?? outputs[0];
   const rest = outputs.filter((o: any) => o !== primary && o.value !== null);
   const applied = result.applied ?? {};
 
   return (
     <div>
       <div className="tool-headline">
-        <span className="value">{primary ? displayValue(primary) : "—"}</span>
+        {!headless && <span className="value">{primary ? displayValue(primary) : "—"}</span>}
         <span className="caption">
-          {primary?.label} · {result.display_name} · {result.period}
+          {!headless && <>{primary?.label} · </>}{result.display_name} · {result.period}
         </span>
         {primary?.semantics === "judgment" && judgmentBadge(primary.value)}
         {primary?.acknowledged_incomplete && <IncompleteBadge />}
       </div>
       <ZeroBecause output={primary} />
+      <NotCalculatedNotes entries={result.not_calculated} />
 
       {rest.length > 0 && (
         <div className="tool-rows">
@@ -314,6 +318,11 @@ function ComputeCard({ result, hiddenNotes }: { result: any; hiddenNotes: readon
       </div>
     </div>
   );
+}
+
+/** Why results of this program are missing (stopped-results.ts). */
+function NotCalculatedNotes({ entries }: { entries?: Array<{ reason: string }> }) {
+  return <>{(entries ?? []).map(({ reason }) => <div key={reason} className="tool-note">{reason}</div>)}</>;
 }
 
 function AppliedNotes({ notes, hiddenNotes }: { notes?: unknown; hiddenNotes: readonly string[] }) {
@@ -380,12 +389,15 @@ function DescribeCard({ result, hiddenNotes }: { result: any; hiddenNotes: reado
         </span>
         {result.acknowledged_incomplete?.length > 0 && <IncompleteBadge />}
       </div>
+      <NotCalculatedNotes entries={result.not_calculated} />
       <AppliedNotes notes={result.disclosures} hiddenNotes={hiddenNotes} />
       <div className="tool-rows">
-        <div className="tool-row">
-          <span className="k">primary output</span>
-          <span className="v">{result.primary_output}</span>
-        </div>
+        {result.primary_output !== null && (
+          <div className="tool-row">
+            <span className="k">primary output</span>
+            <span className="v">{result.primary_output}</span>
+          </div>
+        )}
         {result.published_outputs?.filter((n: string) => n !== result.primary_output).map((name: string) => (
           <div key={name} className="tool-row">
             <span className="k">output</span>
@@ -419,6 +431,7 @@ function LookupCard({ result, hiddenNotes }: { result: any; hiddenNotes: readonl
         <span className="badge badge-source" style={{ fontSize: 10 }}>{result.entity}</span>
         {result.acknowledged_incomplete && <IncompleteBadge />}
       </div>
+      <NotCalculatedNotes entries={result.not_calculated} />
       {result.incomplete_note && <div className="tool-note-quiet">{result.incomplete_note}</div>}
       <AppliedNotes notes={result.applied?.disclosures} hiddenNotes={hiddenNotes} />
       <FactChips facts={result.applied?.facts_applied} />

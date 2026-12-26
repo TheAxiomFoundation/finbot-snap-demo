@@ -234,15 +234,16 @@ async function misplacedMemberFact() {
 }
 
 async function membersWithoutMemberEntity() {
-  const nyTanf = { program: "us-ny-tanf", period: "2026-01" };
+  const gaTanf = { program: "us-ga-tanf", period: "2026-01" };
+  const family = { household_has_minor_or_pregnant_member: true, determination_is_at_application: true };
   const three = [{}, {}, {}];
-  const counted = await tools.compute.execute!({ ...nyTanf, members: three }, CALL);
-  assert.equal(outputValue(counted, "ny_tanf"), 389);
-  console.log("ok   us-ny-tanf members[] of 3 → family_size and number_of_persons_in_household = 3, $389");
+  const counted = await tools.compute.execute!({ ...gaTanf, facts: family, members: three }, CALL);
+  assert.equal(outputValue(counted, "ga_tanf_annual_benefit"), 3360);
+  console.log("ok   us-ga-tanf members[] of 3 → assistance_unit_member_count = 3, $3,360 a year");
 
   const cases = [
-    { label: "count fact differs", call: { ...nyTanf, facts: { family_size: 4 }, members: three }, hint: /two different household sizes/ },
-    { label: "no count input", call: { program: "us-in-tanf", members: three }, hint: /Drop members\[\]/ },
+    { label: "count fact differs", call: { ...gaTanf, facts: { ...family, assistance_unit_member_count: 4 }, members: three }, hint: /two different household sizes/ },
+    { label: "no count input", call: { program: "us-co-tanf", members: three }, hint: /Drop members\[\]/ },
   ];
   for (const { label, call, hint } of cases) {
     const result = (await tools.compute.execute!(call, CALL)) as { error?: unknown; kind?: unknown; hint?: unknown };
@@ -299,12 +300,12 @@ async function unknownRelation() {
   console.log("ok   retry with the suggested names: EITC $3,923");
 
   const noRelations = (await tools.compute.execute!(
-    { program: "us-ny-tanf", period: "2026-01", members: [{ relations: ["member_of_household"] }] },
+    { program: "us-ak-tanf", period: "2026-01", members: [{ relations: ["member_of_household"] }] },
     CALL
   )) as { kind?: unknown; hint?: unknown };
   assert.equal(noRelations.kind, "unknown_relation");
   assert.match(noRelations.hint as string, /no member relations/);
-  console.log("ok   us-ny-tanf relations → unknown_relation {error, hint} (no member relations)");
+  console.log("ok   us-ak-tanf relations → unknown_relation {error, hint} (no member relations)");
 }
 
 async function filingStatusUnderMember() {

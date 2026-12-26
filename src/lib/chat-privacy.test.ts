@@ -46,7 +46,7 @@ function chatErrorHandler(console: ReturnType<typeof recordingConsole>) {
     "@ai-sdk/react": { useChat(value: typeof options) { options = value; throw stop; } },
     "react": {}, "react/jsx-runtime": {},
     "@/lib/copy": {}, "@/lib/starters": {}, "@/lib/chat-launch": { isFramed: () => false },
-    "./AssistantTurn": {}, "./MarkdownText": {}, "./RunningPill": {},
+    "./AssistantTurn": {}, "./CompareColumns": {}, "./RunningPill": {},
   }, console);
   expect(() => Chat()).toThrow(stop);
   return (error: Error) => options?.onError?.(error);
