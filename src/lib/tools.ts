@@ -436,7 +436,8 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           const refusal = beforeSnap(options, { household_state, facts, members }, false, visitor);
           if (refusal) return refusal;
           const [full, barred, undetermined] = await Promise.all([computeProgram(options), memberRefusal(options), undeterminedSnap(options)]);
-          if (barred ?? undetermined) return barred ?? undetermined;
+          const withheld = barred ?? undetermined;
+          if (withheld) return withheld;
           const { provenance, stamps, ...rest } = full;
           const result = { ...rest, applied: withGiven(program, { facts, members }, rest.applied) };
           onProvenance?.({ type: "provenance", tool: "compute", program: program.slug, stamps, provenance });
@@ -486,7 +487,8 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           const [shaped, barred, undetermined] = await Promise.all([
             computeProgram(options), tableValue ? null : memberRefusal(options), personal ? null : undeterminedSnap(options),
           ]);
-          if (barred ?? undetermined) return barred ?? undetermined;
+          const withheld = barred ?? undetermined;
+          if (withheld) return withheld;
           onProvenance?.({
             type: "provenance",
             tool: "lookup_value",
