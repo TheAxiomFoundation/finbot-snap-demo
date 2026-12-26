@@ -425,6 +425,14 @@ describe("some results of a program", () => {
     }
   });
 
+  it("Alabama's words speak of a child only", () => {
+    const alabama = FAMILIES.find((family) => family.program === "us-al-tanf")!;
+    for (const words of [alabama.question, alabama.none]) {
+      expect(words).toMatch(/child under 18/);
+      expect(words).not.toMatch(/pregnan/i);
+    }
+  });
+
   it("Alabama's $0 for a family whose wages are too high stays as it is", async () => {
     amount = "0";
     const [, , { program, question }] = FAMILIES;

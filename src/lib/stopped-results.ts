@@ -266,14 +266,14 @@ export const STOPS: Stop[] = [
   },
 ];
 
-const childOrPregnant = (state: string) => ({
-  facts: ["household_has_minor_or_pregnant_member"],
-  question: "Is there a child under 18 in your family, or somebody who is pregnant?",
-  none: `${state}'s cash assistance is for families with a child under 18 or somebody who is pregnant. ${CASH_OFFICE}`,
-});
-
 export const FAMILIES: readonly Family[] = [
-  { program: "us-ga-tanf", amounts: ["ga_tanf_annual_benefit", "ga_tanf_monthly_benefit"], ...childOrPregnant("Georgia") },
+  {
+    program: "us-ga-tanf",
+    amounts: ["ga_tanf_annual_benefit", "ga_tanf_monthly_benefit"],
+    facts: ["household_has_minor_or_pregnant_member"],
+    question: "Is there a child under 18 in your family, or somebody who is pregnant?",
+    none: `Georgia's cash assistance is for families with a child under 18 or somebody who is pregnant. ${CASH_OFFICE}`,
+  },
   {
     program: "us-tx-tanf",
     amounts: [
@@ -284,7 +284,15 @@ export const FAMILIES: readonly Family[] = [
     question: "Who takes care of the children: one parent, two parents, or neither of them?",
     none: `Texas's cash assistance is for families with children. ${CASH_OFFICE}`,
   },
-  { program: "us-al-tanf", amounts: ["al_tanf_annual_benefit", "al_tanf_monthly_benefit"], ...childOrPregnant("Alabama") },
+  {
+    // The fact is the same as Georgia's, but Alabama's State plan (2024, page 2)
+    // names only a family with a dependent child.
+    program: "us-al-tanf",
+    amounts: ["al_tanf_annual_benefit", "al_tanf_monthly_benefit"],
+    facts: ["household_has_minor_or_pregnant_member"],
+    question: "Is there a child under 18 in your family, or one under 19 who is a full-time student?",
+    none: `Alabama's cash assistance is for families with a child under 18, or under 19 for a full-time student. ${CASH_OFFICE}`,
+  },
 ];
 
 /** The sentence for a program that is stopped as a whole, or null. */
