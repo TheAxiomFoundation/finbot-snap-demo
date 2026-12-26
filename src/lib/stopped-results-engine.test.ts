@@ -73,7 +73,6 @@ describe.skipIf(!hasEngine)("what the tools give", () => {
   it("every other result with its own value", async () => {
     const cases: Array<[string, Facts, string?]> = [
       ["us-fiit", { filing_status: 1, taxable_income: 95000 }, "2026"],
-      ["us-fiit", { filing_status: 1, taxable_income: 95000, prior_deficiency_denial_without_required_eligibility_information: true }, "2026"],
       ["us-ut-tanf", { household_size: 3 }],
       ["us-tx-tanf", { tanf_case_is_caretaker_without_second_parent: true, tanf_family_size: 3 }],
       ["us-tx-tanf", { tanf_case_is_caretaker_without_second_parent: true, tanf_family_size: 3, household_adjusted_gross_income: 200 }],

@@ -121,7 +121,6 @@ describe("the list", () => {
     expect(STOPS.map(({ program, outputs, when }) => `${program}: ${outputs ? "some results" : "all"}${when ? `, with ${when.given[0]}` : ""}`)).toEqual([
       "us-fl-tca: all", "us-az-tanf: all", "us-ct-tanf: all", "us-de-tanf: all", "us-ca-tanf: all", "us-in-tanf: all", "us-ks-tanf: all", "us-ny-tanf: all",
       "us-il-scretd: all", "us-ut-tanf: some results", "us-ak-tanf: some results", "us-tx-tanf: some results", "us-fiit: some results",
-      "us-fiit: some results, with prior_deficiency_denial_without_required_eligibility_information",
       "us-ga-tanf: some results, with assistance_unit_included_income",
       "us-tx-tanf: some results, with household_adjusted_gross_income",
       "us-ca-snap: some results, with household_initial_month",
@@ -328,20 +327,6 @@ describe("some results of a program", () => {
     expect(await call(tools.compute, { program: "us-ga-tanf", facts })).toMatchObject({ kind: "result_stopped", error: partialStops("us-ga-tanf")[0].sentence });
   });
 
-  it("a credit denied before is the only fact of the income tax that takes the credits out", async () => {
-    const denied = "prior_deficiency_denial_without_required_eligibility_information";
-    const [always] = partialStops("us-fiit");
-    for (const slot of slotsOf("us-fiit").values()) {
-      if (slot.dtype !== "bool" && typeof slot.default !== "number") continue;
-      const active = activeStops("us-fiit", state("us-fiit", slot.name));
-      if (slot.name === denied) expect(active).toEqual([expect.objectContaining({ sentence: expect.stringContaining("denied before") })]);
-      else expect(active, slot.name).toEqual([always]);
-    }
-    const result = await call(tools.compute, { program: "us-fiit", facts: { filing_status: 1, taxable_income: 95000, [denied]: true } });
-    expect(result.outputs!.map((o) => o.name)).toEqual(["regular_tax_before_credits"]);
-    expect(result.not_calculated).toHaveLength(1);
-  });
-
   it("an amount without income says so, in a compute result and in a lookup", async () => {
     const labelled = partial.filter((stop) => stop.without);
     expect(labelled.map((stop) => stop.program)).toEqual(["us-ga-tanf", "us-tx-tanf"]);
@@ -454,9 +439,6 @@ describe("some results of a program", () => {
     }
     const carried = partial.flatMap((stop) => stop.under ?? []);
     expect(carried).toEqual(expect.arrayContaining(["regular_tax_before_credits", "ut_fep_payment_standard_amount", "ak_atap_maximum_payment", "tx_tanf_payment_standard", "snap_monthly_allotment"]));
-    // Also where another entry holds: the regular tax of somebody whose credit was denied.
-    const denied = { prior_deficiency_denial_without_required_eligibility_information: true };
-    expect(await call(tools.lookup_value, { program: "us-fiit", output: "regular_tax_before_credits", facts: denied })).toMatchObject({ not_calculated: [{ reason: partialStops("us-fiit")[0].sentence }] });
     expect(await call(tools.lookup_value, { program: "us-fiit", output: "eitc" })).not.toHaveProperty("not_calculated");
     expect(await call(tools.lookup_value, { program: "us-co-snap", output: "snap_monthly_allotment", facts: answers("us-co-snap").facts })).not.toHaveProperty("not_calculated");
   });

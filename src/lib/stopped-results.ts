@@ -185,20 +185,6 @@ export const STOPS: Stop[] = [
 
   // -- Some results of a program, where a fact is stated ---------------------
   {
-    program: "us-fiit",
-    missing: ["prior_deficiency_denial_without_required_eligibility_information"],
-    when: { given: ["prior_deficiency_denial_without_required_eligibility_information"] },
-    outputs: [
-      "eitc", "eitc_allowed", "eitc_demographic_eligible", "eitc_before_eligibility", "eitc_phased_in", "eitc_maximum",
-      "ctc_after_advance_payments", "ctc_before_advance_payments", "ctc_prior_claim_restriction_satisfied",
-      "ctc_maximum_before_phaseout", "ctc_maximum_before_phase_out_under_subsection_h", "ctc_refundable_maximum_under_subsection_h",
-      "income_tax_non_refundable_credits", ...FINAL_INCOME_TAX,
-    ],
-    sentence:
-      "Axiom can't calculate the child tax credit and the earned income credit yet for somebody whose credit was denied before. " +
-      "The IRS or a tax preparer can tell you whether you can claim them.",
-  },
-  {
     program: "us-ga-tanf",
     missing: ["allowable_earned_income_deductions"],
     when: {
