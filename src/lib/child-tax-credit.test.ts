@@ -139,7 +139,7 @@ describe("the numbers and the names", () => {
   it("are not in a sentence for the visitor, and each says who can tell", () => {
     for (const [name, sentence] of Object.entries(SENTENCES)) {
       expect(sentence, name).not.toMatch(/[_`]|encod|engine|input|slug|release|rulespec|\d/i);
-      if (!["total", "eitcTotal", "eitcStops", "why", "unchecked", "notDenied"].includes(name)) expect(sentence, name).toMatch(/The IRS or a tax preparer can tell you the amount\.$/);
+      if (!["total", "eitcTotal", "eitcStops", "why", "unchecked", "notDenied", "investments", "noOther"].includes(name)) expect(sentence, name).toMatch(/The IRS or a tax preparer can tell you the amount\.$/);
     }
   });
 });
@@ -593,6 +593,13 @@ describe("the earned income credit and other income", () => {
   it("isn't given with income from abroad", async () => {
     const abroad = await lookup(turn([], "I earned $12,000, some of it abroad. EITC?"), "eitc", { ...facts, adjusted_gross_income: 12000 });
     expect(await shown([abroad], "$577")).toBe(SENTENCES.eitcAbroad);
+  });
+
+  it("doesn't wait for it because of a credit or a deduction", async () => {
+    for (const other of [{ savers_credit: 200 }, { cdcc: 600 }, { standard_deduction: 16100 }, { tax_unit_itemizes: true }] as Facts[]) {
+      expect(eitcOf(await lookup(turn(), "eitc", { ...facts, ...other })), JSON.stringify(other)).toEqual([577]);
+    }
+    expect(state(await lookup(turn(), "eitc", { ...facts, income_derived_from_sources_within_puerto_rico: 900 }))).toBe("stopped");
   });
 
   it("comes at once without a word of other income, and beside another credit", async () => {

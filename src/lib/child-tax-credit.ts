@@ -280,9 +280,10 @@ export interface CreditCall {
   income?: boolean;
 }
 
-/** Whether a fact is about a credit, and so no income. */
-const isCredit = (name: string) => /credit|^cdcc$/.test(name);
-const isAbroad = (name: string) => /foreign|abroad|911/.test(name);
+/** Whether a fact that isn't on the list says nothing about other income: other
+ *  credits, a credit that was denied, deductions. */
+const noIncome = (name: string) => /credit|^cdcc$|^(standard|salt|misc)_deduction$|^tax_unit_itemizes$/.test(name) || DENIAL_FACTS.includes(name);
+const isAbroad = (name: string) => /foreign|abroad|911|puerto_rico|possession/.test(name);
 
 /** Whether the earned income credit in a calculation can be given: what stands
  *  beside it, or what stands in its place. The credit falls with the total
@@ -293,7 +294,7 @@ export function checkEitc({ inputs, facts = {}, members = [], leftOut = {}, inco
   { assumes: string } | { held: CheckedCredit } {
   const names = Object.keys({ ...otherFacts(inputs, facts, members), ...otherFacts(inputs, leftOut) });
   if (abroad || names.some(isAbroad)) return { held: { ...stoppedCredit(SENTENCES.eitcAbroad), eitc: "stops", only: true } };
-  const other = income || names.some((name) => !isCredit(name));
+  const other = income || names.some((name) => !noIncome(name));
   const total = numeric(facts[TOTAL]);
   if (total !== null && total > 0) {
     return { assumes: [SENTENCES.notDenied, ...(other && blank(facts.eitc_relevant_investment_income) ? [SENTENCES.investments] : [])].join(" ") };
