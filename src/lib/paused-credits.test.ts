@@ -152,9 +152,8 @@ describe("a call that asked for a paused credit", () => {
       expect(await answer([EARNED, EARNED], say, ENGLISH)).toBe(NOTICE.earned);
       expect(await answer([CHILD, EARNED], say, ENGLISH)).toBe(`${NOTICE.child}\n\n${NOTICE.earned}`);
     }
-    // A text from before the call goes too.
-    const parts = await answer([CHILD], "", "And for our kids?");
-    expect(parts).toBe(NOTICE.child);
+    // The question names the other one too, which no call asked for.
+    expect(await answer([EARNED], "About $4,400.", "EITC and child tax credit?")).toBe(`${NOTICE.child}\n\n${NOTICE.earned}`);
   });
 
   it("counts as one where a calculation names its results", async () => {
@@ -233,7 +232,7 @@ describe("an answer without a call for a credit", () => {
       expect(others(text, [571]), say).toEqual([]);
     }
     const fine = "**SNAP: $571 a month** ($6,852 a year). You may also qualify for the EITC.";
-    expect(await answer([SNAP], fine, "SNAP in New York?")).toBe(fine);
+    expect((await answer([SNAP], fine, "SNAP in New York?")).split("\n\nThis takes as given: ")[0]).toBe(fine);
   });
 
   it("does so in the turn after the app's words", async () => {

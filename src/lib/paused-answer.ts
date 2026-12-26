@@ -252,13 +252,11 @@ function otherAmounts(outcomes: readonly ToolOutcome[], chat: readonly ChatTurn[
  *  is complete: only then is it clear what the tools refused, and whether an
  *  amount in it is one they gave. */
 export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], history: ToolOutcome[] = []): StreamTextTransform<TOOLS> {
-  // The credits that the question names, or the answer before it was about:
-  // "just a rough figure" asks for the same amount again.
-  const before = chat.findLast((turn) => turn.role === "assistant")?.text ?? "";
-  const asked = new Set([
-    ...creditsNamed(chat.findLast((turn) => turn.role === "user")?.text ?? ""),
-    ...PAUSED_CREDITS.filter(({ sentence }) => before.includes(withLinks(sentence))),
-  ]);
+  const lastOf = (role: ChatTurn["role"]) => chat.findLast((turn) => turn.role === role)?.text ?? "";
+  // The credits that the question names, and those that the answer before it was
+  // about: "just a rough figure" asks for the same amount again.
+  const inQuestion = creditsNamed(lastOf("user"));
+  const before = PAUSED_CREDITS.filter(({ sentence }) => lastOf("assistant").includes(withLinks(sentence)));
   return () => {
     const outcomes: ToolOutcome[] = [];
     const paused = new Set<string>();
@@ -306,7 +304,7 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
      *  where the model's text stands. */
     const ownAnswer = (): string | null => {
       const refused = PAUSED_CREDITS.filter(({ sentence }) => stopped.has(sentence) || leftOut.has(sentence));
-      const named = PAUSED_CREDITS.filter((credit) => asked.has(credit) || creditsNamed(held).includes(credit));
+      const named = [...inQuestion, ...before, ...creditsNamed(held)];
       if (refused.length === 0) {
         if (named.length === 0 && !leftOut.has(CREDITS_LEFT_OUT)) return null;
         const known = new Set(wholeDollars(calculatedAmounts(outcomes)));
@@ -315,7 +313,8 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
         else for (const amount of wholeDollars(otherAmounts(outcomes, chat))) known.add(amount);
         if (amountsIn(held).every((amount) => known.has(amount)) && (held.trim() || named.length === 0)) return null;
       }
-      const about = PAUSED_CREDITS.filter((credit) => refused.includes(credit) || named.includes(credit)).map(({ sentence }) => sentence);
+      const speaksOf = refused.length > 0 ? [...refused, ...inQuestion] : named;
+      const about = PAUSED_CREDITS.filter((credit) => speaksOf.includes(credit)).map(({ sentence }) => sentence);
       const others = (texts: Iterable<string>) => [...texts].filter((text) => text !== CREDITS_LEFT_OUT && !PAUSED_CREDITS.some(({ sentence }) => sentence === text));
       return [
         ...others(shown()), ...resultLines(outcomes), ...others(leftOut), ...(given.length > 0 ? [givenLines(given)] : []),

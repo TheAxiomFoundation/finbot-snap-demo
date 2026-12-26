@@ -185,7 +185,7 @@ describe("the list", () => {
     const technical = /[_`]|\bus-|encod|engine|input|slug|spec\b|release|artifact|issue|github|rulespec|review/i;
     for (const { program, sentence, without: label = sentence } of STOPS) {
       expect(sentence, program).toMatch(/^Axiom can('t| give) .* can tell you .*\.$/s);
-      expect(label, program).toMatch(/^(This is .* without income\. )?Axiom can('t| give) .* can tell you .*\.$/);
+      expect(label, program).toMatch(/^(This is .* without income\. )?Axiom can('t| give) .* can tell you .*\.$/s);
       expect(sentence + label, program).not.toMatch(technical);
     }
     for (const { program, question, none } of FAMILIES) {
