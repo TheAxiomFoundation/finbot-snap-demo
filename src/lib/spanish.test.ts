@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
+import { noAmountsFor } from "./amount-years";
 import { getProgram } from "./catalog";
 import { askForAll, SENTENCES } from "./child-tax-credit";
 import { PAUSED_PROGRAMS, pausedReply, pausedStatesIn } from "./paused-programs";
@@ -24,7 +25,7 @@ const written: string[] = [
   ...STOPS.flatMap((stop) => [stop.sentence, withoutOneByOne(stop.sentence), stop.without ?? ""]),
   ...FAMILIES.flatMap((family) => [family.question, family.none]),
   ...Object.keys(PAUSED_PROGRAMS).map(pausedReply), ...STOPS.filter((stop) => !stop.outputs).map((stop) => pausedReply(stop.program)),
-  SNAP_QUESTION, STATE_QUESTION, CITY_QUESTION, MEMBER_CANNOT_GET_SNAP, ...Object.values(UNDETERMINED),
+  SNAP_QUESTION, STATE_QUESTION, CITY_QUESTION, MEMBER_CANNOT_GET_SNAP, ...Object.values(UNDETERMINED), noAmountsFor(2027),
   // The questions of snap-members.ts and the lines of the app's own tax answer stand only in the code.
   ...[...source("snap-members.ts").matchAll(/const ask = "([^"]+)"|error: `([^`$]+) \$\{ask\}`/g)].map(([, ask, error]) => ask ?? error),
   ...[...source("child-tax-credit.ts").matchAll(/lines\.push\("([^"]+)"\)/g)].map(([, line]) => line),

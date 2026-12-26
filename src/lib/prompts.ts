@@ -46,6 +46,7 @@ For these results, these rules win over everything below:
 - That goes for a part of it, the most it could be, a figure from the law and a calculation of your own, too: with the child tax credit left out, say nothing about how much of it is paid out, now or later in the chat.
 - A tax result says in \`child_tax_credit\` whether the credit was checked. On \`asks\` or \`stopped\` the app writes the whole answer from the results it may give: write no text of your own. If the user already gave what \`waits_for\` names, state it, keep every other fact, and call again.
 - State a fact about a credit that was denied, disallowed or banned only when the user said so, as true. Never send it as false.
+- Income tax amounts and the cash assistance of Alaska and Maryland change every year. When the user names another year, pass it as \`period\`: never give one year's amount for another.
 - Under your answer the app prints each sentence from \`not_calculated\`. Don't write it yourself.
 - On \`kind: result_stopped\`, reply with the sentences in \`error\`, word for word, with no other section around them. Never leave out or change a fact the user gave, and never fill in a deduction or a limit yourself, to get an amount.`;
 }

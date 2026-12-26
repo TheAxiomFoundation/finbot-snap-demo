@@ -28,6 +28,7 @@
  */
 import type { StreamTextTransform, TextStreamPart, ToolSet } from "ai";
 
+import { LAST_YEAR, laterYear, noAmountsFor, numbersIn, YEARLY } from "./amount-years";
 import { periodStartDate } from "./annual-updates";
 import { getCatalog, getProgram } from "./catalog";
 import {
@@ -120,6 +121,8 @@ function withheldFrom(outcome: ToolOutcome): string[] {
   const { period } = fields(applied);
   const shown = [name, ...list(outputs).map((output) => output.name)];
   const start = typeof period === "string" ? periodStartDate(period) : undefined;
+  const year = Number(start?.slice(0, 4) ?? 0);
+  if (YEARLY.has(program.slug) && year > LAST_YEAR) return [noAmountsFor(year)];
   return activeStops(program.slug, fields(facts), list(members).map((member) => ({ facts: fields(member.facts) })), [], start)
     .filter((stop) => stop.outputs?.some((output) => shown.includes(output)))
     .map((stop) => stop.sentence);
@@ -312,6 +315,8 @@ export function answerStream<TOOLS extends ToolSet>(
      *  without an amount for the credit. */
     const known = () =>
       [...JSON.stringify([...history.filter((outcome) => !holdsCredit(outcome)), ...outcomes].filter(calculatedFor).map((outcome) => outcome.result)).matchAll(/\d+(\.\d+)?/g)].flatMap(([n]) => [Math.floor(+n), Math.round(+n)]);
+    /** The visitor asks about a year whose amounts the rules don't hold yet. */
+    const later = laterYear(chat);
     /** Whether an earlier answer of the chat gave the child tax credit. */
     const checked = history.some((outcome) => creditIn(outcome.result)?.state === "shown");
     /** The visitor just said that a credit was denied, in a chat about taxes. */
@@ -322,6 +327,8 @@ export function answerStream<TOOLS extends ToolSet>(
       if (isHeld(credit)) return ownAnswer(credit, credit.sentence);
       // The chat's last word on the credit is that it can't be given, and this
       // answer checked nothing new.
+      // An amount for a later year that no call gave is the model's own.
+      if (later && !outcomes.some(calculatedFor) && namesAmount(ready, numbersIn(chat), Infinity)) return [...shown(), later].join("\n\n");
       const silent = deniedNow && !outcomes.some(calculatedFor);
       if (credit === null && openCredit && (silent || namesAmount(ready, known()))) return ownAnswer(null, openCredit);
       // An amount for the credit that no call of the chat gave is the model's

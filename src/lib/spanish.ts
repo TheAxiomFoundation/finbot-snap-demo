@@ -133,6 +133,7 @@ const GAPS: Readonly<Record<string, string>> = {
 const NAME = "([A-Z][a-z]+(?: [A-Z][a-z]+)?)";
 /** Sentences with a State, a year or an amount in them. */
 const TEMPLATES: ReadonlyArray<readonly [RegExp, (...found: string[]) => string]> = [
+  [/We don't have the (\d{4}) amounts yet\. I can calculate (\d{4}): just write "\2"\./g, (_, year, last) => `Todavía no tenemos las cantidades de ${year}. Puedo calcular ${last}: escriba solo "${last}".`],
   [/Axiom can calculate the child tax credit only for (\d{4}) so far\./g, (_, year) => `Por ahora, Axiom puede calcular el ${CTC} solo para ${year}.`],
   [/Your earned income tax credit for (\d{4}) is (\$[\d,.]*\d)\./g, (_, year, amount) => `Su ${EITC} de ${year} es de ${amount}.`],
   [/Your regular tax for (\d{4}), before credits, is (\$[\d,.]*\d)\./g, (_, year, amount) => `Su impuesto regular de ${year}, antes de los créditos, es de ${amount}.`],

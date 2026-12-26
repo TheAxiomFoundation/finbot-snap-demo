@@ -502,15 +502,16 @@ const LARGEST = 13_200;
 export const NAMES_CREDIT = /child tax credits?|\bctc\b|cr[eé]ditos?( tributarios?| fiscal(es)?| de impuestos)? (por|para|de) (hijos?|hij[oa]s|ni[nñ]os|menores)/i;
 
 /** Whether a text without a calculation of its own names an amount that could
- *  be the credit, in whatever language. In words it knows English and Spanish. */
-export function namesAmount(text: string, known: Iterable<number>): boolean {
+ *  be the credit, in whatever language. In words it knows English and Spanish.
+ *  With another `largest` it finds other amounts, too. */
+export function namesAmount(text: string, known: Iterable<number>, largest = LARGEST): boolean {
   const plain = text.replace(NOT_AMOUNTS, " ");
   if (/[^\P{Nd}0-9]/u.test(plain) || IN_WORDS.test(plain)) return true;
   const allowed = new Set(known);
   return [...plain.matchAll(NUMBER)].some(([, before, digits, after]) => {
     const value = Number(digits.replace(/[.,]\d{1,2}$/, "").replace(/\D/g, ""));
     if (/k\s*$/i.test(after ?? "")) return true;
-    if (value === 0 || allowed.has(value) || (value > LARGEST && value % 2200 !== 0 && value % 1700 !== 0)) return false;
+    if (value === 0 || allowed.has(value) || (value > largest && value % 2200 !== 0 && value % 1700 !== 0)) return false;
     return Boolean(before || after) || (value >= 100 && !(digits.length === 4 && value >= 2010 && value <= 2035));
   });
 }

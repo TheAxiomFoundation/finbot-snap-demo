@@ -11,6 +11,7 @@
 import { tool } from "ai";
 import { z } from "zod";
 
+import { amountYear } from "./amount-years";
 import { periodStartDate } from "./annual-updates";
 import { getCatalog, getProgram, searchOutputs, type CatalogProgram } from "./catalog";
 import { citationUrl, fetchCitation } from "./citations";
@@ -104,6 +105,14 @@ function stoppedCall(slug: string, stops: readonly Stop[]): StoppedCall {
     hint: "Reply with the sentences in `error`, word for word. Don't say $0, \"not met\" or \"not eligible\", and don't try again without a fact the user gave or with a deduction or limit of your own.",
   };
 }
+
+/** In place of the results of a year whose amounts the rules don't hold yet. */
+const yearCall = (slug: string, sentence: string): StoppedCall => ({
+  error: sentence,
+  kind: "result_stopped",
+  program: slug,
+  hint: "Reply with the sentence in `error`, word for word. Give no amount for the year it names, not from memory either, and none of an earlier year for it.",
+});
 
 /** In place of an amount that the law has raised or replaced since. */
 const lookInstead = ({ program, sentence, instead }: Stop) => ({
@@ -496,9 +505,10 @@ export function createTools(
           .optional()
           .describe("Additional encoded output names to include in the same run (e.g. intermediate deductions for a breakdown)."),
       }),
-      execute: timed("compute", async ({ program: slug, period, facts, members, extra_outputs }) => {
+      execute: timed("compute", async ({ program: slug, period: requested, facts, members, extra_outputs }) => {
         const program = programOr404(slug);
         if (isErr(program)) return program;
+        const { period, past } = amountYear(program, requested, chat);
         try {
           // An unknown extra_outputs name must not fail the whole compute — the
           // main calculation is still valid, and failing it costs the model a
@@ -520,6 +530,7 @@ export function createTools(
           });
           const options: BuildOptions = { program, period, facts, members, extraOutputs: validExtras };
           noteTax(options);
+          if (past) return yearCall(program.slug, past);
           const refusal = beforeSnap(options, false, chat) ?? barredHere.get(program.slug);
           if (refusal) return refusal;
           const [full, barred, undetermined] = await Promise.all([computeProgram(options), memberRefusal(options), undeterminedSnap(options)]);
@@ -567,9 +578,10 @@ export function createTools(
         facts: FactsSchema.optional(),
         members: MembersSchema.optional(),
       }),
-      execute: timed("lookup_value", async ({ program: slug, output, period, facts, members }) => {
+      execute: timed("lookup_value", async ({ program: slug, output, period: requested, facts, members }) => {
         const program = programOr404(slug);
         if (isErr(program)) return program;
+        const { period, past } = amountYear(program, requested, chat);
         try {
           const meta = resolveOutput(program, output);
           const paused = pausedSnapOf(program, meta);
@@ -578,6 +590,7 @@ export function createTools(
           if (old) return lookInstead(old);
           const options: BuildOptions = { program, period, facts, members, outputsOverride: [meta.name] };
           noteTax(options);
+          if (past) return yearCall(program.slug, past);
           const tableValue = SNAP_TABLE_VALUES.has(meta.name);
           const refusal = beforeSnap(options, tableValue, chat) ?? (tableValue ? undefined : barredHere.get(program.slug));
           if (refusal) return refusal;
