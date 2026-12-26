@@ -86,9 +86,19 @@ describe("what a SNAP result took as given", () => {
         .toContain("1 person isn't a U.S. citizen: lawful permanent resident (five years in that status: yes), ");
       expect(line(slug, {}, [{ member_is_us_citizen: false }, refugee]))
         .toContain("nobody is a U.S. citizen: no immigration status given (five years in that status: no); refugee (five years in that status: no), ");
-      expect(line(slug, {}, [{}, { snap_abawd_countable_months_in_three_year_period: 2 }])).toMatch(/on the work rules, .*countable months.*: 2/);
-      expect(line(slug, {}, [{ member_registered_for_work_or_registered_by_state: false }])).toMatch(/on the work rules, member registered for work.*: no/);
-      expect(line(slug, {}, [{ member_registered_for_work_or_registered_by_state: false }])).not.toContain("the work rules are met");
+      for (const [facts, said] of [
+        [{ snap_abawd_countable_months_in_three_year_period: 3 }, /, 3 months already used without meeting the work rule/],
+        [{ snap_abawd_countable_months_in_three_year_period: 1 }, /, 1 month already used without meeting the work rule/],
+        [{ member_registered_for_work_or_registered_by_state: false }, /, member registered for work or registered by state: no/],
+        [{ member_voluntarily_quit_or_reduced_work_below_30_hours_without_good_cause: true }, /, member voluntarily quit or reduced work .*: yes/],
+      ] as Array<[Facts, RegExp]>) {
+        for (const members of [[facts], [{}, facts]]) {
+          expect(line(slug, {}, members)).toMatch(said);
+          expect(line(slug, {}, members)).not.toContain("the work rules are met");
+        }
+      }
+      // Hours of work speak for the rule.
+      expect(line(slug, {}, [{ member_age: 30, member_weekly_work_hours: 30 }])).toContain("the work rules are met");
     }
     const ssi = { member_receives_family_assistance_nonemergency_safety_net_or_ssi_benefits: true };
     expect(line("us-ny-snap", {}, [{}, ssi])).toMatch(/, 1 person gets cash assistance or SSI$/);

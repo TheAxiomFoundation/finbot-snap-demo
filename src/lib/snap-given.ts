@@ -55,14 +55,17 @@ const CITIZEN = "member_is_us_citizen";
 const EVERYBODY_CITIZEN = "everybody is a U.S. citizen";
 const FIVE_YEARS = "qualified_alien_five_year_status_period_met";
 const STATUS = /refugee|asylee|alien|permanent_resident|paroled|entrant|immigrant|noncitizen|non_citizen|national|deportation|trafficking|hmong|indian/;
-/** The work rules' facts about a person: duties taken as met, a job quit
- *  without good reason, and months of SNAP used up without work. */
+/** The work rules' facts about a person: duties taken as met, and a job quit
+ *  without good reason. */
 const WORK = [
   "member_registered_for_work_or_registered_by_state", "member_participated_in_snap_et_if_assigned", "member_participated_in_workfare_if_assigned",
   "member_provided_employment_status_or_availability_information", "member_reported_to_referred_suitable_employer_if_referred",
   "member_accepted_bona_fide_suitable_employment_offer_if_offered", "member_voluntarily_quit_or_reduced_work_below_30_hours_without_good_cause",
-  "snap_abawd_countable_months_in_three_year_period",
 ];
+const MONTHS_USED = ["snap_abawd_countable_months_in_three_year_period", "abawd_snap_benefit_months_in_36_month_period"];
+/** Any other fact, about a person or the household, that says a work rule
+ *  wasn't met. */
+const WORK_FAILED = /^(?!student).*(work|abawd|employment).*(disqualified|noncompliance|sanctioned|failed)|(disqualified|failed|sanctioned|quit).*(work|abawd|employment|job)/;
 /** New York's facts about a person's cash assistance or SSI. */
 const CASH = /family_assistance|safety_net|ssi_benefits/;
 
@@ -172,11 +175,18 @@ export function takenAsGiven(options: BuildOptions): string {
       const used = sent.get(slot.name)?.get(id);
       return used !== undefined && (typeof used === "boolean" ? used !== slot.default : Number(used) !== Number(slot.default));
     });
-  const work = people.flatMap((id) => changed(id, memberSlots.filter((slot) => WORK.includes(slot.name))).map((slot) => {
-    const used = sent.get(slot.name)!.get(id)!;
-    return `${labelFor(slot.name).toLowerCase()}: ${typeof used === "boolean" ? (used ? "yes" : "no") : used}`;
-  }));
-  facts.push(work.length > 0 ? `on the work rules, ${[...new Set(work)].join(", ")}` : "the work rules are met");
+  // The first is said only where nothing that was sent speaks against it.
+  const work = people.flatMap((id) => {
+    const months = Math.max(...MONTHS_USED.map((slot) => Number(sent.get(slot)?.get(id) ?? 0)));
+    return [
+      ...(months > 0 ? [`${months} ${months === 1 ? "month" : "months"} already used without meeting the work rule`] : []),
+      ...changed(id, memberSlots.filter((slot) => WORK.includes(slot.name) || (slot.dtype === "bool" && WORK_FAILED.test(slot.name))))
+        .map((slot) => `${labelFor(slot.name).toLowerCase()}: ${holds(id, slot.name) ? "yes" : "no"}`),
+    ];
+  });
+  const householdFailed = [...sent.keys()].some((slot) => WORK_FAILED.test(slot) && value(slot) === true);
+  if (work.length > 0) facts.push(...new Set(work));
+  else if (!householdFailed) facts.push("the work rules are met");
   const cash = memberSlots.filter((slot) => CASH.test(slot.name));
   if (cash.length > 0) {
     const count = people.filter((id) => changed(id, cash).length > 0).length;
