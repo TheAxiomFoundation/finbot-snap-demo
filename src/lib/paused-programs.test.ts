@@ -1,0 +1,258 @@
+/**
+ * What a paused program must do everywhere a visitor or the model meets it.
+ * Every expectation reads the list, so deleting a State's line needs no edit
+ * here, and the tests of the tools then cover that State again.
+ */
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { runInNewContext } from "node:vm";
+import * as jsxRuntime from "react/jsx-runtime";
+import { renderToStaticMarkup } from "react-dom/server";
+import ts from "typescript";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import * as annualUpdates from "./annual-updates";
+import * as catalog from "./catalog";
+import * as overlay from "./catalog-overlay";
+import * as citations from "./citations";
+import * as copy from "./copy";
+import * as coverage from "./coverage";
+import { describeProgramPayload } from "./describe";
+import { runCompiled } from "./engine";
+import * as model from "./model";
+import * as modelLabel from "./model-label";
+import * as pausedPrograms from "./paused-programs";
+import { isPaused, PAUSED_PROGRAMS, pausedNotice, pausedReply } from "./paused-programs";
+import * as pinStamp from "./pin-stamp";
+import { detectProgramSlugs, prefetchSection } from "./prefetch";
+import { buildSystemPrompt } from "./prompts";
+import * as requestBuilder from "./request-builder";
+import { STARTERS } from "./starters";
+import { createTools } from "./tools";
+
+// No engine: a paused program must not reach it, and the others only have to.
+vi.mock("./engine", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./engine")>()),
+  runCompiled: vi.fn(async () => ({
+    metadata: { requested_mode: "fast", actual_mode: "fast", fallback_reason: null },
+    results: [],
+  })),
+}));
+
+const programs = catalog.getCatalog().programs;
+const paused = Object.keys(PAUSED_PROGRAMS);
+const available = programs.filter((p) => !isPaused(p.slug));
+const onProvenance = vi.fn();
+const tools = createTools(onProvenance);
+
+/** A tool's result as the model reads it, without the timing. */
+async function call(tool: { execute?: unknown }, args: object): Promise<Record<string, unknown>> {
+  const result = await (tool.execute as (args: object, options: object) => Promise<Record<string, unknown>>)(args, {});
+  const { _ms, ...rest } = result;
+  expect(typeof _ms).toBe("number");
+  return rest;
+}
+
+beforeEach(() => {
+  vi.mocked(runCompiled).mockClear();
+  onProvenance.mockClear();
+});
+
+describe("the list of paused programs", () => {
+  it("names SNAP programs of the catalog by their State", () => {
+    for (const slug of paused) {
+      expect(catalog.getProgram(slug), slug).toMatchObject({ program_id: "snap", display_name: `${PAUSED_PROGRAMS[slug].state} SNAP` });
+    }
+  });
+
+  it("gives each a plain reply with no figure and nothing internal", () => {
+    for (const slug of paused) {
+      const { state, gap } = PAUSED_PROGRAMS[slug];
+      const reason = `Axiom can't calculate SNAP for ${state} yet: its ${state} rules ${gap}, so an amount could be wrong. Your State's SNAP office can tell you whether you qualify and for how much.`;
+      expect(pausedReply(slug)).toBe(`${reason} I can still explain the law, or estimate other programs.`);
+      expect(pausedNotice(slug)).toBe(`${reason} The chatbot can still explain the law, or estimate other programs.`);
+      for (const text of [pausedReply(slug), pausedNotice(slug)]) {
+        expect(text).not.toMatch(/[$\d_`]|\bus-|encod|engine|input|slug|spec\b|release|artifact|issue|github|rulespec|review/i);
+      }
+    }
+  });
+
+  it("brings a State back when its line is deleted", async () => {
+    for (const slug of paused) {
+      const line = PAUSED_PROGRAMS[slug];
+      delete PAUSED_PROGRAMS[slug];
+      try {
+        expect(await call(tools.describe_program, { program: slug })).toEqual(describeProgramPayload(catalog.getProgram(slug)!));
+        expect(detectProgramSlugs(`How much SNAP would I get in ${line.state}?`)).toEqual([slug]);
+      } finally {
+        PAUSED_PROGRAMS[slug] = line;
+      }
+    }
+  });
+});
+
+describe("the tools", () => {
+  it("refuse each paused program in describe, compute and lookup, before the engine", async () => {
+    for (const slug of paused) {
+      const household = { program: slug, period: "2026-09", facts: { household_size: 3 }, members: [{}, {}, {}] };
+      const results = [
+        await call(tools.describe_program, { program: slug }),
+        await call(tools.describe_program, { program: slug, inputs_search: "income" }),
+        await call(tools.compute, { program: slug }),
+        await call(tools.compute, { ...household, extra_outputs: ["snap_maximum_allotment"] }),
+        await call(tools.lookup_value, { program: slug, output: "snap_maximum_allotment" }),
+        await call(tools.lookup_value, { ...household, output: "snap_eligible" }),
+      ];
+      for (const result of results) {
+        expect(result).toEqual({ error: pausedReply(slug), kind: "program_paused", program: slug, hint: expect.any(String) });
+        // Nothing the model could pass on as an amount, a limit or a year.
+        expect(JSON.stringify(result)).not.toMatch(/[$\d]/);
+      }
+    }
+    expect(runCompiled).not.toHaveBeenCalled();
+    expect(onProvenance).not.toHaveBeenCalled();
+  });
+
+  it("serve every other program as before", async () => {
+    for (const program of available) {
+      expect(await call(tools.describe_program, { program: program.slug }), program.slug).toEqual(describeProgramPayload(program));
+      vi.mocked(runCompiled).mockClear();
+      const computed = await call(tools.compute, { program: program.slug });
+      expect(computed, program.slug).toMatchObject({ program: program.slug, primary_output: program.primary_output });
+      const looked = await call(tools.lookup_value, { program: program.slug, output: program.primary_output });
+      expect(looked, program.slug).toMatchObject({ program: program.slug, name: program.primary_output });
+      const ran = vi.mocked(runCompiled).mock.calls.map(([slug]) => slug);
+      expect(ran.length, program.slug).toBeGreaterThanOrEqual(2);
+      expect(new Set(ran)).toEqual(new Set([program.slug]));
+    }
+  });
+
+  it("still list a paused program and find its rules, for questions about the law", async () => {
+    for (const slug of paused) {
+      const { jurisdiction } = catalog.getProgram(slug)!;
+      const listed = await call(tools.list_programs, { jurisdiction, search: "snap resource eligible" });
+      expect(listed.programs).toContainEqual(expect.objectContaining({ slug, paused: true }));
+      expect(listed.search_matches).toContainEqual(expect.objectContaining({ program: slug, legal_id: expect.any(String) }));
+    }
+    const all = (await call(tools.list_programs, {})).programs as Array<{ slug: string; paused?: true }>;
+    expect(all.filter((p) => p.paused).map((p) => p.slug).sort()).toEqual([...paused].sort());
+  });
+});
+
+describe("what the model is told", () => {
+  it("the pre-fetch leaves a paused program out, and only that one", () => {
+    for (const slug of paused) {
+      const { state } = PAUSED_PROGRAMS[slug];
+      for (const question of [`How much SNAP would I get in ${state}?`, `I live in ${state}. Just estimate my food stamps.`]) {
+        expect(prefetchSection(question), question).toBeNull();
+      }
+      expect(detectProgramSlugs(`Would I get more SNAP in ${state} or in California?`)).toEqual(["us-ca-snap"]);
+      const others = available.filter((p) => p.jurisdiction === catalog.getProgram(slug)!.jurisdiction).map((p) => p.slug);
+      expect(detectProgramSlugs(`How much cash assistance and SNAP would I get in ${state}?`)).toEqual(others);
+    }
+  });
+
+  it("the system prompt gives each paused program its reply and covers the rest", () => {
+    const prompt = buildSystemPrompt();
+    const digest = prompt.slice(prompt.indexOf("ENCODED COVERAGE"), prompt.indexOf("Tool sequence")).split("\n\nPAUSED")[0];
+    expect(digest).toContain(`(${available.length} programs):`);
+    for (const program of available) expect(digest).toContain(`\n- ${program.slug} — `);
+    for (const slug of paused) {
+      expect(digest).not.toContain(slug);
+      expect(prompt).toContain(`: "${pausedReply(slug)}"\n`);
+    }
+    // Arizona's amounts used to be offered with a condition attached.
+    expect(prompt).not.toContain("if eligible, $X");
+  });
+
+  it("no start question asks about a paused program", () => {
+    for (const starter of STARTERS.filter((s) => s.includes("SNAP"))) {
+      for (const slug of paused) expect(starter).not.toContain(PAUSED_PROGRAMS[slug].state);
+    }
+  });
+});
+
+describe("the pages", () => {
+  // The real page modules, with their @/ imports resolved here.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  function loadPage(file: string, modules: Record<string, unknown> = {}): any {
+    const filename = path.resolve(__dirname, "../app", file);
+    const exports: Record<string, unknown> = {};
+    const known: Record<string, unknown> = {
+      "react/jsx-runtime": jsxRuntime,
+      "next/link": { default: ({ href, children }: { href: string; children: React.ReactNode }) => jsxRuntime.jsx("a", { href, children }) },
+      "next/navigation": { notFound: () => { throw new Error("not found"); } },
+      "@/lib/annual-updates": annualUpdates, "@/lib/catalog": catalog, "@/lib/catalog-overlay": overlay,
+      "@/lib/citations": citations, "@/lib/copy": copy, "@/lib/coverage": coverage, "@/lib/model": model,
+      "@/lib/model-label": modelLabel, "@/lib/paused-programs": pausedPrograms, "@/lib/pin-stamp": pinStamp,
+      "@/lib/request-builder": requestBuilder,
+      ...modules,
+    };
+    runInNewContext(ts.transpileModule(readFileSync(filename, "utf8"), {
+      fileName: filename,
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
+    }).outputText, {
+      exports,
+      require(name: string) {
+        if (!(name in known)) throw new Error(`Unmocked dependency: ${name}`);
+        return known[name];
+      },
+    });
+    return exports.default;
+  }
+  const html = (text: string) =>
+    text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#x27;");
+  /** The limitations a page shows for a program that isn't paused. */
+  const limitations = (program: catalog.CatalogProgram) => [
+    ...overlay.programDisclosures(program),
+    ...annualUpdates.annualUpdateNoticesAt(program, annualUpdates.periodStartDate(requestBuilder.defaultPeriodFor(program))),
+  ];
+
+  it("the front page counts what the list leaves", () => {
+    const Page = loadPage("page.tsx", { "@/components/FinBotPage": { FinBotPage: () => null } });
+    const props = Page().props as { coverage: coverage.CoverageSummary; programCoverage: coverage.ProgramCoverageStatuses };
+    const states = programs.filter((p) => p.program_id === "snap").length - paused.length;
+    expect(props.coverage.total).toBe(programs.length - paused.length);
+    expect(props.coverage.groups.find((g) => g.key === "snap")).toMatchObject({ count: states, phrase: `SNAP in ${states} states` });
+    expect(coverage.coverageSentence(props.coverage)).toContain(`SNAP in ${states} states`);
+    expect(Object.keys(props.programCoverage).sort()).toEqual(available.map((p) => p.slug).sort());
+  });
+
+  it("the program list shows the reason in place of a paused program's limitations", () => {
+    const page = renderToStaticMarkup(loadPage("programs/page.tsx")());
+    expect(page).toContain(`${programs.length} programs${paused.length ? ` (${paused.length} paused)` : ""} · `);
+    const cards = page.split('class="card"').slice(1);
+    expect(cards).toHaveLength(programs.length);
+    for (const program of programs) {
+      const card = cards.find((c) => c.includes(`>${program.slug} · `))!;
+      expect(card, program.slug).toBeDefined();
+      const status = html(coverage.programCoverageStatus(program));
+      if (isPaused(program.slug)) {
+        expect(card).toContain(html(pausedNotice(program.slug)));
+        expect(card).not.toContain(status);
+        for (const note of limitations(program)) expect(card).not.toContain(html(note));
+      } else {
+        expect(card).toContain(status);
+        expect(card).not.toContain("Paused");
+        for (const note of limitations(program)) expect(card).toContain(html(note));
+      }
+    }
+    expect(page).not.toContain("every household shows as eligible");
+  });
+
+  it("a program's own page shows the reason, and keeps its rules", async () => {
+    const ProgramPage = loadPage("programs/[slug]/page.tsx");
+    const render = async (slug: string) => renderToStaticMarkup(await ProgramPage({ params: Promise.resolve({ slug }) }));
+    for (const slug of paused) {
+      const program = catalog.getProgram(slug)!;
+      const page = await render(slug);
+      expect(page).toContain(html(pausedNotice(slug)));
+      for (const note of limitations(program)) expect(page).not.toContain(html(note));
+      expect(page).not.toContain("readable via lookup_value");
+      for (const output of program.certified_outputs) expect(page).toContain(`>${output}</span>`);
+    }
+    const california = await render("us-ca-snap");
+    expect(california).not.toContain("Paused");
+    for (const note of limitations(catalog.getProgram("us-ca-snap")!)) expect(california).toContain(html(note));
+  });
+});

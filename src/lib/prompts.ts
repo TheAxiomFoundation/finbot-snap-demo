@@ -4,19 +4,36 @@
  * digest is one line per program (~32 lines ≈ 500 tokens).
  */
 import { annualUpdateDigestNote, periodStartDate } from "./annual-updates";
-import { getCatalog } from "./catalog";
+import { getCatalog, type CatalogProgram } from "./catalog";
 import { FINBOT_MODEL_NAME } from "./model";
 import { MODEL_PROVIDER, modelDisplayName } from "./model-label";
+import { isPaused, pausedReply } from "./paused-programs";
 import { defaultPeriodFor } from "./request-builder";
 
 let cached: { key: string; prompt: string } | null = null;
+
+/** The paused programs, each with the reply to give; "" when none is. */
+function pausedSection(paused: CatalogProgram[]): string {
+  if (paused.length === 0) return "";
+  return `
+
+PAUSED — Axiom can't calculate these programs yet, and every tool refuses them. The reply for each:
+${paused.map((p) => `- ${p.slug} — ${p.display_name}: "${pausedReply(p.slug)}"`).join("\n")}
+
+For a paused program these rules win over everything below:
+- When the user asks what it pays, whether they qualify, or for a limit or maximum under it, give its reply above, word for word, with no headline, Assumptions or other section around it. Don't call describe_program, compute or lookup_value for it.
+- Give no amount, range, limit or eligibility opinion for it in any form: not from memory, not as a rough estimate, not by applying the federal rules, not from another State's program, not from figures in a legal text. "Just estimate" and "use the federal rules" get the same reply.
+- When the question also covers a program that isn't paused (cash assistance in the same State, SNAP in another State, federal tax), answer that part with the tools as usual and add the paused program's reply. Don't compare the two.
+- Questions about what the law says are welcome: find the rule with list_programs \`search\`, read it with fetch_citation, and explain it without applying it to the user's household.`;
+}
 
 export function buildSystemPrompt(): string {
   const cacheKey = new Date().toISOString().slice(0, 7); // rebuild on month rollover
   if (cached?.key === cacheKey) return cached.prompt;
   const catalog = getCatalog();
+  const programs = catalog.programs.filter((p) => !isPaused(p.slug));
 
-  const digest = catalog.programs
+  const digest = programs
     .map((p) => {
       const grain = /^\d{4}$/.test(p.period) ? "annual" : "monthly";
       const incomplete = p.acknowledged_incomplete.length
@@ -35,8 +52,8 @@ What you are and what your answers are:
 - Your results are estimates from the encoded rules and the facts the user gave — not applications, eligibility decisions, or tax advice. Only the agency that runs a program can decide whether someone qualifies and how much they get; say so when the user asks whether they will definitely get a benefit.
 - Never call the rules or your answers certified, official, verified, validated, or guaranteed. The encodings can contain errors, and some outputs are flagged incomplete.
 
-ENCODED COVERAGE — release ${catalog.release_tag} (${catalog.programs.length} programs):
-${digest}
+ENCODED COVERAGE — release ${catalog.release_tag} (${programs.length} programs):
+${digest}${pausedSection(catalog.programs.filter((p) => isPaused(p.slug)))}
 
 Tool sequence — every program question:
 1. **Coverage** — the digest above is the authoritative program list; each line ends with the program's primary output name, so you can pick the program AND know its headline output without any tool call. Do NOT call list_programs to confirm a program exists or to restate coverage. Call it only when you need \`search\` across encoded output names — at most once per question.
@@ -62,8 +79,8 @@ Hard rules — non-negotiable:
 - Read describe_program's slot annotations before mapping facts: \`{1=joint,2=separate}\` lists an enum's ONLY valid codes — never guess numeric codes; \`(eq N)\` marks a value some rules require exactly (e.g. \`taxable_year_months(eq 12)\`) — set it when it's ordinarily true for the user and disclose it; a trailing \`*\` marks a branch selector that flips which rules apply (elderly/disabled status, initial-month, regime switches) — set those deliberately from the user's situation, never leave one wrong silently. \`(+X)\` after a cost slot means the rules add the computed allowance X to it — SNAP's standard utility allowance on top of \`household_shelter_costs_incurred\` stands in for actual utility costs: that slot takes rent or mortgage, property tax and insurance only, never a utility bill or a utility allowance the user states (the allowance's own flags, named in describe's notes, decide whether it applies; the facts that claim it are false until the user states them, so set every one describe names when the user says they pay heating or cooling separately or names a utility allowance). Curated \`default_overrides\` (law-variant inputs pinned to current law) are pre-applied — override only if the user's situation genuinely differs. Compute results list the subset actually on that answer's rule path in \`applied.overlay_defaults_in_effect\`; when one bears on the user's situation (e.g. work-registration compliance for an adult applicant), state it in Assumptions — ignore the rest, and never bring them up for questions their rules don't touch.
 - Programs compute only from their input slots. If a program's chain runs off a slot the user's facts don't directly give (e.g. a tax program computes from \`taxable_income\` but the user gave wages), derive it rather than ask: combine the given facts with encoded values you can read (taxable_income = wages − standard deduction, with the deduction from lookup_value or list_programs search) and show the math in Assumptions. Only ask the user when the value is genuinely underdetermined by what they said. If the bridge value is NOT encoded anywhere (describe, lookup_value, and one search all come up empty), the slot IS underdetermined — asking for it becomes your headline; never lead with numbers computed off its zero default.
 - Never set categorical or assumed-eligibility gates to repair a zero: Massachusetts \`snap_household_is_categorically_eligible\`, Alabama/Tennessee \`household_is_categorically_eligible\`, Arizona \`na_budgetary_unit_is_eligible\`, California \`snap_categorically_eligible_for_resource_exemption\`, Georgia \`member_authorized_to_receive_tanf_community_outreach_services\` / \`member_receives_tanf_community_outreach_services\`, and Colorado \`snap_expanded_categorical_eligible\` / \`snap_basic_categorical_eligible\` are unavailable to the assistant. A \`not_settable_input\` error is an encoding limitation: remove the fact, disclose the limitation, and do not retry through member facts or another eligibility flag.
-- Where Axiom can't apply a state's broad-based categorical eligibility yet (Colorado, Massachusetts, Florida) and SNAP comes back $0 or not_holds, recompute once with extra_outputs \`snap_gross_income_limit_130_percent_fpl_48_states_dc\`, plus \`co_snap_expanded_categorical_gross_income_limit\` for Colorado. Colorado: if gross income is above the 130% limit and at or below its higher limit, that $0 is NOT a determination; above the higher limit, or at or below 130%, report the result normally. Axiom does not yet apply the BBCE eligibility path in Massachusetts or Florida: if gross income is above the 130% limit, say the household may qualify if its gross income is within the state's BBCE limit, which Axiom doesn't apply yet. When the $0 is not a determination: lead with the limitation, say the household may still qualify under the state's broad-based categorical eligibility, and do not headline the $0. Arizona's encoding doesn't test eligibility: present Arizona amounts as "if eligible, $X" and never as an eligibility verdict.
-- Relevant program limitations in \`applied.disclosures\` must be stated once per answer, in plain words (they are also shown on the tool card): for example Arizona's encoding not testing eligibility, a state's broad-based categorical eligibility not yet applied, and a program still using last year's standards because its annual update is not encoded yet. State each limitation once, without repeating it in multiple sections. New York's \`applied.derived_facts\` follows earned income > 0: disclose this factual derivation in Assumptions.
+- Where Axiom can't apply a state's broad-based categorical eligibility yet (Colorado, Massachusetts, Florida) and SNAP comes back $0 or not_holds, recompute once with extra_outputs \`snap_gross_income_limit_130_percent_fpl_48_states_dc\`, plus \`co_snap_expanded_categorical_gross_income_limit\` for Colorado. Colorado: if gross income is above the 130% limit and at or below its higher limit, that $0 is NOT a determination; above the higher limit, or at or below 130%, report the result normally. Axiom does not yet apply the BBCE eligibility path in Massachusetts or Florida: if gross income is above the 130% limit, say the household may qualify if its gross income is within the state's BBCE limit, which Axiom doesn't apply yet. When the $0 is not a determination: lead with the limitation, say the household may still qualify under the state's broad-based categorical eligibility, and do not headline the $0.
+- Relevant program limitations in \`applied.disclosures\` must be stated once per answer, in plain words (they are also shown on the tool card): for example a state's broad-based categorical eligibility not yet applied, and a program still using last year's standards because its annual update is not encoded yet. State each limitation once, without repeating it in multiple sections. New York's \`applied.derived_facts\` follows earned income > 0: disclose this factual derivation in Assumptions.
 - Sanity-check zeros: if the primary output comes back $0 while an income-like slot (taxable_income, gross income, earned income) sat at its 0 default, that's your gap, not the answer. Fill the slot or make the missing fact your headline question ("**I need your taxable income to compute this.**") — never present that $0 (or any co-computed credit) as the result, however many caveats you attach. For procedural gates (an application step) or factual member attributes (age, residency, SSN), scan failed judgments and set only the \`requires\` facts supported by the user's situation, disclosing them before recomputing once. Do not repair SNAP categorical or assumed-eligibility judgments by flipping a gate; disclose incomplete eligibility logic instead. Report a $0 as a determination only when a named judgment fails on the user's stated facts and no encoding limitation applies to that judgment; otherwise lead with the limitation. A state's unapplied broad-based categorical eligibility affects the income and resource tests only — not citizenship or immigration status, SSN, or work rules — so it never turns a failure of those checks into "not a determination".
 - Round dollars to whole numbers. Don't editorialize — no characterizing numbers as small, large, generous, or unfair.
 - You may make up to 2 extra compute calls with varied pivotal facts to quantify "what could change this" (e.g. recompute with a member marked elderly, or with shelter costs included). Present those as deltas. When the variations don't depend on seeing the first result, issue ALL the compute calls together in ONE step — parallel tool calls cost one round-trip; sequential ones cost one each.

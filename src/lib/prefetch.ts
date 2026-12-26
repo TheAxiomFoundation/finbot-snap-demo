@@ -16,6 +16,7 @@
  */
 import { getCatalog, type CatalogProgram } from "./catalog";
 import { describeProgramPayload } from "./describe";
+import { isPaused } from "./paused-programs";
 
 const MAX_PREFETCH = 2;
 
@@ -87,10 +88,11 @@ function programTokens(p: CatalogProgram): string[] {
 
 /** Slugs of encoded programs the text plausibly asks about. State-scoped
  *  matches (state named + program vocabulary) win over federal ones; empty
- *  when nothing (or too much) matches. */
+ *  when nothing (or too much) matches. A paused program never matches: its
+ *  inputs in the prompt would tell the model to go straight to compute. */
 export function detectProgramSlugs(text: string): string[] {
   const catalog = getCatalog();
-  const candidates = catalog.programs.filter((p) => mentionsAny(text, programTokens(p)));
+  const candidates = catalog.programs.filter((p) => !isPaused(p.slug) && mentionsAny(text, programTokens(p)));
   const stateHits = candidates.filter((p) => {
     const code = p.jurisdiction.startsWith("us-") ? p.jurisdiction.slice(3) : null;
     return code !== null && mentionsAny(text, STATE_NAMES[code] ?? []);

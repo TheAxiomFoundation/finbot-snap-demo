@@ -7,8 +7,8 @@ import { computeProgram, lookupAmendment, type Facts } from "./request-builder";
 import { tools } from "./tools";
 import { engineAvailable, memberCheck } from "../../scripts/snap-scenarios";
 
-// The refugee starter ("I have refugee status but no green card yet, and I
-// live in Florida with no income. Can I get SNAP?") gets not_holds from the
+// The refugee starter (a refugee without a green card, living alone in
+// Colorado with no income: "Can I get SNAP?") gets not_holds from the
 // engine because the 7 CFR 273.4 citizenship check applies 7 U.S.C. 2015(f)
 // as amended by P.L. 119-21, §10108 from August 2025. The check's own source
 // is the CFR section, whose eCFR text still lists refugees, so in 10 saved
@@ -114,8 +114,9 @@ const starter = (program: CatalogProgram, period = "2026-10", member: Facts = RE
   computeProgram({ program, period, facts: { household_size: 1 }, members: [{ facts: member }] });
 const compute = (members: Facts[], extra: Partial<Parameters<typeof computeProgram>[0]> = {}) =>
   computeProgram({ program: fl, period: "2026-10", facts: { household_size: members.length }, members: members.map((facts) => ({ facts })), ...extra });
+// Through the assistant's tool, so on a State whose SNAP isn't paused.
 const lookup = async (facts: Facts, period = "2026-10", output = CHECK) =>
-  (await tools.lookup_value.execute!({ program: "us-fl-snap", output, period, members: [{ facts }] }, context)) as Record<string, unknown>;
+  (await tools.lookup_value.execute!({ program: "us-co-snap", output, period, members: [{ facts }] }, context)) as Record<string, unknown>;
 const citizenshipFailure = (failed: Array<{ name: string; amended_by?: unknown }> | undefined) => failed?.find((f) => f.name === CHECK);
 type Entry = { name: string; value?: unknown; amended_by?: Record<string, unknown> };
 type Result = Awaited<ReturnType<typeof computeProgram>>;

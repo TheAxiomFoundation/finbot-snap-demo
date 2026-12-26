@@ -16,6 +16,7 @@ import { citationUrl, fetchCitation } from "./citations";
 import { programDisclosures } from "./catalog-overlay";
 import { describeProgramPayload } from "./describe";
 import { EngineError } from "./engine";
+import { isPaused, pausedReply } from "./paused-programs";
 import {
   UnknownInputError,
   UnknownOutputError,
@@ -65,8 +66,21 @@ const PeriodSchema = z
     "Evaluation period, YYYY-MM or YYYY, subject to encoded formula and parameter coverage. Defaults to the current month (current year for annual programs) — only pass this when the user asks about a different time. A missing formula version or parameter value returns a coverage limitation instead of an amount or eligibility verdict."
   );
 
-function programOr404(slug: string): CatalogProgram | { error: string; known_slugs: string[] } {
+type PausedProgram = { error: string; kind: "program_paused"; program: string; hint: string };
+
+/** The program, or the error to return in its place. describe_program,
+ *  compute and lookup_value all start here, so a paused program never reaches
+ *  the engine and its inputs are never offered. */
+function programOr404(slug: string): CatalogProgram | PausedProgram | { error: string; known_slugs: string[] } {
   const program = getProgram(slug);
+  if (program && isPaused(program.slug)) {
+    return {
+      error: pausedReply(program.slug),
+      kind: "program_paused",
+      program: program.slug,
+      hint: "Reply with the sentences in `error`, word for word. Give no amount, limit or eligibility opinion for this program from memory, the federal rules, a legal text or another State's program, and don't try another tool to get one.",
+    };
+  }
   if (program) return program;
   return {
     error: `unknown program: ${slug}`,
@@ -274,6 +288,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
             primary_output: p.primary_output,
             published_outputs: p.certified_outputs,
             acknowledged_incomplete: p.acknowledged_incomplete,
+            ...(isPaused(p.slug) && { paused: true }),
           }));
         const matches = search ? searchOutputs(search, { jurisdiction }) : null;
         return {

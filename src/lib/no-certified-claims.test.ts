@@ -12,6 +12,7 @@ import { describe, expect, it, vi } from "vitest";
 import { getCatalog } from "./catalog";
 import { INPUT_PLACEHOLDER, PAGE_METADATA, RAW_SYSTEM } from "./copy";
 import { describeProgramPayload } from "./describe";
+import { isPaused, pausedReply } from "./paused-programs";
 import { prefetchSection } from "./prefetch";
 import { buildSystemPrompt } from "./prompts";
 import { buildRequest, shapeResult } from "./request-builder";
@@ -69,7 +70,7 @@ describe("no certified claims", () => {
     expect(listed).not.toMatch(CERTIFIED);
     for (const program of getCatalog().programs) {
       const looked = JSON.stringify(await run(tools.lookup_value, { program: program.slug, output: program.primary_output }));
-      expect(looked, program.slug).toContain("published_output");
+      expect(looked, program.slug).toContain(isPaused(program.slug) ? pausedReply(program.slug) : "published_output");
       expect(looked, program.slug).not.toMatch(CERTIFIED);
     }
   });

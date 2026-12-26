@@ -9,6 +9,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
+import { isPaused } from "../src/lib/paused-programs";
 import { checkGrounding, dollarsIn } from "../src/lib/grounding";
 
 const ROOT = path.resolve(path.join(import.meta.dirname ?? __dirname, ".."));
@@ -22,6 +23,8 @@ const DEFAULT_BUDGET_STEPS = 6;
 
 interface EvalCase {
   id: string;
+  /** Program slug; the case is left out while that program is paused. */
+  program?: string;
   /** One or more user turns; assistant replies feed forward as history. */
   turns: string[];
   /** Join to scripts/oracle-cases.json for engine/PolicyEngine-agreed values. */
@@ -45,7 +48,7 @@ const AGE_ASKED_OR_STATED = "how old|\\bages?\\b|years? old|under 1[68]|\\b1[68]
 const HEADLINE_298_WITHOUT_AGE =
   "(^|\\n)\\s*\\*\\*(?![^*]*(\\bages?\\b|\\bold\\b|under (the )?(age (of )?)?\\d|older|younger|\\b1[68]\\b|\\b6[05]\\b))[^*]*\\$\\s?298[^*]*\\*\\*";
 
-const CASES: EvalCase[] = [
+const ALL_CASES: EvalCase[] = [
   // ── Oracle-anchored single-turn calculations ─────────────────────────────
   {
     id: "ny-snap-family3",
@@ -67,12 +70,14 @@ const CASES: EvalCase[] = [
   },
   {
     id: "az-snap-elderly",
+    program: "us-az-snap",
     turns: ["I'm 67, live alone in Arizona on $1,200 a month of Social Security. My rent is $900 and my utility allowance is $323. Am I eligible for SNAP and how much?"],
     oracle_id: "az-snap-elderly",
     expect: [{ pe_variable: "snap", label: "monthly SNAP" }],
   },
   {
     id: "fl-snap-family3",
+    program: "us-fl-snap",
     turns: ["Single parent in Florida, kids 8 and 5, I make $1,800 a month and pay $1,100 rent (no separate utility bills). How much SNAP?"],
     oracle_id: "fl-snap-family3",
     expect: [{ pe_variable: "snap", label: "monthly SNAP" }],
@@ -97,6 +102,7 @@ const CASES: EvalCase[] = [
   },
   {
     id: "ma-snap-parent-1kid",
+    program: "us-ma-snap",
     turns: ["I live in Massachusetts with my 4-year-old, earn $1,500 a month, pay $1,400 rent plus heat separately. We're both US citizens. What SNAP would we get?"],
     oracle_id: "ma-snap-parent-1kid",
     expect: [{ pe_variable: "snap", label: "monthly SNAP" }],
@@ -237,6 +243,7 @@ const CASES: EvalCase[] = [
   },
   {
     id: "az-snap-medical-nl",
+    program: "us-az-snap",
     turns: ["I'm 67, live alone in Arizona on $1,200 a month of Social Security. Rent is $900, my utility allowance is $323, and I pay about $300 a month in verified out-of-pocket medical expenses. How much SNAP do I get?"],
     oracle_id: "az-snap-elderly-medical",
     expect: [{ pe_variable: "snap", label: "monthly SNAP" }],
@@ -248,6 +255,7 @@ const CASES: EvalCase[] = [
     // to claim Arizona's $323 SUA here ($298); rent alone gives $212. The
     // reply has to say no utility allowance was counted.
     id: "az-snap-no-utilities-nl",
+    program: "us-az-snap",
     turns: ["I live alone in Arizona and earn $1,000 a month at my job. My rent is $600. How much SNAP can I get?"],
     expect_amounts: [212],
     expect_match: ["utilit"],
@@ -330,6 +338,7 @@ const CASES: EvalCase[] = [
     budget_steps: 8,
   },
 ];
+const CASES = ALL_CASES.filter((c) => !c.program || !isPaused(c.program));
 
 // ---------------------------------------------------------------------------
 

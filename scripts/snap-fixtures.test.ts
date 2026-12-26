@@ -55,6 +55,17 @@ describe.skipIf(!engineAvailable())("real-engine starter outputs", () => {
 });
 
 describe.skipIf(!engineAvailable())("refugee SNAP starter", () => {
+  it("fails Colorado's citizenship/immigration-status check, the starter's State", async () => {
+    const result = await computeProgram({
+      program: getProgram("us-co-snap")!,
+      facts: { household_size: 1 },
+      members: [{ facts: { member_age: 30, member_is_us_citizen: false, member_is_refugee: true } }],
+    });
+    expect(memberCheck(result, 1, "snap_member_citizenship_or_alien_status_eligible").value).toBe("not_holds");
+    expect(numericOutput(result, "snap_benefit")).toBe(0);
+    expect(result.applied.assumed_facts).toBeUndefined();
+  });
+
   // P.L. 119-21 §10108: refugee status alone no longer confers SNAP
   // eligibility. The member gate fails, and failed_because names the
   // citizenship/immigration-status check so the answer can cite it.
