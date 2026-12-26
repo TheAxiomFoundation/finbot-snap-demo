@@ -91,7 +91,7 @@ const MINIMUM_TAX_CONDITIONS = [
 ];
 
 /** Part of the sentence for the final income tax. */
-const ONE_BY_ONE = "The regular tax, the child tax credit and the earned income credit are shown one by one. ";
+const ONE_BY_ONE = "Axiom can calculate the regular tax, the child tax credit and the earned income credit separately. ";
 
 /** The final income tax and the steps to it that read the gap. */
 const FINAL_INCOME_TAX = [

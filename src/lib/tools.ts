@@ -156,6 +156,18 @@ function programOr404(slug: string): CatalogProgram | PausedProgram | { error: s
   };
 }
 
+/** Those of these results that belong to a paused State's SNAP, each with its
+ *  refusal. Florida's cash program holds that State's food stamp rules: they
+ *  are refused as SNAP also while the cash program is stopped as a whole. */
+function foodStampsAmong(slug: string, names: readonly string[] = []) {
+  const program = getProgram(slug);
+  return names.flatMap((name) => {
+    const output = program?.outputs.find((o) => o.name === name || o.id === name);
+    const paused = program && output ? pausedSnapOf(program, output) : null;
+    return paused ? [{ name, ...pausedProgram(paused) }] : [];
+  });
+}
+
 /** The question to put before this SNAP result, or null. A wrong input name
  *  comes before it: buildRequest throws the error that names it. */
 function beforeSnap(options: BuildOptions, tableValue: boolean, chat?: readonly ChatTurn[]): HouseholdQuestion | null {
@@ -513,7 +525,10 @@ export function createTools(
       }),
       execute: timed("compute", async ({ program: slug, period: requested, facts, members, extra_outputs }) => {
         const program = programOr404(slug);
-        if (isErr(program)) return program;
+        if (isErr(program)) {
+          const skipped = "kind" in program ? foodStampsAmong(slug, extra_outputs) : [];
+          return skipped.length > 0 ? { ...program, extra_outputs_errors: skipped } : program;
+        }
         const { period, past } = amountYear(program, requested, chat);
         try {
           // An unknown extra_outputs name must not fail the whole compute — the
@@ -586,7 +601,10 @@ export function createTools(
       }),
       execute: timed("lookup_value", async ({ program: slug, output, period: requested, facts, members }) => {
         const program = programOr404(slug);
-        if (isErr(program)) return program;
+        if (isErr(program)) {
+          const [snap] = "kind" in program ? foodStampsAmong(slug, [output]) : [];
+          return snap ? pausedProgram(snap.program) : program;
+        }
         const { period, past } = amountYear(program, requested, chat);
         try {
           const meta = resolveOutput(program, output);
