@@ -46,7 +46,7 @@ import { resultOf, takenAsGiven, type Given } from "./snap-given";
 import { ageContradiction, questionBefore, SNAP_TABLE_VALUES, type ChatTurn, type HouseholdQuestion } from "./snap-household";
 import { memberRefusal, memberRules, type MemberRefusal } from "./snap-members";
 import { undeterminedSnap } from "./snap-undetermined";
-import { activeStops, besideLookup, creditEntry, creditOverTax, familyAtZero, publishedResults, withoutStopped, type Family, type Stop } from "./stopped-results";
+import { activeStops, besideLookup, creditEntry, creditOverTax, familyAtZero, pastYear, publishedResults, withoutStopped, withPastYear, type Family, type Stop } from "./stopped-results";
 
 const FactsSchema = z
   .record(z.union([z.boolean(), z.number(), z.string()]))
@@ -100,6 +100,12 @@ function stoppedCall(slug: string, stops: readonly Stop[]): StoppedCall {
     hint: "Reply with the sentences in `error`, word for word. Don't say $0, \"not met\" or \"not eligible\", and don't try again without a fact the user gave or with a deduction or limit of your own.",
   };
 }
+
+/** In place of results whose amounts belong to an earlier year. */
+const pastYearCall = (slug: string, past: Stop): StoppedCall => ({
+  ...stoppedCall(slug, [past]),
+  hint: "Reply with the sentence in `error`, word for word. Give no amount for the year it names, not from memory either, and none of an earlier year for it. Calculate the earlier year only when the user asks for it.",
+});
 
 /** In place of an amount that the law has raised or replaced since. */
 const lookInstead = ({ program, sentence, instead }: Stop) => ({
@@ -486,13 +492,15 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
             }
           });
           const options: BuildOptions = { program, period, facts, members, extraOutputs: validExtras };
+          const past = pastYear(program, startOf(options));
+          if (past && program.certified_outputs.every((name) => past.outputs!.includes(name))) return pastYearCall(program.slug, past);
           const refusal = beforeSnap(options, false, chat) ?? barredHere.get(program.slug);
           if (refusal) return refusal;
           const [full, barred, undetermined] = await Promise.all([computeProgram(options), memberRefusal(options), undeterminedSnap(options)]);
           if (barred) noteBarred(barred);
           const withheld = barred ?? undetermined;
           if (withheld) return withheld;
-          const stops = stopsFor(options);
+          const stops = withPastYear(stopsFor(options), past);
           if (program.certified_outputs.every((name) => stops.some((stop) => stop.outputs?.includes(name)))) return stoppedCall(program.slug, stops);
           const family = familyAtZero(program.slug, stops, facts, members, full.outputs);
           if (family && !family.answered) return familyQuestion(family);
@@ -540,6 +548,12 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           const old = activeStops(program.slug).find(({ outputs, instead }) => instead && outputs!.includes(meta.name));
           if (old) return lookInstead(old);
           const options: BuildOptions = { program, period, facts, members, outputsOverride: [meta.name] };
+          const past = pastYear(program, startOf(options));
+          if (past?.outputs!.includes(meta.name)) {
+            // What no year has says so itself.
+            const never = stopsFor(options).find(({ outputs }) => outputs!.includes(meta.name));
+            return never ? stoppedCall(program.slug, [never]) : pastYearCall(program.slug, past);
+          }
           const tableValue = SNAP_TABLE_VALUES.has(meta.name);
           const refusal = beforeSnap(options, tableValue, chat) ?? (tableValue ? undefined : barredHere.get(program.slug));
           if (refusal) return refusal;

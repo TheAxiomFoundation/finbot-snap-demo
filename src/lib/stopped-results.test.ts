@@ -12,7 +12,7 @@ import { convertArrayToReadableStream } from "ai/test";
 import * as jsxRuntime from "react/jsx-runtime";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { passing } from "../../scripts/mock-engine";
 import { answers } from "../../scripts/snap-scenarios";
@@ -115,12 +115,17 @@ async function without<T>(stop: Stop, check: () => T | Promise<T>): Promise<T> {
 }
 
 beforeEach(() => {
+  // The federal amounts are those of 2026 (past-year.test.ts).
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-26T12:00:00Z") });
   vi.mocked(runCompiled).mockReset();
   vi.mocked(runCompiled).mockImplementation(standIn);
   amount = "5";
   zero = null;
   own = {};
   onProvenance.mockClear();
+});
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe("the list", () => {
@@ -819,6 +824,20 @@ describe("in one answer", () => {
     };
     expect(await shown([await lookup(earned)], "You get $1,700.")).toBe(question);
     expect(await shown([await lookup({ ...earned, taxable_income: 0 })], "You get $1,700.")).toBe(over!.sentence);
+  });
+
+  it("a year without amounts gets the year that can be calculated, and nothing else", async () => {
+    const sentence = "We don't have the 2027 amounts yet. I can calculate 2026.";
+    const args = { output: "eitc_maximum", period: "2027" };
+    const refused = outcome("us-fiit", await call(tools.lookup_value, { program: "us-fiit", ...args }), args, "lookup_value");
+    expect(await shown([refused], "It's $7,316 in 2027.")).toBe(sentence);
+    // An open chat may hold an amount that was given for 2027.
+    const earlier = (period: string) => {
+      const o = outcome("us-fiit", { program: "us-fiit", name: "eitc_maximum", value: 7316, applied: { period } }, { ...args, period }, "lookup_value");
+      return withoutPausedResults([{ role: "assistant", content: "It's $7,316.", toolInvocations: [{ state: "result", toolCallId: "a", ...o }] }]).messages[0].content;
+    };
+    expect(earlier("2027")).toBe(sentence);
+    expect(earlier("2026")).toBe("It's $7,316.");
   });
 
   it("the sentence about an old amount goes once the right one is looked up", async () => {

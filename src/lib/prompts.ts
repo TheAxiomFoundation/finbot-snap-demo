@@ -9,7 +9,7 @@ import { FINBOT_MODEL_NAME } from "./model";
 import { MODEL_PROVIDER, modelDisplayName } from "./model-label";
 import { isPaused, pausedReply } from "./paused-programs";
 import { defaultPeriodFor } from "./request-builder";
-import { notCalculated, partialStops, publishedResults } from "./stopped-results";
+import { notCalculated, partialStops, pastYear, publishedResults, withPastYear } from "./stopped-results";
 
 let cached: { key: string; prompt: string } | null = null;
 
@@ -33,7 +33,7 @@ For a paused program these rules win over everything below:
 /** The results that stopped-results.ts takes out; "" when none is. */
 function stoppedSection(programs: CatalogProgram[]): string {
   const lines = programs.flatMap((p) =>
-    notCalculated(p, partialStops(p.slug)).map(({ outputs, reason }) => `- ${p.slug} — ${outputs.join(", ")}: "${reason}"`)
+    notCalculated(p, withPastYear(partialStops(p.slug), pastYear(p, periodStartDate(defaultPeriodFor(p))))).map(({ outputs, reason }) => `- ${p.slug} — ${outputs.join(", ")}: "${reason}"`)
   );
   if (lines.length === 0) return "";
   return `
@@ -44,6 +44,7 @@ ${lines.join("\n")}
 For these results, these rules win over everything below:
 - Never state one: not from memory, not worked out from other results, not as $0, "not met" or "not eligible". The program's other results stand; give them as usual, each under its own name, and don't call one of them the missing result.
 - That goes for a part of it, the most it could be, a figure from the law and a calculation of your own, too: with the child tax credit left out, say nothing about how much of it is paid out.
+- Amounts that change every year are given only for the years the rules hold. When the user names another year, pass it as \`period\`: never give one year's amount for another, and calculate an earlier year in its place only when the user asks for it.
 - Under your answer the app prints each sentence from \`not_calculated\`. Don't write it yourself. Where an entry has \`waits_for\` and the user already gave these facts, state them (0 for no earnings) and call again.
 - On \`kind: result_stopped\`, reply with the sentences in \`error\`, word for word, with no other section around them. Never leave out or change a fact the user gave, and never fill in a deduction or a limit yourself, to get an amount.`;
 }

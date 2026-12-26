@@ -475,6 +475,27 @@ const sent = (facts: Facts, members: Members, slots: readonly string[], check: (
 
 const covers = (stop: Stop, other: Stop) => other.outputs!.every((name) => stop.outputs!.includes(name));
 
+/** What isn't given for a period that starts on `start`, because its amounts
+ *  belong to an earlier year (`amounts_end`), or null. Every end in the
+ *  catalogue is a January 1, so a year names it. */
+export function pastYear(program: { slug: string; outputs: ReadonlyArray<{ name: string; amounts_end?: string }> }, start: string): Stop | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(start)) return null;
+  const ended = program.outputs.filter((output) => output.amounts_end && output.amounts_end <= start);
+  if (ended.length === 0) return null;
+  const last = Number(ended.map((output) => output.amounts_end!).sort()[0].slice(0, 4)) - 1;
+  return {
+    program: program.slug,
+    missing: [],
+    outputs: ended.map((output) => output.name),
+    sentence: `We don't have the ${start.slice(0, 4)} amounts yet. I can calculate ${last}.`,
+  };
+}
+
+/** The entries together with what `pastYear` takes out. An entry whose results
+ *  are all among it is left to it. */
+export const withPastYear = (stops: readonly Stop[], past: Stop | null): Stop[] =>
+  past ? [...stops.filter((stop) => !covers(past, stop)), past] : [...stops];
+
 /** The entries that hold for these facts and a period that starts on `start`,
  *  and those in `earlier`. An entry whose results another one takes out as
  *  well is left to that one. One with `over` waits for the results

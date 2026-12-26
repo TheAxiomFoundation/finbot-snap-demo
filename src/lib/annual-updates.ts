@@ -84,6 +84,129 @@ export function classifyAnnualParameter(param: {
   return steps >= MIN_ANNUAL_STEPS ? { basis: "annual_versions", last_effective_from: last, due, source } : null;
 }
 
+// -- The year an amount belongs to -------------------------------------------
+
+interface Dated {
+  effective_from?: string | null;
+  effective_to?: string | null;
+}
+
+/** Amounts whose rule doesn't say that they belong to one year, by hand: the
+ *  first day on which they no longer hold. An entry stops counting once the
+ *  rule has a later version or a last day. */
+export const ENDS_BY_HAND: Readonly<Record<string, string>> = {
+  // 26 USC 24(h)(2): the child tax credit's $2,200, which 24(i)(2) raises with
+  // prices for years beginning after 2025. The IRS published $2,200 for 2026
+  // (Rev. Proc. 2025-32, section 3.05). The rule holds it without an end.
+  "us:statutes/26/24/h#ctc_child_amount_under_subsection_h": "2027-01-01",
+};
+
+/** A year in a source's path, and the word before it that says what it counts:
+ *  `standards/2026/`, `fy-2026-cola/`, `rev-proc-2025-32/`. */
+const YEAR_IN_SOURCE = /(?:^|[/_-])(fy-?|rev-proc-|notice-)?((?:19|20)\d{2})(?=$|[/_-])/gi;
+
+/** Whether a legal id names the period that starts on this day. An IRS
+ *  document sets the amounts of the year after its own number. */
+export function namesPeriodFrom(id: string, start: string): boolean {
+  const source = id.split("#")[0].replace(/^[^:]*:/, "");
+  return [...source.matchAll(YEAR_IN_SOURCE)].some(([, word = "", year]) =>
+    start === (/^fy/i.test(word) ? `${Number(year) - 1}-10-01` : `${Number(year) + (word ? 1 : 0)}-01-01`));
+}
+
+function dayAfter(date: string): string {
+  const day = new Date(`${date}T00:00:00Z`);
+  day.setUTCDate(day.getUTCDate() + 1);
+  return day.toISOString().slice(0, 10);
+}
+
+/** The first day on which a parameter's latest version no longer holds, or
+ *  null when nothing says so. That is the day after its last one. Without one,
+ *  a dollar amount ends a year after it starts if its own legal id names the
+ *  period it starts in. A rate in the same document stays: 10 percent isn't an
+ *  amount of one year. */
+export function amountEnd(param: { id?: string | null; unit?: string | null; versions?: readonly Dated[] }): string | null {
+  const last = [...(param.versions ?? [])].sort((a, b) => (a.effective_from ?? "").localeCompare(b.effective_from ?? "")).at(-1);
+  if (last?.effective_to) return dayAfter(last.effective_to);
+  const from = last?.effective_from;
+  if (!from || !param.id) return null;
+  const byHand = ENDS_BY_HAND[param.id];
+  if (byHand && from < byHand) return byHand;
+  return param.unit === "USD" && namesPeriodFrom(param.id, from) ? addYears(from, 1) : null;
+}
+
+interface DatedRule {
+  name: string;
+  expr?: unknown;
+  versions?: ReadonlyArray<Dated & { expr?: unknown }>;
+}
+
+/** The parameters and rules a formula reads. */
+function reads(expr: unknown, found = { parameters: new Set<string>(), rules: new Set<string>() }) {
+  if (Array.isArray(expr)) for (const item of expr) reads(item, found);
+  else if (expr !== null && typeof expr === "object") {
+    const node = expr as Record<string, unknown>;
+    if (node.kind === "parameter_lookup" && typeof node.parameter === "string") found.parameters.add(node.parameter);
+    if (node.kind === "derived" && typeof node.name === "string") found.rules.add(node.name);
+    for (const value of Object.values(node)) reads(value, found);
+  }
+  return found;
+}
+
+/** For each rule that reaches an amount with an end, the first day from which
+ *  it never has all of its amounts again. A rule's own last day counts like an
+ *  amount's. `start` is the first day the program answers for: a rule that
+ *  already lacks something then isn't listed, so the engine's own refusal
+ *  stays. */
+export function ruleEnds(
+  rules: readonly DatedRule[],
+  parameters: ReadonlyArray<{ name: string; id?: string | null; unit?: string | null; versions?: readonly Dated[] }>,
+  start: string
+): Map<string, string> {
+  const byName = new Map(rules.map((rule) => [rule.name, rule]));
+  const ends = new Map(parameters.map((param) => [param.name, amountEnd(param)]));
+  const ownEnd = (rule: DatedRule) => {
+    const last = (rule.versions ?? []).map((version) => version.effective_to ?? null);
+    return last.length > 0 && last.every((day) => day !== null) ? dayAfter(last.sort().at(-1)!) : null;
+  };
+  /** The formula in force on a day; every formula of a rule without dates. */
+  const formula = (rule: DatedRule, date: string): unknown => {
+    const dated = (rule.versions ?? []).filter((v) => v.effective_from).sort((a, b) => a.effective_from!.localeCompare(b.effective_from!));
+    if (dated.length === 0) return [rule.expr, ...(rule.versions ?? []).map((v) => v.expr)];
+    return dated.filter((v) => v.effective_from! <= date && (!v.effective_to || date <= v.effective_to)).at(-1)?.expr;
+  };
+  const endedOn = (date: string) => {
+    const over = (end: string | null | undefined) => Boolean(end && end <= date);
+    const memo = new Map<string, boolean>();
+    const visit = (name: string): boolean => {
+      const known = memo.get(name);
+      if (known !== undefined) return known;
+      memo.set(name, false);
+      const rule = byName.get(name);
+      if (!rule) return false;
+      const read = reads(formula(rule, date));
+      const ended = over(ownEnd(rule)) || [...read.parameters].some((param) => over(ends.get(param))) || [...read.rules].some(visit);
+      memo.set(name, ended);
+      return ended;
+    };
+    return new Set(rules.map((rule) => rule.name).filter(visit));
+  };
+
+  // Every day on which something ends or another formula takes over, backwards.
+  const days = [...new Set([
+    ...ends.values(),
+    ...rules.flatMap((rule) => [ownEnd(rule), ...(rule.versions ?? []).map((version) => version.effective_from ?? null)]),
+  ])].filter((day): day is string => day !== null && day > start).sort().reverse();
+  const found = new Map<string, string>();
+  const already = endedOn(start);
+  let open = rules.map((rule) => rule.name).filter((name) => !already.has(name));
+  for (const day of days) {
+    const ended = endedOn(day);
+    open = open.filter((name) => ended.has(name));
+    for (const name of open) found.set(name, day);
+  }
+  return found;
+}
+
 /** Group classified parameters by when they fall due, for the catalog. */
 export function groupAnnualUpdates(params: Array<AnnualParameter & { name: string }>): CatalogAnnualUpdate[] {
   const groups = new Map<string, CatalogAnnualUpdate>();

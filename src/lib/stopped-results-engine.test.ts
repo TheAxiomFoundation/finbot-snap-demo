@@ -244,6 +244,26 @@ describe.skipIf(!hasEngine)("the child tax credit in a whole calculation for 202
     expect(reasons(await run(given))).toContainEqual(expect.stringMatching(/^What is your taxable income/));
   }, 60_000);
 
+  it("the amounts of 2026 aren't given for 2027", async () => {
+    const { facts, members } = args({ status: 3, children: 2, wages: 40000 });
+    const lookup = async (program: string, output: string, more: object) =>
+      (await tools.lookup_value.execute!({ program, output, ...more } as never, { toolCallId: "t", messages: [] })) as Record<string, any>;
+    const cases: Array<[string, string, object, number]> = [
+      ["us-fiit", "ctc_maximum_before_phaseout", { facts, members }, 4400],
+      ["us-fiit", "eitc_maximum", { facts, members }, 7316],
+      ["us-fiit", "income_tax_bracket_2_threshold", { facts: { filing_status: 0 } }, 50400],
+      ["us-ak-tanf", "ak_atap_maximum_payment", { facts: { assistance_unit_size: 3 } }, 923],
+    ];
+    for (const [program, output, more, amount] of cases) {
+      expect(await lookup(program, output, { ...more, period: "2026" }), output).toMatchObject({ value: amount });
+      expect(await lookup(program, output, { ...more, period: "2027" }), output).toMatchObject({
+        kind: "result_stopped", error: "We don't have the 2027 amounts yet. I can calculate 2026.",
+      });
+    }
+    expect(await lookup("us-fiit", "income_tax_bracket_3_rate", { period: "2027" })).toMatchObject({ value: 0.22 });
+    expect(await lookup("us-fiit", "ctc_phaseout_threshold", { facts, members, period: "2027" })).toMatchObject({ value: 200000 });
+  }, 60_000);
+
   it("the refundable part, the old limits and years before 2025 aren't given by name", async () => {
     const { facts, members } = args({ status: 3, children: 1, wages: 60000 });
     const lookup = async (output: string, at = "2026") =>

@@ -28,7 +28,7 @@ import { isPaused, pausedReply, pausedSnapOf } from "./paused-programs";
 import { givenLines, type Given } from "./snap-given";
 import { SNAP_TABLE_VALUES, type ChatTurn } from "./snap-household";
 import { STATE_NAMES } from "./state-names";
-import { activeStops, otherWording } from "./stopped-results";
+import { activeStops, otherWording, pastYear } from "./stopped-results";
 
 const SNAP = /\b(snap|food[- ]?stamps?|food (assistance|benefits?)|nutrition assistance|calfresh|ebt)\b/i;
 const DOLLARS = /\$\s?\d|\b\d[\d,.]*\s?(dollars|usd|bucks)\b/i;
@@ -110,7 +110,8 @@ function withheldFrom(outcome: ToolOutcome): string[] {
   const { period } = fields(applied);
   const shown = [name, ...list(outputs).map((output) => output.name)];
   const start = typeof period === "string" ? periodStartDate(period) : undefined;
-  return activeStops(program.slug, fields(facts), list(members).map((member) => ({ facts: fields(member.facts) })), [], start)
+  const past = start ? pastYear(program, start) : null;
+  return [...activeStops(program.slug, fields(facts), list(members).map((member) => ({ facts: fields(member.facts) })), [], start), ...(past ? [past] : [])]
     .filter((stop) => stop.outputs?.some((output) => shown.includes(output)))
     .map((stop) => stop.sentence);
 }

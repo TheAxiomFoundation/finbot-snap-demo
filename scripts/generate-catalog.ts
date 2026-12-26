@@ -30,7 +30,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSy
 import path from "node:path";
 import YAML from "yaml";
 
-import { classifyAnnualParameter, groupAnnualUpdates, type AnnualParameter } from "../src/lib/annual-updates";
+import { classifyAnnualParameter, groupAnnualUpdates, ruleEnds, type AnnualParameter } from "../src/lib/annual-updates";
 import {
   type ArtifactLock,
   type ManifestProgram,
@@ -1947,6 +1947,10 @@ function analyzeProgram(
   };
 
   // -- Outputs ---------------------------------------------------------------
+  // SNAP keeps its amounts past their year: its answer names the year.
+  const ends = manifestProgram.program_id === "snap"
+    ? new Map<string, string>()
+    : ruleEnds(rules, program.parameters as Parameters<typeof ruleEnds>[1], evaluationStart);
   const outputs: CatalogOutput[] = rules.map((rule) => {
     const output: CatalogOutput = {
       name: rule.name,
@@ -1976,6 +1980,8 @@ function analyzeProgram(
     }
     const due = annualUpdateDue(rule.name);
     if (due) output.annual_update_due = due;
+    const end = ends.get(rule.name);
+    if (end) output.amounts_end = end;
     const versions = (rule.versions ?? []).flatMap((v) =>
       v.effective_from ? [{ effective_from: v.effective_from, ...(v.effective_to && { effective_to: v.effective_to }) }] : []
     );
