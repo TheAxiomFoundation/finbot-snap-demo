@@ -646,7 +646,7 @@ describe("the child tax credit", () => {
 
   it("asks for the total income only where what was given is above the limit already", async () => {
     const { question } = over.highIncome;
-    const high = { ...family(2, 150000, 600000), adjusted_gross_income: undefined };
+    const high = family(2, 150000, 600000);
     const cases: Array<[Facts, boolean]> = [
       [{ [wages]: 600000 }, true],
       [{ [wages]: 200001 }, true],
