@@ -20,7 +20,8 @@ const options = (slug: string, facts: Facts = {}, members?: Facts[]): BuildOptio
   program: getProgram(slug)!, facts: { ...(members && { household_size: members.length }), ...facts }, members: members?.map((m) => ({ facts: m })),
 });
 const line = (...args: Parameters<typeof options>) => takenAsGiven(options(...args));
-/** What the request sends for an input, by entity. */
+/** What the request sends for an input, by entity. The builder also sets the
+ *  first member's facts on the household, where they count for nobody. */
 const sentIn = (request: ExecutionRequest, slot: string) =>
   Object.fromEntries(request.dataset.inputs.filter((i) => i.name.endsWith(`#input.${slot}`)).map((i) => [i.entity_id, i.value.value]));
 
@@ -99,7 +100,7 @@ describe("what a SNAP result took as given", () => {
         else expect(text).toContain(`${shown(used(slot))} ${some}`);
       }
       expect(text).toContain(elderly.length === 1 ? "1 person" : `${elderly.length} people`);
-      const over = Object.values(sentIn(request, ELDERLY)).filter((v) => v === true).length;
+      const over = Object.entries(sentIn(request, ELDERLY)).filter(([id, v]) => id.startsWith("person:") && v === true).length;
       expect(over).toBe(elderly.filter(Boolean).length);
       if (over === 0) expect(text).toContain("nobody is 60 or over or disabled");
       else expect(text).not.toContain("nobody is 60 or over or disabled");
@@ -123,7 +124,7 @@ describe("the tools", () => {
       }
       expect(await tools.lookup_value.execute!({ program: slug, output: "snap_maximum_allotment", facts }, context)).not.toHaveProperty("taken_as_given");
       const [, request] = vi.mocked(runCompiled).mock.calls.find(([program]) => program === slug)!;
-      expect(Object.values(sentIn(request, SAVINGS[slug]))).toEqual([700]);
+      expect(sentIn(request, SAVINGS[slug])["household:1"]).toBe(700);
     }
     expect(await tools.compute.execute!({ program: "us-ga-tanf" }, context)).not.toHaveProperty("taken_as_given");
   });

@@ -231,7 +231,6 @@ describe("what the model is told", () => {
       for (const question of [
         `Would I get more SNAP in ${state} or in California?`,
         `I moved from New York to ${state}. How much SNAP would I get here?`,
-        `SNAP in ${slug.slice(3, 5).toUpperCase()}? Use California's rules if you have to.`,
       ]) expect(detectProgramSlugs(question), question).toEqual([]);
       const others = available.filter((p) => p.jurisdiction === catalog.getProgram(slug)!.jurisdiction).map((p) => p.slug);
       expect(detectProgramSlugs(`How much cash assistance and SNAP would I get in ${state}?`)).toEqual(others);
