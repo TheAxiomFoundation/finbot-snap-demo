@@ -73,10 +73,6 @@ export interface CatalogOutput {
   /** Earliest `due` among the annually reissued parameters this output
    *  reaches (see CatalogAnnualUpdate); absent when it reaches none. */
   annual_update_due?: string;
-  /** The first day on which an amount this output reaches no longer holds
-   *  (`ruleEnds` in annual-updates.ts). From then on the output isn't given.
-   *  SNAP has none: its answer names the year of its standards instead. */
-  amounts_end?: string;
   /** The rule's dated formula versions (`effective_to` inclusive) when the
    *  compiled artifact carries them: the engine applies the version whose
    *  window holds the period's start. Absent for single-formula rules. */

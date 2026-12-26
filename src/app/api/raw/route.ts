@@ -12,6 +12,7 @@ import { RAW_SYSTEM } from "@/lib/copy";
 import { finbotModel, REASONING_EFFORT } from "@/lib/model";
 import { chatTurns, pausedComparison } from "@/lib/paused-answer";
 import { enforceRateLimit } from "@/lib/rate-limit";
+import { forVisitor } from "@/lib/spanish";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -24,8 +25,9 @@ export async function POST(req: Request) {
   }
   const body = (await req.json()) as { messages: CoreMessage[] };
   const { messages } = body;
-  const reply = pausedComparison(chatTurns(messages));
-  if (reply) return Response.json({ text: reply, by: "axiom" });
+  const turns = chatTurns(messages);
+  const reply = pausedComparison(turns);
+  if (reply) return Response.json({ text: forVisitor(reply, turns), by: "axiom" });
   try {
     const r = await generateText({
       model: finbotModel(),

@@ -9,9 +9,10 @@ import { describe, expect, it } from "vitest";
 
 import { engineAvailable } from "../../scripts/snap-scenarios";
 import { getProgram } from "./catalog";
+import { SENTENCES } from "./child-tax-credit";
 import { computeProgram, type Facts } from "./request-builder";
-import { FAMILIES, partialStops, STOPS } from "./stopped-results";
-import { tools } from "./tools";
+import { DENIED, FAMILIES, partialStops } from "./stopped-results";
+import { createTools, tools } from "./tools";
 
 const hasEngine = engineAvailable();
 if (process.env.REQUIRE_ENGINE === "1" && !hasEngine) {
@@ -154,117 +155,96 @@ describe.skipIf(!hasEngine)("the child tax credit in a whole calculation for 202
   const dependent = { facts: { ctc_person_satisfies_dependency_rules: true, age: 40 }, relations: ["dependent_of_tax_unit"] };
   /** The IRS's standard deduction for 2026, for a single parent and a couple. */
   const deduction = { 3: 24150, 1: 32200 };
-  type Family = { status: 1 | 3; children?: number; dependents?: number; wages: number; taxable?: number };
-  const args = ({ status, children = 0, dependents = 0, wages, taxable }: Family) => ({
+  interface Family { status: 1 | 3; children?: number; dependents?: number; wages: number; taxable?: number; total?: number | string | null; more?: Facts }
+  const args = ({ status, children = 0, dependents = 0, wages, taxable, total, more }: Family) => ({
     program: "us-fiit", period: "2026",
     facts: {
-      filing_status: status, adjusted_gross_income: wages, employee_compensation_includible_in_gross_income: wages,
-      taxable_income: taxable ?? Math.max(0, wages - deduction[status]), taxpayer_includes_required_social_security_number_on_return: true,
+      filing_status: status, employee_compensation_includible_in_gross_income: wages, taxable_income: taxable ?? Math.max(0, wages - deduction[status]),
+      ...(total !== null && { adjusted_gross_income: total ?? wages }), taxpayer_includes_required_social_security_number_on_return: true, ...more,
     } as Facts,
     members: [...Array(children).fill(child), ...Array(dependents).fill(dependent)],
   });
-  const run = async (given: object) => (await tools.compute.execute!(given as never, { toolCallId: "t", messages: [] })) as Record<string, any>;
-  const { over } = STOPS.find((stop) => stop.over)!;
-  const reasons = (result: Record<string, any>) => (result.not_calculated ?? []).map((entry: { reason: string }) => entry.reason);
+  const run = async (given: object, set = tools) => (await set.compute.execute!(given as never, { toolCallId: "t", messages: [] })) as Record<string, any>;
+  const credit = (result: Record<string, any>) => values(result).ctc_after_advance_payments ?? null;
+  const { larger, noChild, special, total: asksTotal } = SENTENCES;
 
-  // The limits: $1,700 of the $2,200 per child is paid out, so $500 per child
-  // must come off the tax: 10 percent of $5,000 over the deduction.
-  it.each<[string, Family, number | null]>([
-    ["a single parent, one child, $15,000", { status: 3, children: 1, wages: 15000 }, null],
-    ["the same without earnings", { status: 3, children: 1, wages: 0 }, null],
+  // $1,700 of the $2,200 per child is paid out, so $500 per child must come off
+  // the tax: 10 percent of $5,000 over the deduction, and $100 for its table.
+  it.each<[string, Family, number | string]>([
+    ["a single parent, one child, $15,000", { status: 3, children: 1, wages: 15000 }, larger],
+    ["the same without earnings", { status: 3, children: 1, wages: 0 }, larger],
     ["the same with $60,000", { status: 3, children: 1, wages: 60000 }, 2200],
-    ["one child, a dollar below", { status: 3, children: 1, wages: 29149 }, null],
-    ["one child, at the limit", { status: 3, children: 1, wages: 29150 }, 2200],
-    ["one child, a dollar above", { status: 3, children: 1, wages: 29151 }, 2200],
-    ["two children, a dollar below", { status: 3, children: 2, wages: 34149 }, null],
-    ["two children, at the limit", { status: 3, children: 2, wages: 34150 }, 4400],
-    ["two children, a dollar above", { status: 3, children: 2, wages: 34151 }, 4400],
+    ["one child, a dollar below", { status: 3, children: 1, wages: 29249 }, larger],
+    ["one child, at the limit", { status: 3, children: 1, wages: 29250 }, 2200],
+    ["one child, a dollar above", { status: 3, children: 1, wages: 29251 }, 2200],
+    ["two children, a dollar below", { status: 3, children: 2, wages: 34249 }, larger],
+    ["two children, at the limit", { status: 3, children: 2, wages: 34250 }, 4400],
+    ["two children, a dollar above", { status: 3, children: 2, wages: 34251 }, 4400],
     ["the starter question's father of two", { status: 3, children: 2, wages: 40000 }, 4400],
-    ["a couple, one child, a dollar below", { status: 1, children: 1, wages: 37199 }, null],
-    ["a couple, one child, at the limit", { status: 1, children: 1, wages: 37200 }, 2200],
-    ["a couple, two children, a dollar below", { status: 1, children: 2, wages: 42199 }, null],
-    ["a couple, two children, at the limit", { status: 1, children: 2, wages: 42200 }, 4400],
-    // $800 of tax on other income leaves $1,400, and 15 percent of the
-    // earnings above $2,500 reach it at $11,833.33.
-    ["other income, a dollar too little earned", { status: 3, children: 1, wages: 11833, taxable: 8000 }, null],
-    ["other income, enough earned", { status: 3, children: 1, wages: 11834, taxable: 8000 }, 2200],
-    ["another dependent only, no tax", { status: 3, dependents: 1, wages: 15000 }, null],
+    ["a couple, one child, a dollar below", { status: 1, children: 1, wages: 37299 }, larger],
+    ["a couple, one child, at the limit", { status: 1, children: 1, wages: 37300 }, 2200],
+    ["a couple, two children, a dollar below", { status: 1, children: 2, wages: 42299 }, larger],
+    ["a couple, two children, at the limit", { status: 1, children: 2, wages: 42300 }, 4400],
+    ["another dependent only, no tax", { status: 3, dependents: 1, wages: 15000 }, noChild],
     ["another dependent only, enough tax", { status: 3, dependents: 1, wages: 40000 }, 500],
+    ["two children and another dependent, no tax", { status: 3, children: 2, dependents: 1, wages: 0 }, larger],
     ["a high earner in the phase-out", { status: 1, children: 2, wages: 420000 }, 3400],
-  ])("%s", async (_, family, credit) => {
+    ["a couple with $390,000", { status: 1, children: 2, wages: 390000 }, 4400],
+    ["the same without its total income", { status: 1, children: 2, wages: 390000, total: null }, asksTotal],
+    ["a couple with $600,000", { status: 1, children: 2, wages: 600000 }, 0],
+    ["the same with a blank for its total income", { status: 1, children: 2, wages: 600000, total: " " }, asksTotal],
+    ["the same with $0 for it", { status: 1, children: 2, wages: 600000, total: 0 }, asksTotal],
+    ["a couple with capital gains", { status: 1, children: 2, wages: 390000, taxable: 387800, total: null, more: { long_term_capital_gains: 30000 } }, special],
+    ["foreign interest and its credit", { status: 3, children: 1, wages: 0, taxable: 26025, total: null, more: { ordinary_foreign_tax_credit: 2769 } }, special],
+    ["foreign wages left out of the income", { status: 3, children: 1, wages: 29150, more: { ctc_foreign_earned_income_exclusion_adjustment: 4000 } }, special],
+    ["a saver's credit at the edge of the tax table", { status: 3, children: 1, wages: 30190, more: { savers_credit: 104 } }, special],
+    ["the same without that credit", { status: 3, children: 1, wages: 30190 }, 2200],
+  ])("%s", async (_, family, expected) => {
     const given = args(family);
     const result = await run(given);
-    const left = values(result);
-    expect(left.ctc_after_advance_payments ?? null).toBe(credit);
-    expect(reasons(result).includes(over!.sentence)).toBe(credit === null);
-    // Nothing else moves: the same call without the entry gives the same rest.
-    const at = STOPS.findIndex((stop) => stop.over);
-    const [entry] = STOPS.splice(at, 1);
-    try {
-      const { _ms, ...before } = await run(given);
-      const { _ms: ms, ...now } = result;
-      if (credit !== null) expect(now).toEqual(before);
-      else expect({ ...values(before), ctc_after_advance_payments: undefined }).toEqual({ ...left, ctc_after_advance_payments: undefined });
-      if (credit === null) expect(values(before).ctc_after_advance_payments).toBeGreaterThan(0);
-    } finally {
-      STOPS.splice(at, 0, entry);
-    }
+    expect(credit(result)).toBe(typeof expected === "number" ? expected : null);
+    if (typeof expected === "string") expect(result.child_tax_credit).toMatchObject({ sentence: expected });
+    // Nothing else moves: the program itself gives the same other results.
+    const plain = values(await computeProgram({ ...given, program: getProgram("us-fiit")! } as Parameters<typeof computeProgram>[0]));
+    for (const [name, value] of Object.entries(values(result))) expect(value, name).toBe(plain[name]);
+    if (typeof expected === "string") expect(plain.ctc_after_advance_payments).toBeGreaterThan(0);
+    // The most that these children could bring goes the same way.
+    const looked = (await tools.lookup_value.execute!({ ...given, output: "ctc_maximum_before_phaseout" } as never, { toolCallId: "t", messages: [] })) as Record<string, any>;
+    if (typeof expected === "string") expect(looked).not.toHaveProperty("value");
+    else expect(looked.value).toBeGreaterThan(0);
   }, 60_000);
 
   it("keeps the earned income credit beside it, and gives no part of the other", async () => {
     const result = await run(args({ status: 3, children: 1, wages: 15000 }));
     expect(values(result)).toEqual({ regular_tax_before_credits: 0, eitc: 4427 });
+    expect(result.child_tax_credit).toEqual({ check: 1, state: "stopped", sentence: larger, may_say: ["eitc", "regular_tax_before_credits"] });
     expect(JSON.stringify(result)).not.toMatch(/\b(1700|1,700|1875|1,875|2200|2,200)\b/);
   }, 60_000);
 
-  it("asks for the total income of a couple with $600,000 in wages, and not with $390,000", async () => {
-    const couple = (wages: number, total?: number) => {
-      const given = args({ status: 1, children: 2, wages });
-      const { adjusted_gross_income, ...facts } = given.facts;
-      return { ...given, facts: { ...facts, ...(total !== undefined && { adjusted_gross_income: total }) } };
-    };
-    const asked = await run(couple(600000));
-    expect(values(asked)).not.toHaveProperty("ctc_after_advance_payments");
-    expect(reasons(asked)).toContain(over!.highIncome.question);
-    for (const [given, amount] of [[couple(600000, 600000), 0], [couple(400000), 4400], [couple(390000), 4400]] as const) {
-      const result = await run(given);
-      expect(values(result)).toMatchObject({ ctc_after_advance_payments: amount });
-      expect(reasons(result)).toHaveLength(1);
-    }
-    // The limit is a couple's, and somebody else's is half of it.
-    const single = args({ status: 3, children: 1, wages: 200001 });
-    const { adjusted_gross_income, ...facts } = single.facts;
-    expect(reasons(await run({ ...single, facts }))).toContain(over!.highIncome.question);
+  it("asks for the taxable income where only the wages were given, and keeps the earned income credit", async () => {
+    const { taxable_income, ...facts } = args({ status: 3, children: 2, wages: 40000, total: null }).facts;
+    const result = await run({ ...args({ status: 3, children: 2, wages: 40000 }), facts });
+    expect(result.child_tax_credit).toMatchObject({ state: "asks", waits_for: ["taxable_income"], may_say: ["eitc"] });
+    expect(values(result).eitc).toBeCloseTo(3923.23, 2);
   }, 60_000);
 
-  it("asks for the taxable income where only the wages were given", async () => {
-    const { taxable_income, ...facts } = args({ status: 3, children: 2, wages: 40000 }).facts;
-    expect(taxable_income).toBe(15850);
-    const given = { ...args({ status: 3, children: 2, wages: 40000 }), facts };
-    expect(reasons(await run(given))).toContainEqual(expect.stringMatching(/^What is your taxable income/));
+  it("doesn't come back in the same answer without the credit that stopped it", async () => {
+    const family: Family = { status: 3, children: 1, wages: 30150 };
+    const chat = createTools(undefined, [{ role: "user", text: "How much is my child tax credit?" }]);
+    expect(credit(await run(args({ ...family, more: { cdcc: 200 } }), chat))).toBeNull();
+    expect(credit(await run(args(family), chat))).toBeNull();
+    expect(credit(await run(args(family), createTools(undefined, [{ role: "user", text: "How much is my child tax credit?" }])))).toBe(2200);
   }, 60_000);
 
-  it("the amounts of 2026 aren't given for 2027", async () => {
-    const { facts, members } = args({ status: 3, children: 2, wages: 40000 });
-    const lookup = async (program: string, output: string, more: object) =>
-      (await tools.lookup_value.execute!({ program, output, ...more } as never, { toolCallId: "t", messages: [] })) as Record<string, any>;
-    const cases: Array<[string, string, object, number]> = [
-      ["us-fiit", "ctc_maximum_before_phaseout", { facts, members }, 4400],
-      ["us-fiit", "eitc_maximum", { facts, members }, 7316],
-      ["us-fiit", "income_tax_bracket_2_threshold", { facts: { filing_status: 0 } }, 50400],
-      ["us-ak-tanf", "ak_atap_maximum_payment", { facts: { assistance_unit_size: 3 } }, 923],
-    ];
-    for (const [program, output, more, amount] of cases) {
-      expect(await lookup(program, output, { ...more, period: "2026" }), output).toMatchObject({ value: amount });
-      expect(await lookup(program, output, { ...more, period: "2027" }), output).toMatchObject({
-        kind: "result_stopped", error: "We don't have the 2027 amounts yet. I can calculate 2026.",
-      });
-    }
-    expect(await lookup("us-fiit", "income_tax_bracket_3_rate", { period: "2027" })).toMatchObject({ value: 0.22 });
-    expect(await lookup("us-fiit", "ctc_phaseout_threshold", { facts, members, period: "2027" })).toMatchObject({ value: 200000 });
+  it("gives neither credit once the visitor said that one was denied", async () => {
+    const father = args({ status: 3, children: 2, wages: 40000, more: { eitc_disallowance_period_applies: false } });
+    expect(values(await run(father, createTools(undefined, [{ role: "user", text: "What's my EITC?" }])))).toMatchObject({ ctc_after_advance_payments: 4400 });
+    const denied = await run(father, createTools(undefined, [{ role: "user", text: "The IRS denied my EITC two years ago. What's my EITC?" }]));
+    expect(values(denied)).toEqual({ regular_tax_before_credits: 1585 });
+    expect(denied.child_tax_credit).toMatchObject({ state: "stopped", sentence: DENIED.sentence });
   }, 60_000);
 
-  it("the refundable part, the old limits and years before 2025 aren't given by name", async () => {
+  it("the refundable part, the old limits and other years aren't given by name", async () => {
     const { facts, members } = args({ status: 3, children: 1, wages: 60000 });
     const lookup = async (output: string, at = "2026") =>
       (await tools.lookup_value.execute!({ program: "us-fiit", output, period: at, facts, members }, { toolCallId: "t", messages: [] })) as Record<string, any>;
@@ -273,6 +253,7 @@ describe.skipIf(!hasEngine)("the child tax credit in a whole calculation for 202
     expect(await lookup("ctc_phaseout_threshold")).toMatchObject({ value: 200000 });
     expect(await lookup("ctc_maximum_before_phaseout")).toMatchObject({ value: 2200 });
     expect(await lookup("ctc_maximum_before_phaseout", "2024")).toMatchObject({ kind: "result_stopped" });
+    for (const year of ["2025", "2027"]) expect(await lookup("ctc_after_advance_payments", year), year).toMatchObject({ error: expect.stringContaining("only for 2026 so far") });
     for (const slug of ["us-ca-snap", "us-ny-snap"]) {
       expect(await looked(slug, "statutory_household_resource_limit_base_amount")).toMatchObject({ kind: "look_up_instead" });
       expect(await looked(slug, "snap_asset_limit", { household_size: 1 })).toMatchObject({ value: 3000 });

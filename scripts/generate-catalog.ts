@@ -30,7 +30,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSy
 import path from "node:path";
 import YAML from "yaml";
 
-import { classifyAnnualParameter, groupAnnualUpdates, ruleEnds, type AnnualParameter } from "../src/lib/annual-updates";
+import { classifyAnnualParameter, groupAnnualUpdates, type AnnualParameter } from "../src/lib/annual-updates";
 import {
   type ArtifactLock,
   type ManifestProgram,
@@ -42,7 +42,7 @@ import {
 import { ASSUMED_MEMBER_SLOTS } from "../src/lib/assumed-slots";
 import type { CatalogAnnualUpdate } from "../src/lib/catalog";
 import { CATALOG_OVERLAY, GLOBAL_DEFAULT_OVERRIDES } from "../src/lib/catalog-overlay";
-import { STOPS } from "../src/lib/stopped-results";
+import { RULE_AMOUNTS } from "../src/lib/child-tax-credit";
 
 /** Global override keys that matched at least one slot across all programs. */
 const matchedGlobalOverrides = new Set<string>();
@@ -115,8 +115,6 @@ interface CatalogOutput {
   zero_unless?: string[];
   /** Earliest due date among annually reissued parameters this rule reaches. */
   annual_update_due?: string;
-  /** The first day on which an amount this rule reaches no longer holds. */
-  amounts_end?: string;
   /** The rule's dated formula versions (`effective_to` inclusive), when the
    *  compiled artifact carries any — the law the engine applies changes at
    *  each boundary. Absent for single-formula rules. */
@@ -1949,10 +1947,6 @@ function analyzeProgram(
   };
 
   // -- Outputs ---------------------------------------------------------------
-  // SNAP keeps its amounts past their year: its answer names the year.
-  const ends = manifestProgram.program_id === "snap"
-    ? new Map<string, string>()
-    : ruleEnds(rules, program.parameters as Parameters<typeof ruleEnds>[1], evaluationStart);
   const outputs: CatalogOutput[] = rules.map((rule) => {
     const output: CatalogOutput = {
       name: rule.name,
@@ -1982,8 +1976,6 @@ function analyzeProgram(
     }
     const due = annualUpdateDue(rule.name);
     if (due) output.annual_update_due = due;
-    const end = ends.get(rule.name);
-    if (end) output.amounts_end = end;
     const versions = (rule.versions ?? []).flatMap((v) =>
       v.effective_from ? [{ effective_from: v.effective_from, ...(v.effective_to && { effective_to: v.effective_to }) }] : []
     );
@@ -2052,9 +2044,7 @@ async function main() {
   }
 
   const corpusPaths = collectCorpusPaths(corpusDir);
-  const amounts = Object.fromEntries(
-    STOPS.flatMap(({ over }) => (over ? [over.perChild, over.rate, over.above] : [])).map((id) => [id, ruleAmount(corpusDir, id)])
-  );
+  const amounts = Object.fromEntries(RULE_AMOUNTS.map((id) => [id, ruleAmount(corpusDir, id)]));
 
   const catalog = {
     release_tag: lock.release_tag,

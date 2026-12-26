@@ -9,7 +9,7 @@ import { annualUpdateNoticesAt, periodStartDate } from "./annual-updates";
 import { slotDefaultAt, type CatalogProgram } from "./catalog";
 import { programDisclosures } from "./catalog-overlay";
 import { defaultPeriodFor, memberCountSlotNames, synthesizesMembers } from "./request-builder";
-import { notCalculated, partialStops, pastYear, publishedResults, withPastYear } from "./stopped-results";
+import { notCalculated, partialStops, publishedResults } from "./stopped-results";
 
 /** Compact one-token slot description:
  *  `name:dtype`, `=default` when non-zero/false, `{1=joint,2=separate}` for
@@ -70,7 +70,7 @@ export function describeProgramPayload(program: CatalogProgram, inputsSearch?: s
   const memberCountSlots = (program.inputs[program.primary_entity] ?? []).filter(synthesizesMembers).map((slot) => slot.name);
   // With no member entity, members[] sets the count inputs on any entity.
   const noMemberCountSlots = program.member_entity ? [] : memberCountSlotNames(program);
-  const stops = withPastYear(program, partialStops(program.slug), pastYear(program, periodStart));
+  const stops = partialStops(program.slug);
   return {
     slug: program.slug,
     display_name: program.display_name,

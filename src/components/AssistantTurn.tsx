@@ -1,6 +1,7 @@
 "use client";
 import type { ToolInvocation } from "ai";
 import { useState } from "react";
+import { withoutHeldCredit } from "@/lib/child-tax-credit";
 import type { ProgramCoverageStatuses } from "@/lib/coverage";
 
 import { ActivityTrail } from "./ActivityTrail";
@@ -28,7 +29,7 @@ export interface AssistantTurnProps {
 }
 
 export function AssistantTurn({
-  toolInvocations,
+  toolInvocations: calls,
   text,
   indentTools = false,
   fluid = false,
@@ -36,6 +37,7 @@ export function AssistantTurn({
   programCoverage = {},
 }: AssistantTurnProps) {
   const [expanded, setExpanded] = useState(false);
+  const toolInvocations = calls && withoutHeldCredit(calls);
   const hasTools = !!toolInvocations && toolInvocations.length > 0;
   const hasText = !!text && text.trim().length > 0;
   const seenNotes = new Set<string>();

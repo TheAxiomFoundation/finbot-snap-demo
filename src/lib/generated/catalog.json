@@ -14,6 +14,22 @@
   "us:statutes/26/24/h#ctc_refundable_phase_in_threshold_under_subsection_h": {
    "value": 2500,
    "from": "2018-01-01"
+  },
+  "us:policies/irs/rev-proc-2025-32/standard-deduction#unmarried_individual_standard_deduction_amount": {
+   "value": 16100,
+   "from": "2026-01-01"
+  },
+  "us:policies/irs/rev-proc-2025-32/standard-deduction#joint_or_surviving_spouse_standard_deduction_amount": {
+   "value": 32200,
+   "from": "2026-01-01"
+  },
+  "us:policies/irs/rev-proc-2025-32/standard-deduction#married_filing_separately_standard_deduction_amount": {
+   "value": 16100,
+   "from": "2026-01-01"
+  },
+  "us:policies/irs/rev-proc-2025-32/standard-deduction#head_of_household_standard_deduction_amount": {
+   "value": 24150,
+   "from": "2026-01-01"
   }
  },
  "programs": [
@@ -70,8 +86,7 @@
      "period": "Month",
      "source": "DPA ATAP Standards 2026, page 2, adult-included need standard table",
      "certified": true,
-     "acknowledged_incomplete": false,
-     "amounts_end": "2027-01-01"
+     "acknowledged_incomplete": false
     },
     {
      "name": "ak_atap_gross_income_limit_family_size_lookup",
@@ -95,8 +110,7 @@
      "period": "Month",
      "source": "DPA ATAP Standards 2026, page 2, adult-included 185% standard table",
      "certified": true,
-     "acknowledged_incomplete": false,
-     "amounts_end": "2027-01-01"
+     "acknowledged_incomplete": false
     },
     {
      "name": "ak_atap_maximum_payment_family_size_lookup",
@@ -120,8 +134,7 @@
      "period": "Month",
      "source": "DPA ATAP Standards 2026, page 2, adult-included max payment table",
      "certified": true,
-     "acknowledged_incomplete": false,
-     "amounts_end": "2027-01-01"
+     "acknowledged_incomplete": false
     },
     {
      "name": "ak_atap_resources_eligible",
@@ -206,8 +219,7 @@
      "period": "Month",
      "source": "us-ak/regulation/aac/title-7/chapter-45/7 AAC 45.470(a)",
      "certified": false,
-     "acknowledged_incomplete": false,
-     "amounts_end": "2027-01-01"
+     "acknowledged_incomplete": false
     },
     {
      "name": "ak_atap_gross_income_eligible",
@@ -219,8 +231,7 @@
      "period": "Month",
      "source": "us-ak/regulation/aac/title-7/chapter-45/7 AAC 45.470(c)",
      "certified": false,
-     "acknowledged_incomplete": false,
-     "amounts_end": "2027-01-01"
+     "acknowledged_incomplete": false
     },
     {
      "name": "atap_payment_calculation_required_after_income_eligibility",
@@ -239,8 +250,7 @@
        "value": true
       }
      ],
-     "requires_partial": true,
-     "amounts_end": "2027-01-01"
+     "requires_partial": true
     },
     {
      "name": "atap_income_excess_requires_denial_suspension_or_termination_under_gross_income_rule",
@@ -252,8 +262,7 @@
      "period": "Month",
      "source": "us-ak/regulation/aac/title-7/chapter-45/7 AAC 45.470(d)",
      "certified": false,
-     "acknowledged_incomplete": false,
-     "amounts_end": "2027-01-01"
+     "acknowledged_incomplete": false
     },
     {
      "name": "countable_income_under_7_aac_45_470_b",
@@ -284,8 +293,7 @@
        "value": true
       }
      ],
-     "requires_partial": true,
-     "amounts_end": "2027-01-01"
+     "requires_partial": true
     },
     {
      "name": "ak_atap_eligible",
@@ -304,8 +312,7 @@
        "value": true
       }
      ],
-     "requires_partial": true,
-     "amounts_end": "2027-01-01"
+     "requires_partial": true
     },
     {
      "name": "atap_income_excess_requires_denial_suspension_or_termination",
@@ -317,8 +324,7 @@
      "period": "Month",
      "source": "us-ak/regulation/aac/title-7/chapter-45/7 AAC 45.470(d)",
      "certified": false,
-     "acknowledged_incomplete": false,
-     "amounts_end": "2027-01-01"
+     "acknowledged_incomplete": false
     },
     {
      "name": "ak_atap_childcare_deduction",
@@ -342,8 +348,7 @@
      "period": "Month",
      "source": "us-ak/regulation/aac/title-7/chapter-45/7 AAC 45.525(a)",
      "certified": true,
-     "acknowledged_incomplete": true,
-     "amounts_end": "2027-01-01"
+     "acknowledged_incomplete": true
     }
    ],
    "inputs": {
@@ -71645,8 +71650,7 @@
      "period": "Year",
      "source": "Rev. Proc. 2025-32 section 4.03",
      "certified": false,
-     "acknowledged_incomplete": false,
-     "amounts_end": "2027-01-01"
+     "acknowledged_incomplete": false
     },
     {
      "name": "capital_gains_fifteen_percent_threshold",
@@ -71658,8 +71662,7 @@
      "period": "Year",
      "source": "Rev. Proc. 2025-32 section 4.03",
      "certified": false,
-     "acknowledged_incomplete": false,
-     "amounts_end": "2027-01-01"
+     "acknowledged_incomplete": false
     },
     {
      "name": "net_capital_gain",
@@ -71695,8 +71698,7 @@
      "period": "Year",
      "source": "26 USC 1(h)(1)(A), 1(j)(5)(A)",
      "certified": false,
-     "acknowledged_incomplete": false,
-     "amounts_end": "2027-01-01"
+     "acknowledged_incomplete": false
     },
     {
      "name": "adjusted_net_capital_gain_limited",
@@ -71720,8 +71722,7 @@
      "period": "Year",
      "source": "26 USC 1(h)(1)(A)",
      "certified": false,
-     "acknowledged_incomplete": false,
-     "amounts_end": "2027-01-01"
+     "acknowledged_incomplete": false
     },
     {
      "name": "income_less_adjusted_net_capital_gain",
@@ -71745,8 +71746,7 @@
      "period": "Year",
      "source": "26 USC 1(h)(1)(B), 1(j)(5)(A)",
      "certified": false,
-     "acknowledged_incomplete": false,
-     "amounts_end": "2027-01-01"
+     "acknowledged_incomplete": false
     },
     {
      "name": "capital_gains_in_fifteen_percent_bracket",
@@ -71758,8 +71758,7 @@
      "period": "Year",
      "source": "26 USC 1(h)(1)(C), 1(j)(5)(A)",
      "certified": false,
-     "acknowledged_incomplete": false,
-     "amounts_end": "2027-01-01"
+     "acknowledged_incomplete": false
     },
     {
      "name": "capital_gains_in_twenty_percent_bracket",
@@ -71771,8 +71770,7 @@
      "period": "Year",
      "source": "26 USC 1(h)(1)(D)",
      "certified": false,
-     "acknowledged_incomplete": false,
-     "amounts_end": "2027-01-01"
+     "acknowledged_incomplete": false
     },
     {
      "name": "main_capital_gains_tax",
@@ -71784,8 +71782,7 @@
      "period": "Year",
      "source": "26 USC 1(h)(1)(B)-(D)",
      "certified": false,
-     "acknowledged_incomplete": false,
-     "amounts_end": "2027-01-01"
+     "acknowledged_incomplete": false
     },
     {
      "name": "taxable_unrecaptured_section_1250_gain",
@@ -71797,8 +71794,7 @@
      "period": "Year",
      "source": "26 USC 1(h)(1)(E)",
      "certified": false,
-     "acknowledged_incomplete": false,
-     "amounts_end": "2027-01-01"
+     "acknowledged_incomplete": false
     },
     {
      "name": "unrecaptured_section_1250_gain_tax",
@@ -71810,8 +71806,7 @@
      "period": "Year",
      "source": "26 USC 1(h)(1)(E)",
      "certified": false,
-     "acknowledged_incomplete": false,
-     "amounts_end": "2027-01-01"
+     "acknowledged_incomplete": false
     },
     {
      "name": "capital_gains_28_percent_rate_gain_tax",
@@ -71823,8 +71818,7 @@
      "period": "Year",
      "source": "26 USC 1(h)(1)(F), 1(h)(4)",
      "certified": false,
-     "acknowledged_incomplete": false,
-     "amounts_end": "2027-01-01"
+     "acknowledged_incomplete": false
     },
     {
      "name": "capital_gains_tax",
@@ -71836,8 +71830,7 @@
      "period": "Year",
      "source": "26 USC 1(h)(1)",
      "certified": false,
-     "acknowledged_incomplete": false,
-     "amounts_end": "2027-01-01"
+     "acknowledged_incomplete": false
     },
     {
      "name": "income_tax_bracket_1_threshold",
@@ -71849,8 +71842,7 @@
      "period": "Year",
      "source": "Rev. Proc. 2025-32 section 4.01",
      "certified": false,
-     "acknowledged_incomplete": false,
-     "amounts_end": "2027-01-01"
+     "acknowledged_incomplete": false
     },
     {
      "name": "income_tax_bracket_2_threshold",
@@ -71862,8 +71854,7 @@
      "period": "Year",
      "source": "Rev. Proc. 2025-32 section 4.01",
      "certified": false,
-     "acknowledged_incomplete": false,
-     "amounts_end": "2027-01-01"
+     "acknowledged_incomplete": false
     },
     {
      "name": "income_tax_bracket_3_threshold",
@@ -71875,8 +71866,7 @@
      "period": "Year",
      "source": "Rev. Proc. 2025-32 section 4.01",
      "certified": false,
-     "acknowledged_incomplete": false,
-     "amounts_end": "2027-01-01"
+     "acknowledged_incomplete": false
     },
     {
      "name": "income_tax_bracket_4_threshold",
@@ -71888,8 +71878,7 @@
      "period": "Year",
      "source": "Rev. Proc. 2025-32 section 4.01",
      "certified": false,
-     "acknowledged_incomplete": false,
-     "amounts_end": "2027-01-01"
+     "acknowledged_incomplete": false
     },
     {
      "name": "income_tax_bracket_5_threshold",
@@ -71901,8 +71890,7 @@
      "period": "Year",
      "source": "Rev. Proc. 2025-32 section 4.01",
      "certified": false,
-     "acknowledged_incomplete": false,
-     "amounts_end": "2027-01-01"
+     "acknowledged_incomplete": false
     },
     {
      "name": "income_tax_bracket_6_threshold",
@@ -71914,8 +71902,7 @@
      "period": "Year",
      "source": "Rev. Proc. 2025-32 section 4.01",
      "certified": false,
-     "acknowledged_incomplete": false,
-     "amounts_end": "2027-01-01"
+     "acknowledged_incomplete": false
     },
     {
      "name": "income_tax_bracket_1_rate",
@@ -72011,8 +71998,7 @@
      "period": "Year",
      "source": "26 USC 1(h)(1)(A), 1(j)(2)-(3)",
      "certified": false,
-     "acknowledged_incomplete": false,
-     "amounts_end": "2027-01-01"
+     "acknowledged_incomplete": false
     },
     {
      "name": "income_tax_main_rates",
@@ -72024,8 +72010,7 @@
      "period": "Year",
      "source": "26 USC 1(h)(1)(A), 1(j)(2)-(3)",
      "certified": false,
-     "acknowledged_incomplete": false,
-     "amounts_end": "2027-01-01"
+     "acknowledged_incomplete": false
     },
     {
      "name": "regular_tax_before_credits",
@@ -72037,8 +72022,7 @@
      "period": "Year",
      "source": "26 USC 1(h), 1(j), and 55(c)",
      "certified": true,
-     "acknowledged_incomplete": true,
-     "amounts_end": "2027-01-01"
+     "acknowledged_incomplete": true
     },
     {
      "name": "ctc_child_ssn_requirement_satisfied_under_subsection_h",
@@ -72184,8 +72168,7 @@
      "period": "Year",
      "source": "26 USC 24(h)(2), 24(h)(4)",
      "certified": false,
-     "acknowledged_incomplete": false,
-     "amounts_end": "2027-01-01"
+     "acknowledged_incomplete": false
     },
     {
      "name": "ctc_refundable_maximum_under_subsection_h",
@@ -72374,8 +72357,7 @@
      "period": "Year",
      "source": "26 USC 24(a), 24(h)(2), 24(h)(4)",
      "certified": false,
-     "acknowledged_incomplete": false,
-     "amounts_end": "2027-01-01"
+     "acknowledged_incomplete": false
     },
     {
      "name": "ctc_phaseout_amount",
@@ -72404,8 +72386,7 @@
       "ctc_taxpayer_identification_requirement_satisfied",
       "ctc_full_taxable_year_requirement_satisfied",
       "ctc_prior_claim_restriction_satisfied"
-     ],
-     "amounts_end": "2027-01-01"
+     ]
     },
     {
      "name": "ctc_after_advance_payments",
@@ -72417,8 +72398,7 @@
      "period": "Year",
      "source": "26 USC 24(j)(1)",
      "certified": true,
-     "acknowledged_incomplete": true,
-     "amounts_end": "2027-01-01"
+     "acknowledged_incomplete": true
     },
     {
      "name": "income_tax_non_refundable_credits",
@@ -72442,8 +72422,7 @@
      "period": "Year",
      "source": "26 USC 26(a)",
      "certified": false,
-     "acknowledged_incomplete": false,
-     "amounts_end": "2027-01-01"
+     "acknowledged_incomplete": false
     },
     {
      "name": "income_tax_capped_non_refundable_credits",
@@ -72455,8 +72434,7 @@
      "period": "Year",
      "source": "26 USC 26(a)",
      "certified": false,
-     "acknowledged_incomplete": false,
-     "amounts_end": "2027-01-01"
+     "acknowledged_incomplete": false
     },
     {
      "name": "income_tax_before_refundable_credits",
@@ -72468,8 +72446,7 @@
      "period": "Year",
      "source": "26 USC 26(a), 26 USC 1411, and other federal income-tax additions",
      "certified": true,
-     "acknowledged_incomplete": true,
-     "amounts_end": "2027-01-01"
+     "acknowledged_incomplete": true
     },
     {
      "name": "amount_excluded_from_gross_income_by_reason_of_section_112",
@@ -73641,8 +73618,7 @@
      "period": "Year",
      "source": "26 USC 32(b)(2), 32(j)",
      "certified": false,
-     "acknowledged_incomplete": false,
-     "amounts_end": "2027-01-01"
+     "acknowledged_incomplete": false
     },
     {
      "name": "eitc_maximum",
@@ -73654,8 +73630,7 @@
      "period": "Year",
      "source": "26 USC 32(a)(2)(A), 32(b)(1), 32(b)(2)",
      "certified": false,
-     "acknowledged_incomplete": false,
-     "amounts_end": "2027-01-01"
+     "acknowledged_incomplete": false
     },
     {
      "name": "eitc_phase_out_start",
@@ -73667,8 +73642,7 @@
      "period": "Year",
      "source": "26 USC 32(b)(2), 32(j)",
      "certified": false,
-     "acknowledged_incomplete": false,
-     "amounts_end": "2027-01-01"
+     "acknowledged_incomplete": false
     },
     {
      "name": "eitc_phase_out_income",
@@ -73692,8 +73666,7 @@
      "period": "Year",
      "source": "26 USC 32(a)(1)",
      "certified": false,
-     "acknowledged_incomplete": false,
-     "amounts_end": "2027-01-01"
+     "acknowledged_incomplete": false
     },
     {
      "name": "eitc_reduction",
@@ -73705,8 +73678,7 @@
      "period": "Year",
      "source": "26 USC 32(a)(2)(B)",
      "certified": false,
-     "acknowledged_incomplete": false,
-     "amounts_end": "2027-01-01"
+     "acknowledged_incomplete": false
     },
     {
      "name": "eitc_before_eligibility",
@@ -73718,8 +73690,7 @@
      "period": "Year",
      "source": "26 USC 32(a)",
      "certified": false,
-     "acknowledged_incomplete": false,
-     "amounts_end": "2027-01-01"
+     "acknowledged_incomplete": false
     },
     {
      "name": "eitc_childless_age_eligible",
@@ -73875,8 +73846,7 @@
        "op": "lte",
        "value": 12200
       }
-     ],
-     "amounts_end": "2027-01-01"
+     ]
     },
     {
      "name": "eitc_allowed",
@@ -73963,8 +73933,7 @@
        ]
       }
      ],
-     "requires_partial": true,
-     "amounts_end": "2027-01-01"
+     "requires_partial": true
     },
     {
      "name": "eitc",
@@ -73979,8 +73948,7 @@
      "acknowledged_incomplete": true,
      "zero_unless": [
       "eitc_allowed"
-     ],
-     "amounts_end": "2027-01-01"
+     ]
     },
     {
      "name": "amt_exemption_base_amount",
@@ -73992,8 +73960,7 @@
      "period": "Year",
      "source": "Rev. Proc. 2025-32 section 3.10",
      "certified": false,
-     "acknowledged_incomplete": false,
-     "amounts_end": "2027-01-01"
+     "acknowledged_incomplete": false
     },
     {
      "name": "amt_twenty_eight_percent_threshold",
@@ -74005,8 +73972,7 @@
      "period": "Year",
      "source": "Rev. Proc. 2025-32 section 3.10",
      "certified": false,
-     "acknowledged_incomplete": false,
-     "amounts_end": "2027-01-01"
+     "acknowledged_incomplete": false
     },
     {
      "name": "amt_exemption_phaseout_start",
@@ -74018,8 +73984,7 @@
      "period": "Year",
      "source": "Rev. Proc. 2025-32 section 3.10",
      "certified": false,
-     "acknowledged_incomplete": false,
-     "amounts_end": "2027-01-01"
+     "acknowledged_incomplete": false
     },
     {
      "name": "no_other_section_57_preference",
@@ -74059,7 +74024,6 @@
        "value": true
       }
      ],
-     "amounts_end": "2027-01-01",
      "versions": [
       {
        "effective_from": "2026-01-01",
@@ -74081,7 +74045,6 @@
      "zero_unless": [
       "no_other_section_57_preference"
      ],
-     "amounts_end": "2027-01-01",
      "versions": [
       {
        "effective_from": "2026-01-01",
@@ -74118,7 +74081,6 @@
        "value": true
       }
      ],
-     "amounts_end": "2027-01-01",
      "versions": [
       {
        "effective_from": "2026-01-01",
@@ -74140,7 +74102,6 @@
      "zero_unless": [
       "section_58_completed_loss_domain_is_satisfied"
      ],
-     "amounts_end": "2027-01-01",
      "versions": [
       {
        "effective_from": "2026-01-01",
@@ -74162,7 +74123,6 @@
      "zero_unless": [
       "section_58_completed_loss_domain_is_satisfied"
      ],
-     "amounts_end": "2027-01-01",
      "versions": [
       {
        "effective_from": "2026-01-01",
@@ -74208,7 +74168,6 @@
        "value": true
       }
      ],
-     "amounts_end": "2027-01-01",
      "versions": [
       {
        "effective_from": "2026-01-01",
@@ -74230,7 +74189,6 @@
      "zero_unless": [
       "section_59_completed_special_rule_domain_is_satisfied"
      ],
-     "amounts_end": "2027-01-01",
      "versions": [
       {
        "effective_from": "2026-01-01",
@@ -74252,7 +74210,6 @@
      "zero_unless": [
       "section_59_completed_special_rule_domain_is_satisfied"
      ],
-     "amounts_end": "2027-01-01",
      "versions": [
       {
        "effective_from": "2026-01-01",
@@ -74274,7 +74231,6 @@
      "zero_unless": [
       "section_59_completed_special_rule_domain_is_satisfied"
      ],
-     "amounts_end": "2027-01-01",
      "versions": [
       {
        "effective_from": "2026-01-01",
@@ -74296,7 +74252,6 @@
      "zero_unless": [
       "section_59_completed_special_rule_domain_is_satisfied"
      ],
-     "amounts_end": "2027-01-01",
      "versions": [
       {
        "effective_from": "2026-01-01",
@@ -74330,7 +74285,6 @@
      "negated_judgments": [
       "section_59_j_kiddie_exemption_limit_applies"
      ],
-     "amounts_end": "2027-01-01",
      "versions": [
       {
        "effective_from": "2026-01-01",
@@ -74352,7 +74306,6 @@
      "zero_unless": [
       "section_55_verified_domain_is_satisfied"
      ],
-     "amounts_end": "2027-01-01",
      "versions": [
       {
        "effective_from": "2026-01-01",
@@ -74374,7 +74327,6 @@
      "zero_unless": [
       "section_55_verified_domain_is_satisfied"
      ],
-     "amounts_end": "2027-01-01",
      "versions": [
       {
        "effective_from": "2026-01-01",
@@ -74396,7 +74348,6 @@
      "zero_unless": [
       "section_55_verified_domain_is_satisfied"
      ],
-     "amounts_end": "2027-01-01",
      "versions": [
       {
        "effective_from": "2026-01-01",
@@ -74418,7 +74369,6 @@
      "zero_unless": [
       "section_55_verified_domain_is_satisfied"
      ],
-     "amounts_end": "2027-01-01",
      "versions": [
       {
        "effective_from": "2026-01-01",
@@ -74440,7 +74390,6 @@
      "zero_unless": [
       "section_55_verified_domain_is_satisfied"
      ],
-     "amounts_end": "2027-01-01",
      "versions": [
       {
        "effective_from": "2026-01-01",
@@ -74462,7 +74411,6 @@
      "zero_unless": [
       "section_55_verified_domain_is_satisfied"
      ],
-     "amounts_end": "2027-01-01",
      "versions": [
       {
        "effective_from": "2026-01-01",
@@ -74484,7 +74432,6 @@
      "zero_unless": [
       "section_55_verified_domain_is_satisfied"
      ],
-     "amounts_end": "2027-01-01",
      "versions": [
       {
        "effective_from": "2026-01-01",
@@ -74506,7 +74453,6 @@
      "zero_unless": [
       "section_55_verified_domain_is_satisfied"
      ],
-     "amounts_end": "2027-01-01",
      "versions": [
       {
        "effective_from": "2026-01-01",
@@ -74528,7 +74474,6 @@
      "zero_unless": [
       "section_55_verified_domain_is_satisfied"
      ],
-     "amounts_end": "2027-01-01",
      "versions": [
       {
        "effective_from": "2026-01-01",
@@ -74550,7 +74495,6 @@
      "zero_unless": [
       "section_55_verified_domain_is_satisfied"
      ],
-     "amounts_end": "2027-01-01",
      "versions": [
       {
        "effective_from": "2026-01-01",
@@ -74572,7 +74516,6 @@
      "zero_unless": [
       "section_55_verified_domain_is_satisfied"
      ],
-     "amounts_end": "2027-01-01",
      "versions": [
       {
        "effective_from": "2026-01-01",
@@ -74594,7 +74537,6 @@
      "zero_unless": [
       "section_55_verified_domain_is_satisfied"
      ],
-     "amounts_end": "2027-01-01",
      "versions": [
       {
        "effective_from": "2026-01-01",
@@ -74616,7 +74558,6 @@
      "zero_unless": [
       "section_55_verified_domain_is_satisfied"
      ],
-     "amounts_end": "2027-01-01",
      "versions": [
       {
        "effective_from": "2026-01-01",
@@ -74638,7 +74579,6 @@
      "zero_unless": [
       "section_55_verified_domain_is_satisfied"
      ],
-     "amounts_end": "2027-01-01",
      "versions": [
       {
        "effective_from": "2026-01-01",
@@ -74660,7 +74600,6 @@
      "zero_unless": [
       "section_55_verified_domain_is_satisfied"
      ],
-     "amounts_end": "2027-01-01",
      "versions": [
       {
        "effective_from": "2026-01-01",
@@ -74682,7 +74621,6 @@
      "zero_unless": [
       "section_55_verified_domain_is_satisfied"
      ],
-     "amounts_end": "2027-01-01",
      "versions": [
       {
        "effective_from": "2026-01-01",
@@ -141716,8 +141654,7 @@
      "period": "Month",
      "source": "FIA IM 26-13 FIP schedule effective 2026-01-01, Allowable TCA Monthly Payment by Household Size",
      "certified": false,
-     "acknowledged_incomplete": false,
-     "amounts_end": "2027-01-01"
+     "acknowledged_incomplete": false
     },
     {
      "name": "md_tca_maximum_monthly_benefit",
@@ -141729,8 +141666,7 @@
      "period": "Month",
      "source": "axiom-programs/us-md/tca/fy-2026 maximum benefit bridge",
      "certified": true,
-     "acknowledged_incomplete": true,
-     "amounts_end": "2027-01-01"
+     "acknowledged_incomplete": true
     }
    ],
    "inputs": {
@@ -185629,7 +185565,6 @@
      "source": "Tax Law § 601, completed-return New York taxable income",
      "certified": true,
      "acknowledged_incomplete": false,
-     "amounts_end": "2027-01-01",
      "versions": [
       {
        "effective_from": "2026-01-01",
@@ -185648,7 +185583,6 @@
      "source": "Tax Law § 601(a)(1)(B)(vii), (b)(1)(B)(vii), and (c)(1)(B)(vii), complete 2026 main tax",
      "certified": true,
      "acknowledged_incomplete": true,
-     "amounts_end": "2027-01-01",
      "versions": [
       {
        "effective_from": "2026-01-01",
@@ -185667,7 +185601,6 @@
      "source": "Tax Law § 601(a)(1)(B)(vii), joint and surviving-spouse bracket selection",
      "certified": false,
      "acknowledged_incomplete": false,
-     "amounts_end": "2027-01-01",
      "versions": [
       {
        "effective_from": "2026-01-01",
@@ -185686,7 +185619,6 @@
      "source": "Tax Law § 601(b)(1)(B)(vii), head-of-household bracket selection",
      "certified": false,
      "acknowledged_incomplete": false,
-     "amounts_end": "2027-01-01",
      "versions": [
       {
        "effective_from": "2026-01-01",
@@ -185705,7 +185637,6 @@
      "source": "Tax Law § 601(c)(1)(B)(vii), single and married-separate bracket selection",
      "certified": false,
      "acknowledged_incomplete": false,
-     "amounts_end": "2027-01-01",
      "versions": [
       {
        "effective_from": "2026-01-01",

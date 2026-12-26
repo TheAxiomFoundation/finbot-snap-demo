@@ -11,10 +11,15 @@
 import { tool } from "ai";
 import { z } from "zod";
 
+import { amountYear } from "./amount-years";
 import { periodStartDate } from "./annual-updates";
 import { getCatalog, getProgram, searchOutputs, type CatalogProgram } from "./catalog";
 import { citationUrl, fetchCitation } from "./citations";
 import { programDisclosures } from "./catalog-overlay";
+import {
+  abroadIn, CHECK_OUTPUTS, checkCredit, CREDIT, CREDIT_OUTPUTS, creditTurn, deniedIn, EITC, isHeld, leftOutOf, otherMoneyIn, saysDenied, stoppedCredit, TAX, type CheckedCredit,
+  type HeldCredit,
+} from "./child-tax-credit";
 import { describeProgramPayload } from "./describe";
 import { EngineError } from "./engine";
 import { isPaused, pausedReply, pausedSnapOf } from "./paused-programs";
@@ -46,7 +51,7 @@ import { resultOf, takenAsGiven, type Given } from "./snap-given";
 import { ageContradiction, questionBefore, SNAP_TABLE_VALUES, type ChatTurn, type HouseholdQuestion } from "./snap-household";
 import { memberRefusal, memberRules, type MemberRefusal } from "./snap-members";
 import { undeterminedSnap } from "./snap-undetermined";
-import { activeStops, besideLookup, creditEntry, creditOverTax, familyAtZero, pastYear, publishedResults, withoutStopped, withPastYear, type Family, type Stop } from "./stopped-results";
+import { activeStops, besideLookup, DENIED, familyAtZero, publishedResults, withoutStopped, type Family, type Stop } from "./stopped-results";
 
 const FactsSchema = z
   .record(z.union([z.boolean(), z.number(), z.string()]))
@@ -101,10 +106,12 @@ function stoppedCall(slug: string, stops: readonly Stop[]): StoppedCall {
   };
 }
 
-/** In place of results whose amounts belong to an earlier year. */
-const pastYearCall = (slug: string, past: Stop): StoppedCall => ({
-  ...stoppedCall(slug, [past]),
-  hint: "Reply with the sentence in `error`, word for word. Give no amount for the year it names, not from memory either, and none of an earlier year for it. Calculate the earlier year only when the user asks for it.",
+/** In place of the results of a year whose amounts the rules don't hold yet. */
+const yearCall = (slug: string, sentence: string): StoppedCall => ({
+  error: sentence,
+  kind: "result_stopped",
+  program: slug,
+  hint: "Reply with the sentence in `error`, word for word. Give no amount for the year it names, not from memory either, and none of an earlier year for it.",
 });
 
 /** In place of an amount that the law has raised or replaced since. */
@@ -115,28 +122,18 @@ const lookInstead = ({ program, sentence, instead }: Stop) => ({
   hint: `Look up ${instead} in this program with the same facts, and give that. Never give the law's older amount.`,
 });
 
-/** In place of a credit that waits for an income nobody gave. */
-const incomeQuestion = ({ program, sentence, waitsFor = [] }: Stop) => ({
-  error: sentence,
-  kind: "family_facts_missing" as const,
-  program,
-  hint: `If the user already said this, state it (${waitsFor.join(", ")}; 0 for none) and call again. Otherwise ask it, word for word. Give no amount for the credit, not $0 either.`,
+/** In place of the child tax credit where the check doesn't pass it. */
+const heldCredit = (credit: HeldCredit) => ({
+  error: credit.sentence,
+  kind: credit.state === "asks" ? "family_facts_missing" as const : "result_stopped" as const,
+  program: TAX,
+  hint: credit.state === "asks"
+    ? `If the user already said this, state it (${credit.waits_for!.join(", ")}; 0 only where they said there is none), keep every other fact, and call again. Otherwise the app asks it: write no text of your own.`
+    : "The app writes the whole answer: write no text of your own, and don't calculate again without a fact the user gave.",
+  child_tax_credit: credit,
 });
 
 const startOf = ({ program, period }: BuildOptions) => periodStartDate(period?.trim() || defaultPeriodFor(program));
-
-/** The entry that takes the child tax credit out of these results, or null.
- *  Where it could be, a second calculation gives what decides on it: the
- *  children, the earnings and the limit for high incomes. */
-async function unpaidCredit(options: BuildOptions, stops: readonly Stop[], results: ShapedResult["outputs"]): Promise<Stop | null> {
-  const { program, facts, members } = options;
-  const larger = creditOverTax(program.slug, stops, facts, members, results, startOf(options));
-  if (!larger?.over) return null;
-  const { tax, children, phaseOut, earnings, highIncome } = larger.over;
-  const outputsOverride = [...larger.outputs!.filter((name) => !larger.over!.alongside.includes(name)), tax, children, phaseOut, earnings, highIncome.limit];
-  const { outputs } = await computeProgram({ ...options, extraOutputs: undefined, outputsOverride });
-  return creditOverTax(program.slug, stops, facts, members, outputs, startOf(options), getCatalog().amounts);
-}
 
 /** In place of an amount that came out at $0 because a fact about the family
  *  is missing. */
@@ -365,8 +362,11 @@ export interface ProvenanceAnnotation {
  *  route.ts forwards them to the client as stream annotations instead.
  *  `chat` is what the visitor and the app wrote so far: with it, no SNAP is
  *  calculated before the app has put its question (snap-household.ts). The
- *  route always gives it; scripts and tests of the calculation don't. */
-export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void, chat?: readonly ChatTurn[]) {
+ *  route always gives it; scripts and tests of the calculation don't.
+ *  `earlier` are the calls of the chat's earlier answers. */
+export function createTools(
+  onProvenance?: (event: ProvenanceAnnotation) => void, chat?: readonly ChatTurn[], earlier: ReadonlyArray<{ toolName: string; args: unknown }> = []
+) {
   /** Programs this answer was refused for because a member can't get SNAP. In a
    *  chat that holds for the rest of the answer: leaving the member out of the
    *  next call would bring the amount back. */
@@ -374,16 +374,52 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
   const noteBarred = (refusal: MemberRefusal) => {
     if (chat && refusal.kind === "member_cannot_get_snap") barredHere.set(refusal.program, refusal);
   };
+  /** The federal tax calls of the chat, this answer's included. */
+  const taxCalls = [...earlier];
+  const noteTax = ({ program, facts, members }: BuildOptions) => {
+    if (chat && program.slug === TAX) taxCalls.push({ toolName: "compute", args: { program: TAX, facts, members } });
+  };
   /** What stopped-results.ts takes out of a result with these facts. In a chat
    *  an entry holds for the rest of the answer: the next call would only have
-   *  to leave the family's income out. */
+   *  to leave the family's income out. A credit that was denied before holds
+   *  for the whole chat, also where only the visitor said so. */
   const stoppedHere = new Map<string, Set<Stop>>();
   const stopsFor = (options: BuildOptions): Stop[] => {
     const { program, facts, members } = options;
     const earlier = stoppedHere.get(program.slug) ?? new Set<Stop>();
-    const stops = activeStops(program.slug, facts, members, earlier, startOf(options));
+    const denied = chat && program.slug === TAX && (deniedIn(chat) || taxCalls.some(saysDenied)) ? [DENIED] : [];
+    const stops = activeStops(program.slug, facts, members, [...earlier, ...denied], startOf(options));
     if (chat) stoppedHere.set(program.slug, new Set([...earlier, ...stops.filter((stop) => stop.when && !stop.answersWithout)]));
     return stops;
+  };
+  const creditHere = creditTurn();
+  /** Whether the child tax credit among these results can be given; null where
+   *  there is none. A second calculation gives what the check reads: the first
+   *  one holds only what was asked for. */
+  const creditFor = async (options: BuildOptions, stops: readonly Stop[], shaped: ShapedResult): Promise<CheckedCredit | null> => {
+    const { program, facts, members } = options;
+    if (program.slug !== TAX) return null;
+    const found = shaped.outputs.filter((output) => CREDIT_OUTPUTS.includes(output.name));
+    // An entry that takes out one of the two credits stops the answer as well.
+    const stop = stops.find(({ outputs = [] }) => [CREDIT, EITC].some((name) => outputs.includes(name)) && shaped.outputs.some(({ name }) => outputs.includes(name)));
+    if (!stop && found.length === 0) return null;
+    let credit: CheckedCredit | null = null;
+    if (stop) credit = stoppedCredit(stop.sentence, stop === DENIED);
+    else if (found.some((output) => output.value !== 0)) {
+      const results = await computeProgram({ ...options, extraOutputs: undefined, outputsOverride: [...CHECK_OUTPUTS] }).then(
+        ({ outputs }) => outputs,
+        (err) => {
+          console.error("[finbot] child tax credit check failed:", err);
+          return null;
+        }
+      );
+      credit = checkCredit({
+        inputs: program.inputs, facts, members, start: periodStartDate(shaped.applied.period), results, amounts: getCatalog().amounts,
+        said: Boolean(chat && otherMoneyIn(chat)), abroad: Boolean(chat && abroadIn(chat)),
+        leftOut: chat ? leftOutOf(program.inputs, taxCalls, facts, members) : {},
+      });
+    }
+    return chat ? creditHere(credit, facts) : credit;
   };
   /** What a SNAP result took as given, for the line under the answer. */
   const given = (options: BuildOptions, name: string, value: unknown): { taken_as_given?: Given } =>
@@ -469,9 +505,10 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           .optional()
           .describe("Additional encoded output names to include in the same run (e.g. intermediate deductions for a breakdown)."),
       }),
-      execute: timed("compute", async ({ program: slug, period, facts, members, extra_outputs }) => {
+      execute: timed("compute", async ({ program: slug, period: requested, facts, members, extra_outputs }) => {
         const program = programOr404(slug);
         if (isErr(program)) return program;
+        const { period, past } = amountYear(program, requested, chat);
         try {
           // An unknown extra_outputs name must not fail the whole compute — the
           // main calculation is still valid, and failing it costs the model a
@@ -492,22 +529,25 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
             }
           });
           const options: BuildOptions = { program, period, facts, members, extraOutputs: validExtras };
-          const past = pastYear(program, startOf(options));
-          if (past && program.certified_outputs.every((name) => past.outputs!.includes(name))) return pastYearCall(program.slug, past);
+          noteTax(options);
+          if (past) return yearCall(program.slug, past);
           const refusal = beforeSnap(options, false, chat) ?? barredHere.get(program.slug);
           if (refusal) return refusal;
           const [full, barred, undetermined] = await Promise.all([computeProgram(options), memberRefusal(options), undeterminedSnap(options)]);
           if (barred) noteBarred(barred);
           const withheld = barred ?? undetermined;
           if (withheld) return withheld;
-          const stops = withPastYear(program, stopsFor(options), past);
+          const stops = stopsFor(options);
           if (program.certified_outputs.every((name) => stops.some((stop) => stop.outputs?.includes(name)))) return stoppedCall(program.slug, stops);
           const family = familyAtZero(program.slug, stops, facts, members, full.outputs);
           if (family && !family.answered) return familyQuestion(family);
-          const credit = await unpaidCredit(options, stops, full.outputs);
-          const { provenance, stamps, ...rest } = withoutStopped(program, full, credit ? [...stops, credit] : stops, family?.none);
+          const credit = await creditFor(options, stops, full);
+          const held: Stop[] = isHeld(credit) && !stops.some((stop) => stop.outputs?.includes(CREDIT))
+            ? [{ program: TAX, missing: [], outputs: CREDIT_OUTPUTS, sentence: credit.sentence, waitsFor: credit.waits_for }]
+            : [];
+          const { provenance, stamps, ...rest } = withoutStopped(program, full, [...stops, ...held], family?.none);
           const headline = rest.outputs.find((o) => o.name === program.primary_output) ?? rest.outputs.find((o) => o.published_output);
-          const result = { ...rest, ...given(options, headline?.name ?? program.primary_output, headline?.value) };
+          const result = { ...rest, ...(credit && { child_tax_credit: credit }), ...given(options, headline?.name ?? program.primary_output, headline?.value) };
           onProvenance?.({ type: "provenance", tool: "compute", program: program.slug, stamps, provenance });
           return extraErrors.length === 0
             ? result
@@ -538,9 +578,10 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
         facts: FactsSchema.optional(),
         members: MembersSchema.optional(),
       }),
-      execute: timed("lookup_value", async ({ program: slug, output, period, facts, members }) => {
+      execute: timed("lookup_value", async ({ program: slug, output, period: requested, facts, members }) => {
         const program = programOr404(slug);
         if (isErr(program)) return program;
+        const { period, past } = amountYear(program, requested, chat);
         try {
           const meta = resolveOutput(program, output);
           const paused = pausedSnapOf(program, meta);
@@ -548,12 +589,8 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           const old = activeStops(program.slug).find(({ outputs, instead }) => instead && outputs!.includes(meta.name));
           if (old) return lookInstead(old);
           const options: BuildOptions = { program, period, facts, members, outputsOverride: [meta.name] };
-          const past = pastYear(program, startOf(options));
-          if (past?.outputs!.includes(meta.name)) {
-            // What no year has says so itself.
-            const never = stopsFor(options).find(({ outputs }) => outputs!.includes(meta.name));
-            return never ? stoppedCall(program.slug, [never]) : pastYearCall(program.slug, past);
-          }
+          noteTax(options);
+          if (past) return yearCall(program.slug, past);
           const tableValue = SNAP_TABLE_VALUES.has(meta.name);
           const refusal = beforeSnap(options, tableValue, chat) ?? (tableValue ? undefined : barredHere.get(program.slug));
           if (refusal) return refusal;
@@ -566,10 +603,10 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           const withheld = barred ?? undetermined;
           if (withheld) return withheld;
           const stops = stopsFor(options);
+          const credit = await creditFor(options, stops, shaped);
+          if (isHeld(credit)) return heldCredit(credit);
           const stop = stops.find(({ outputs }) => outputs?.includes(meta.name));
           if (stop) return stoppedCall(program.slug, [stop]);
-          const credit = creditEntry(program.slug, meta.name) && (await unpaidCredit(options, stops, shaped.outputs));
-          if (credit) return credit.waitsFor ? incomeQuestion(credit) : stoppedCall(program.slug, [credit]);
           const family = familyAtZero(program.slug, stops, facts, members, shaped.outputs);
           if (family && !family.answered) return familyQuestion(family);
           onProvenance?.({
@@ -614,6 +651,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
             url: meta.id ? citationUrl(meta.id) : null,
             ...(amended && { amended_by: amended }),
             applied: shaped.applied,
+            ...(credit && { child_tax_credit: credit }),
             ...(!tableValue && given(options, meta.name, value?.value)),
           };
         } catch (err) {
