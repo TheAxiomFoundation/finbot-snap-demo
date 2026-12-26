@@ -307,9 +307,10 @@ export function answerStream<TOOLS extends ToolSet>(
       const reasons = [...leftOut].flatMap(([words, { program }]) => (program === TAX && !/child tax credit/.test(words) ? [words] : []));
       return [...shown((program) => program !== TAX), heldAnswer(outcomes, credit, sentence, reasons, asksForEitc(chat))].join("\n\n");
     };
-    /** The amounts that this answer's calculations give. */
+    /** The amounts that calculations give: this answer's, and earlier ones
+     *  without an amount for the credit. */
     const known = () =>
-      [...JSON.stringify(outcomes.filter(calculatedFor).map((outcome) => outcome.result)).matchAll(/\d+(\.\d+)?/g)].flatMap(([n]) => [Math.floor(+n), Math.round(+n)]);
+      [...JSON.stringify([...history.filter((outcome) => !holdsCredit(outcome)), ...outcomes].filter(calculatedFor).map((outcome) => outcome.result)).matchAll(/\d+(\.\d+)?/g)].flatMap(([n]) => [Math.floor(+n), Math.round(+n)]);
     /** Whether an earlier answer of the chat gave the child tax credit. */
     const checked = history.some((outcome) => creditIn(outcome.result)?.state === "shown");
     /** The visitor just said that a credit was denied, in a chat about taxes. */
@@ -326,7 +327,9 @@ export function answerStream<TOOLS extends ToolSet>(
       // own. Beside another program's result, only a line that names both.
       const other = outcomes.some((outcome) => calculatedFor(outcome) && fields(outcome.args).program !== TAX);
       const own = (text: string) => NAMES_CREDIT.test(text) && namesAmount(text, known());
-      if (credit === null && !checked && (other ? ready.split("\n") : [ready]).some(own)) return ownAnswer(null, askForAll());
+      // The app's own sentences name the credit, too.
+      const words = [...leftOut.values()].reduce((text, { reason }) => text.replaceAll(reason, ""), ready);
+      if (credit === null && !checked && (other ? words.split("\n") : [words]).some(own)) return ownAnswer(null, askForAll());
       return ready;
     };
     return new TransformStream<TextStreamPart<TOOLS>, TextStreamPart<TOOLS>>({

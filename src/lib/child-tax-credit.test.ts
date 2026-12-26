@@ -501,6 +501,13 @@ describe("the chat", () => {
     expect(await shown([most], "The most is $4,427.", { open })).toBe("The most is $4,427.");
     expect(await shown([most], "The most is $4,427, and your credit $2,200.", { open })).toContain(open);
     expect(namesAmount("$2,200.00", [2200])).toBe(false);
+    // An earlier answer's other amounts stay, and never the credit of an earlier family.
+    own = numbers({ children: 1, wages: 15000, eitc: 4427 });
+    const low = await compute(turn(), head(15000));
+    own = numbers({ children: 1, tax: 3948, wages: 60000 });
+    const history = [await compute(turn(), head(60000)), low];
+    expect(await shown([], "Your EITC was $4,427.", { open, history })).toBe("Your EITC was $4,427.");
+    expect(await shown([], "It was $2,200.", { open, history })).toBe(open);
   });
 });
 
@@ -558,6 +565,11 @@ describe("the model's own knowledge", () => {
     own = numbers({ children: 1, tax: 3948, wages: 60000 });
     const history = [await compute(turn(), head(60000))];
     expect(await shown([], "Your child tax credit was $2,200.", { history })).toBe("Your child tax credit was $2,200.");
+    // Somebody without children: the app's sentence names the credit, the model doesn't.
+    own = numbers({ children: 0, tax: 4000, wages: 60000 });
+    const single = [await compute(turn(), { filing_status: 0, [WAGES]: 60000, taxable_income: 43900 })];
+    const bracket = "Your regular tax is $4,000. The first $12,400 are taxed at 10%.";
+    expect(await shown(single, bracket)).toBe(`${bracket}\n\n${partialStops(TAX)[0].sentence}`);
     // Beside another program's result, only a line with both counts.
     const georgia: ToolOutcome = { toolName: "compute", args: { program: "us-ga-tanf" }, result: { program: "us-ga-tanf", outputs: [{ name: "ga_tanf_annual_benefit", value: 3360 }] } };
     const fine = "You get $3,360 a year, about $77 a week.\nThe child tax credit doesn't count.";
