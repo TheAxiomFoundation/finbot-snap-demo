@@ -34,8 +34,9 @@ vi.mock("./engine", async (importOriginal) => ({
   runCompiled: vi.fn(),
 }));
 
-/** The amount the stand-in gives for every rule. */
+/** The amount the stand-in gives for every rule, but for one that is $0. */
 let amount = "5";
+let zero: string | null = null;
 async function standIn(slug: string, request: ExecutionRequest): Promise<ExecutionResponse> {
   const judged = new Set(getProgram(slug)!.outputs.filter((o) => o.semantics === "judgment").map(queryKey));
   return {
@@ -47,7 +48,7 @@ async function standIn(slug: string, request: ExecutionRequest): Promise<Executi
         const name = key.split("#").pop()!;
         return [key, judged.has(key)
           ? { kind: "judgment", name, id: key, outcome: passing(name) ?? "not_holds" }
-          : { kind: "scalar", name, id: key, dtype: "decimal", value: { kind: "decimal", value: amount } }];
+          : { kind: "scalar", name, id: key, dtype: "decimal", value: { kind: "decimal", value: name === zero ? "0" : amount } }];
       })),
     })),
   };
@@ -93,6 +94,7 @@ beforeEach(() => {
   vi.mocked(runCompiled).mockReset();
   vi.mocked(runCompiled).mockImplementation(standIn);
   amount = "5";
+  zero = null;
   onProvenance.mockClear();
 });
 
@@ -304,6 +306,10 @@ describe("some results of a program", () => {
       expect(await call(tools.lookup_value, { program, output, facts: state(program, when!.given[0]) }), program).toMatchObject({ kind: "result_stopped" });
     }
     expect(partial.filter((stop) => stop.without && !stop.zeroAsks)).toEqual([]);
+    // Texas's grant after the needs test is always $0, and taken out anyway.
+    amount = "382";
+    zero = "tx_tanf";
+    expect(await call(tools.compute, { program: "us-tx-tanf" })).toMatchObject({ primary_output: "tanf_first_month_grant_amount", not_calculated: [{ outputs: ["tx_tanf"] }] });
   });
 
   it("the largest amount by family size says that nothing is said on whether a family qualifies", async () => {
