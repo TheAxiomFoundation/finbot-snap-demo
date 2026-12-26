@@ -90,10 +90,10 @@ export const chatTurns = (messages: readonly ChatMessage[]): ChatTurn[] =>
 function pausedResult(outcome: ToolOutcome): string | null {
   const program = calculatedFor(outcome);
   if (!program) return null;
-  if (isPaused(program.slug)) return program.slug;
+  // A food stamp rule in a cash program is SNAP, also where that one is stopped.
   const ref = fields(outcome.args).output;
   const output = program.outputs.find((o) => o.name === ref || (o.id !== null && o.id === ref));
-  return output ? pausedSnapOf(program, output) : null;
+  return (output && pausedSnapOf(program, output)) || (isPaused(program.slug) ? program.slug : null);
 }
 
 /** What stands in place of an earlier call's result: the reply for a paused
@@ -156,6 +156,20 @@ export function withoutPausedResults<M extends ChatMessage>(messages: readonly M
 }
 
 // -- The running answer ------------------------------------------------------
+
+const numbersIn = (text: string) => [...text.matchAll(/\d[\d,]*(?:\.\d+)?/g)].map(([n]) => Number(n.replace(/,/g, "")));
+/** The amounts of money in a line. */
+const amountsIn = (line: string) =>
+  [...line.matchAll(/\$\s?(\d[\d,]*(?:\.\d+)?)|\b(\d[\d,]*(?:\.\d+)?)\s?(?:dollars|usd|bucks)\b/gi)].map(([, before, after]) => Number((before ?? after).replace(/,/g, "")));
+
+/** Whether a line speaks of one of these paused programs: by its kind, or by
+ *  its State. */
+const speaksOf = (line: string, slugs: Iterable<string>) => [...slugs].some((slug) => {
+  const program = getProgram(slug);
+  const names = STATE_NAMES[program?.jurisdiction.slice(3) ?? ""] ?? [];
+  return ASKED.some(({ kinds, words }) => program && kinds.includes(program.program_id) && words.test(line)) ||
+    names.some((name) => new RegExp(`\\b${name}\\b`, "i").test(line));
+});
 
 /** What the tools return in place of a SNAP result for the other States
  *  (snap-household.ts, snap-members.ts, snap-undetermined.ts), and the question
@@ -224,6 +238,21 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
       if (snapPaused && given.length === 0) without(SNAP);
       // No other tool gave an amount, so none in the text has a source.
       if ([...paused].some((slug) => getProgram(slug)?.program_id !== "snap") && !outcomes.some(calculatedFor)) without(DOLLARS);
+      // Beside another program's result: no line with an amount of its own,
+      // one that no calculation gave and the visitor didn't write.
+      if (paused.size > 0 && outcomes.some(calculatedFor)) {
+        const results = numbersIn(JSON.stringify([...history, ...outcomes].filter(calculatedFor).map((outcome) => outcome.result)));
+        const sourced = new Set([
+          ...results.flatMap((n) => [n, n / 12, n * 12]), ...chat.filter((turn) => turn.role === "user").flatMap((turn) => numbersIn(turn.text)),
+        ].flatMap((n) => [Math.floor(n), Math.round(n)]));
+        text = text.split("\n").filter((line) => {
+          const amounts = amountsIn(line);
+          const about = speaksOf(line, paused);
+          if (amounts.length > 0 && amounts.every((n) => n === 0)) return !about && sourced.has(0);
+          const own = amounts.filter((n) => n !== 0 && !sourced.has(Math.round(n)));
+          return own.length === 0 || (own.length < amounts.length && !about);
+        }).join("\n");
+      }
       // The question is the whole reply, unless the answer calculated something.
       if (replies.length > paused.size && !outcomes.some(calculatedFor)) text = "";
       for (const reply of new Set(replies)) {

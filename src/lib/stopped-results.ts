@@ -180,7 +180,7 @@ export const STOPS: Stop[] = [
     under: ["regular_tax_before_credits"],
     sentence:
       "Axiom can't put together the final federal income tax yet: a step between the regular tax and the credits is missing. " +
-      "The regular tax, the child tax credit and the earned income credit are shown one by one. The IRS or a tax preparer can tell you the final amount.",
+      "Axiom can calculate the regular tax, the child tax credit and the earned income credit separately. The IRS or a tax preparer can tell you the final amount.",
   },
 
   // -- Some results of a program, where a fact is stated ---------------------

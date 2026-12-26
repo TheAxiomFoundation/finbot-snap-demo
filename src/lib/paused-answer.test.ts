@@ -85,6 +85,48 @@ describe("an answer in which a paused State's SNAP was refused", () => {
   });
 });
 
+describe("an answer in which a program was refused beside another one's result", () => {
+  const eitc = result("us-fiit", { program: "us-fiit", name: "eitc", value: 3923.23, applied: { facts_applied: { wages: 40000 } } }, "lookup_value");
+  const RIGHT = "Your EITC is $3,923, or about $327 a month, on wages of $40,000.";
+  /** The parts of a refused call, with the result that the tools give. */
+  const refused = async (toolName: "compute" | "lookup_value", args: { program: string } & Record<string, unknown>) => {
+    const tool = createTools()[toolName].execute as unknown as (args: object, options: object) => Promise<object>;
+    return result(args.program, await tool(args, {}), toolName, args);
+  };
+
+  it("gives no food stamps that Florida's cash program was asked for", async () => {
+    const output = "recurring_monthly_benefit_for_eligible_assistance_group";
+    const SNAP_REPLY = pausedReply("us-fl-snap");
+    const looked = await refused("lookup_value", { program: "us-fl-tca", output });
+    const computed = await refused("compute", { program: "us-fl-tca", extra_outputs: [output] });
+    for (const line of ["SNAP $198", "**Food stamps: $198 a month**", "| SNAP | $198 |", "- You would get $198.", "Florida: $198", "SNAP is $0."]) {
+      const says = [...eitc, text(`${RIGHT}\n${line}`), ...END];
+      expect(await shown([...looked, ...says], ["What do I get in Florida?"]), line).toBe(`${SNAP_REPLY}\n\n${RIGHT}`);
+      expect(await shown([...computed, ...says], ["What do I get in Florida?"]), line).toBe(`${SNAP_REPLY}\n\n${pausedReply("us-fl-tca")}\n\n${RIGHT}`);
+    }
+  });
+
+  it("gives no amount for any program that is stopped as a whole", async () => {
+    const states: Record<string, string> = {
+      "us-fl-tca": "Florida", "us-az-tanf": "Arizona", "us-ct-tanf": "Connecticut", "us-de-tanf": "Delaware", "us-ca-tanf": "California",
+      "us-in-tanf": "Indiana", "us-ks-tanf": "Kansas", "us-ny-tanf": "New York", "us-il-scretd": "Illinois",
+    };
+    for (const { program } of STOPS.filter((stop) => !stop.outputs)) {
+      const kind = program === "us-il-scretd" ? "Property tax deferral" : "Cash assistance";
+      for (const toolName of ["compute", "lookup_value"] as const) {
+        const call = await refused(toolName, { program, output: "x" });
+        for (const line of [`${kind}: $303 a month`, `${kind}: $0`, `In ${states[program]} you'd get $303.`, "- about 303 dollars", `EITC $3,923, ${kind.toLowerCase()} $303`]) {
+          expect(await shown([...call, ...eitc, text(`${RIGHT}\n${line}`), ...END], ["What do I get?"]), `${program} ${line}`).toBe(`${pausedReply(program)}\n\n${RIGHT}`);
+        }
+      }
+    }
+    // Another State's cash assistance stays, by the year and by the month.
+    const kansas = await refused("compute", { program: "us-ks-tanf" });
+    const say = "TANF in Georgia: $280 a month ($3,360 a year), with an income of $0.";
+    expect(await shown([...kansas, ...result("us-ga-tanf", TANF.result as object), text(say), ...END], ["TANF in Kansas or Georgia?"])).toBe(`${pausedReply("us-ks-tanf")}\n\n${say}`);
+  });
+});
+
 describe("the line under a SNAP amount", () => {
   const given = (amount: number, facts: string) => ({ taken_as_given: { result: `$${amount}`, facts } });
   const LINE = "This takes as given: A. If one of these is wrong, tell me.";
@@ -175,8 +217,7 @@ describe("the history of an open chat", () => {
       user("Florida, 3 people"),
       turn("$485 a month", "lookup_value", { program: "us-fl-tca", output }, { program: "us-fl-tca", name: output, value: 485 }),
     ]);
-    // The whole cash program is stopped, and its reply comes first.
-    expect(messages[1].content).toBe(pausedReply("us-fl-tca"));
+    expect(messages[1].content).toBe(pausedReply("us-fl-snap"));
   });
 
   it("keeps the results of the other States, however they were calculated", () => {
