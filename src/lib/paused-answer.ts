@@ -157,10 +157,56 @@ export function withoutPausedResults<M extends ChatMessage>(messages: readonly M
 
 // -- The running answer ------------------------------------------------------
 
-const numbersIn = (text: string) => [...text.matchAll(/\d[\d,]*(?:\.\d+)?/g)].map(([n]) => Number(n.replace(/,/g, "")));
-/** The amounts of money in a line. */
-const amountsIn = (line: string) =>
-  [...line.matchAll(/\$\s?(\d[\d,]*(?:\.\d+)?)|\b(\d[\d,]*(?:\.\d+)?)\s?(?:dollars|usd|bucks)\b/gi)].map(([, before, after]) => Number((before ?? after).replace(/,/g, "")));
+/** What the visitor reads once where a line was taken out. */
+export const AMOUNT_LEFT_OUT = "I left out an amount that Axiom didn't calculate.";
+
+const toNumber = (digits: string) => Number(digits.replace(/,/g, ""));
+const figuresIn = (text: string) => [...text.matchAll(/\d[\d,]*(?:\.\d+)?/g)].map(([n]) => toNumber(n));
+/** The amounts of money in a text. */
+const amountsIn = (text: string) =>
+  [...text.matchAll(/\$\s?(\d[\d,]*(?:\.\d+)?)|\b(\d[\d,]*(?:\.\d+)?)\s?(?:dollars|usd|bucks)\b/gi)].map(([, before, after]) => toNumber(before ?? after));
+/** The values in a tool's result, and the amounts in its texts. A number in a
+ *  legal id isn't one. */
+function valuesIn(value: unknown): number[] {
+  if (typeof value === "number") return [Math.abs(value)];
+  if (typeof value === "string") return /^-?\d[\d,]*(\.\d+)?$/.test(value) ? [toNumber(value.replace("-", ""))] : amountsIn(value);
+  return value && typeof value === "object" ? Object.values(value).flatMap(valuesIn) : [];
+}
+
+/** The main result of a calculation, under the name of its program and rule. */
+function mainResult({ args, result }: ToolOutcome): Array<[string, number]> {
+  const { name, value, outputs, primary_output } = fields(result);
+  const rule = String(name ?? primary_output);
+  const found = name === undefined ? list(outputs).find((output) => output.name === rule)?.value : value;
+  const amount = typeof found === "number" || typeof found === "string" ? Number(found) : NaN;
+  return amount > 0 ? [[`${fields(args).program} ${rule}`, amount]] : [];
+}
+
+/** The amounts that a line may name beside a paused program: calculated ones, by
+ *  the month and by the year, the sum of two main results, and what the visitor
+ *  wrote. A difference isn't among them: tax less credits would be the final
+ *  amount, which isn't given. */
+function sourcedAmounts(chat: readonly ChatTurn[], calls: readonly ToolOutcome[]): ReadonlySet<number> {
+  const results = calls.filter(calculatedFor);
+  const main = results.flatMap(mainResult);
+  const sums = main.flatMap(([rule, a], i) => main.slice(i + 1).flatMap(([other, b]) => (rule === other ? [] : [a + b])));
+  const calculated = [...results.flatMap(({ result }) => valuesIn(result)), ...sums].flatMap((n) => [n, n / 12, n * 12]);
+  const written = chat.filter((turn) => turn.role === "user").flatMap((turn) => figuresIn(turn.text));
+  return new Set([...calculated, ...written].flatMap((n) => [Math.floor(n), Math.round(n)]));
+}
+
+/** The amounts in the legal texts of an answer. The rules of a paused program
+ *  and the law of its State aren't among them. */
+function legalAmounts(calls: readonly ToolOutcome[], paused: Iterable<string>): ReadonlySet<number> {
+  const programs = [...paused].flatMap((slug) => getProgram(slug) ?? []);
+  const holds = (id: string) => programs.some(({ jurisdiction, outputs }) =>
+    id.split(":")[0] === jurisdiction || outputs.some((output) => {
+      const rule = output.id?.split("#")[0];
+      return rule !== undefined && (rule === id || rule.startsWith(`${id}/`) || id.startsWith(`${rule}/`));
+    }));
+  return new Set(calls.flatMap(({ toolName, args, result }) =>
+    toolName !== "fetch_citation" || holds(String(fields(args).legal_id).split("#")[0]) ? [] : valuesIn(result).flatMap((n) => [Math.floor(n), Math.round(n)])));
+}
 
 /** Whether a line speaks of one of these paused programs: by its kind, or by
  *  its State. */
@@ -203,6 +249,8 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
     const given: Given[] = [];
     let held = "";
     let sent = "";
+    /** Whether a line with an amount of the model's own was taken out. */
+    let omitted = false;
     const note = (outcome: ToolOutcome) => {
       outcomes.push(outcome);
       for (const slug of refusedIn(outcome)) paused.add(slug);
@@ -241,17 +289,18 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
       // Beside another program's result: no line with an amount of its own,
       // one that no calculation gave and the visitor didn't write.
       if (paused.size > 0 && outcomes.some(calculatedFor)) {
-        const results = numbersIn(JSON.stringify([...history, ...outcomes].filter(calculatedFor).map((outcome) => outcome.result)));
-        const sourced = new Set([
-          ...results.flatMap((n) => [n, n / 12, n * 12]), ...chat.filter((turn) => turn.role === "user").flatMap((turn) => numbersIn(turn.text)),
-        ].flatMap((n) => [Math.floor(n), Math.round(n)]));
-        text = text.split("\n").filter((line) => {
+        const calls = [...history, ...outcomes];
+        const [sourced, legal] = [sourcedAmounts(chat, calls), legalAmounts(calls, paused)];
+        const lines = text.split("\n");
+        const kept = lines.filter((line) => {
           const amounts = amountsIn(line);
           const about = speaksOf(line, paused);
           if (amounts.length > 0 && amounts.every((n) => n === 0)) return !about && sourced.has(0);
-          const own = amounts.filter((n) => n !== 0 && !sourced.has(Math.round(n)));
+          const own = amounts.filter((n) => n !== 0 && !sourced.has(Math.round(n)) && (about || !legal.has(Math.round(n))));
           return own.length === 0 || (own.length < amounts.length && !about);
-        }).join("\n");
+        });
+        if (kept.length < lines.length) omitted = true;
+        text = kept.join("\n");
       }
       // The question is the whole reply, unless the answer calculated something.
       if (replies.length > paused.size && !outcomes.some(calculatedFor)) text = "";
@@ -262,6 +311,7 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
       if (atEnd && (sent + text).trim()) {
         for (const reason of leftOut) if (!(sent + text).includes(reason)) text = [text.trimEnd(), reason].filter(Boolean).join("\n\n");
       }
+      if (atEnd && omitted && !(sent + text).includes(AMOUNT_LEFT_OUT)) text = [text.trimEnd(), AMOUNT_LEFT_OUT].filter(Boolean).join("\n\n");
       if (atEnd && given.length > 0 && (sent + text).trim()) text = `${text.trimEnd()}\n\n${givenLines(given)}`;
       if (text.trim() === "") return "";
       if (sent && !/\s$/.test(sent) && !/^\s/.test(text)) text = `\n\n${text}`;
