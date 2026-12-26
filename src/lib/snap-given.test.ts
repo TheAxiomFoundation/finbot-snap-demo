@@ -30,9 +30,11 @@ const NOTHING = "earnings, other income, rent or mortgage, savings, child care, 
 
 describe("what a SNAP result took as given", () => {
   it("names every default when the model sent nothing", () => {
-    expect(line("us-ca-snap")).toBe(`you live in California, 1 person, no heating or cooling paid separately, ${PEOPLE}, no ${NOTHING}`);
-    expect(line("us-co-snap")).toBe(`you live in Colorado, 1 person, no heating or cooling paid separately, ${PEOPLE}, no ${NOTHING}`);
-    expect(line("us-ny-snap")).toBe(`you live in New York City, 1 person, no heating or cooling paid separately, ${PEOPLE}, no ${NOTHING}`);
+    expect(line("us-ca-snap")).toBe(`you live in California, 1 person, no heating or cooling paid separately, ${PEOPLE}, no ${NOTHING}, the work rules are met`);
+    expect(line("us-co-snap")).toBe(`you live in Colorado, 1 person, no heating or cooling paid separately, ${PEOPLE}, no ${NOTHING}, the work rules are met`);
+    expect(line("us-ny-snap")).toBe(
+      `you live in New York City, 1 person, no heating or cooling paid separately, ${PEOPLE}, no ${NOTHING}, the work rules are met, nobody gets cash assistance or SSI`
+    );
   });
 
   it("names each fact with its value once it is sent", () => {
@@ -48,7 +50,7 @@ describe("what a SNAP result took as given", () => {
       snap_allowable_monthly_child_support_payments: 100, snap_total_medical_expenses: 50, household_has_heating_and_cooling_costs_separate_from_rent_or_mortgage: true,
     })).toBe(
       "you live in California, 1 person, $300 a month in other income, $200 a month in child care, $100 a month in child support paid, " +
-      `$50 a month in medical costs, heating or cooling paid separately, ${PEOPLE}, no earnings, rent or mortgage or savings`
+      `$50 a month in medical costs, heating or cooling paid separately, ${PEOPLE}, no earnings, rent or mortgage or savings, the work rules are met`
     );
   });
 
@@ -74,6 +76,33 @@ describe("what a SNAP result took as given", () => {
       expect(line(slug, {}, [{}, { member_refused_or_failed_to_provide_or_apply_for_ssn: true }])).toContain("1 person has no Social Security number");
       expect(line(slug, {}, [{}, { enrolled_in_college_or_university_degree_program: true }])).toContain("1 person is in college");
     }
+  });
+
+  it("names the immigration facts sent for somebody who isn't a citizen, and what was sent on work and cash assistance", () => {
+    const refugee = { member_is_us_citizen: false, member_is_refugee: true };
+    for (const slug of slugs) {
+      expect(line(slug, {}, [refugee])).toContain("the person isn't a U.S. citizen: refugee (five years in that status: no), ");
+      expect(line(slug, {}, [{}, { member_is_us_citizen: false, member_is_lawful_permanent_resident: true, qualified_alien_five_year_status_period_met: true }]))
+        .toContain("1 person isn't a U.S. citizen: lawful permanent resident (five years in that status: yes), ");
+      expect(line(slug, {}, [{ member_is_us_citizen: false }, refugee]))
+        .toContain("nobody is a U.S. citizen: no immigration status given (five years in that status: no); refugee (five years in that status: no), ");
+      expect(line(slug, {}, [{}, { snap_abawd_countable_months_in_three_year_period: 2 }])).toMatch(/on the work rules, .*countable months.*: 2/);
+      expect(line(slug, {}, [{ member_registered_for_work_or_registered_by_state: false }])).toMatch(/on the work rules, member registered for work.*: no/);
+      expect(line(slug, {}, [{ member_registered_for_work_or_registered_by_state: false }])).not.toContain("the work rules are met");
+    }
+    const ssi = { member_receives_family_assistance_nonemergency_safety_net_or_ssi_benefits: true };
+    expect(line("us-ny-snap", {}, [{}, ssi])).toMatch(/, 1 person gets cash assistance or SSI$/);
+    expect(line("us-ny-snap", {}, [ssi, ssi])).toMatch(/, 2 people get cash assistance or SSI$/);
+  });
+
+  it("names Colorado's child support once, as money", () => {
+    const [average, estimated] = ["average_monthly_child_support_paid", "estimated_monthly_child_support_paid"];
+    for (const facts of [{ [average]: 300 }, { [estimated]: 300 }, { [average]: 300, [estimated]: 300 }]) {
+      const text = line("us-co-snap", facts);
+      expect(text).toContain("$300 a month in child support paid");
+      expect(text.match(/child support/g)).toHaveLength(1);
+    }
+    expect(line("us-co-snap", { [average]: 300, [estimated]: 200 })).toMatch(/\$300 a month in child support paid.*child support paid: \$200/);
   });
 
   it("names whatever else was sent in place of its default", () => {

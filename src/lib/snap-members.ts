@@ -240,12 +240,21 @@ export async function memberRefusal(options: BuildOptions): Promise<MemberRefusa
     Object.entries(own).some(([name, value]) => BARRED_MEMBER_FACTS.has(name) && (value === true || (typeof value === "number" && value > 0)))
   );
   if (!barred && (await everybodyPasses(options, size)) === true) return null;
+  if (size === null) {
+    const ask = "How many people live in your household?";
+    return {
+      error: `Axiom needs one more answer before it calculates SNAP. ${ask}`,
+      kind: "members_missing",
+      program: program.slug,
+      ask,
+      hint: "Nothing was calculated. If the user already said it, call again with household_size: 1 if they live alone, otherwise with one members[] entry for every person. Otherwise ask and wait; give no amount or eligibility opinion meanwhile.",
+    };
+  }
   return {
     error: MEMBER_CANNOT_GET_SNAP,
     kind: "member_cannot_get_snap",
     program: program.slug,
     hint:
-      "Reply with the sentences in `error`, word for word. Give no amount, not for part of the household either, and don't say who can or can't get it. Don't call again without that member or without the fact." +
-      (size === null ? " Only if the user lives alone, call again with household_size 1." : ""),
+      "Reply with the sentences in `error`, word for word. Give no amount, not for part of the household either, and don't say who can or can't get it. Don't call again without that member or without the fact.",
   };
 }

@@ -110,6 +110,17 @@ describe("a household in which somebody can't get SNAP", () => {
     for (const slug of slugs) await given(slug, { household_size: 1 }, [{ member_refused_or_failed_to_provide_or_apply_for_ssn: true }]);
   });
 
+  it("a household of unknown size is asked about it, and the corrected call goes through", async () => {
+    vi.mocked(runCompiled).mockImplementation(mockRun((rule) => (rule === "snap_eligible" || /citizenship/.test(rule) ? "not_holds" : passing(rule))));
+    const refugee = { member_is_refugee: true, member_is_us_citizen: false };
+    for (const program of slugs) {
+      const inChat = createTools(undefined, [{ role: "user", text: "No savings, nobody is disabled. SNAP?" }]);
+      const call = async (facts: Facts) => (await inChat.compute.execute!({ program, facts }, context)) as Result;
+      expect(await call(refugee), program).toMatchObject({ kind: "members_missing", ask: "How many people live in your household?" });
+      expect(await call({ ...refugee, household_size: 1 }), program).toMatchObject({ primary_output: "snap_benefit" });
+    }
+  });
+
   it("a list shorter than the household is refused, and so is a student of unknown hours who lives alone", async () => {
     for (const slug of slugs) {
       for (const result of await results(slug, { household_size: 3 }, [{}, {}])) {

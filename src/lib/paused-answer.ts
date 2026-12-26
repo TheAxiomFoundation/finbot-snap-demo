@@ -165,12 +165,15 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
       const { kind, program, error, taken_as_given } = fields(outcome.result);
       if (kind === MEMBER_REFUSAL) barred.add(String(error));
       if (SNAP_REFUSALS.has(String(kind))) refusals.set(String(program), String(error));
+      // The tools wait for this question, so it's shown after a result too.
+      if (kind === "household_facts_missing") calculated.delete(String(program));
       const slug = snapResultFor(outcome);
       if (slug) calculated.add(slug);
       if (taken_as_given) given.push(taken_as_given as Given);
     };
     /** The refusals to show. Once the chat has a result for a program, only a
-     *  paused State's and a member's are; the model reads the others. */
+     *  paused State's, a member's and the question are; the model reads the
+     *  others. */
     const shown = () => [
       ...[...paused].map(pausedReply),
       ...barred,

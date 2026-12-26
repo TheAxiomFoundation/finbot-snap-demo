@@ -17,9 +17,10 @@ const listed = (items: string[], last: string) => (items.length < 2 ? items.join
 
 /** Amounts with a name of their own: the inputs that carry each one, for the
  *  three States. Those that are 0 stand together at the end ("no savings,
- *  child care ..."). Colorado's liquid resources count less what is owed, and
- *  it takes other income by kind: each that isn't 0 is named on its own. */
-const AMOUNTS: Array<{ slots: string[]; less?: string; kinds?: string[]; some: (amount: string) => string; none: string }> = [
+ *  child care ..."). Colorado's liquid resources count less what is owed, it
+ *  takes child support as an average or an estimate, and other income by kind:
+ *  each kind that isn't 0 is named on its own. */
+const AMOUNTS: Array<{ slots: string[]; less?: string; or?: string; kinds?: string[]; some: (amount: string) => string; none: string }> = [
   { slots: ["snap_gross_monthly_earned_income", "snap_countable_earned_income"], some: (a) => `${a} a month in earnings`, none: "earnings" },
   {
     slots: ["snap_total_monthly_unearned_income"],
@@ -37,7 +38,7 @@ const AMOUNTS: Array<{ slots: string[]; less?: string; kinds?: string[]; some: (
   },
   { slots: ["snap_allowable_monthly_dependent_care_expenses", "dependent_care_expenses_paid"], some: (a) => `${a} a month in child care`, none: "child care" },
   {
-    slots: ["snap_allowable_monthly_child_support_payments", "average_monthly_child_support_paid"],
+    slots: ["snap_allowable_monthly_child_support_payments", "average_monthly_child_support_paid"], or: "estimated_monthly_child_support_paid",
     some: (a) => `${a} a month in child support paid`, none: "child support paid",
   },
   { slots: ["snap_total_medical_expenses", "total_medical_expenses"], some: (a) => `${a} a month in medical costs`, none: "medical costs" },
@@ -50,13 +51,28 @@ const STATE = "household_lives_in_application_state";
 const CITY = "household_resides_in_new_york_city";
 const NASSAU_SUFFOLK = "household_resides_in_nassau_or_suffolk_county";
 
+const CITIZEN = "member_is_us_citizen";
+const EVERYBODY_CITIZEN = "everybody is a U.S. citizen";
+const FIVE_YEARS = "qualified_alien_five_year_status_period_met";
+const STATUS = /refugee|asylee|alien|permanent_resident|paroled|entrant|immigrant|noncitizen|non_citizen|national|deportation|trafficking|hmong|indian/;
+/** The work rules' facts about a person: duties taken as met, a job quit
+ *  without good reason, and months of SNAP used up without work. */
+const WORK = [
+  "member_registered_for_work_or_registered_by_state", "member_participated_in_snap_et_if_assigned", "member_participated_in_workfare_if_assigned",
+  "member_provided_employment_status_or_availability_information", "member_reported_to_referred_suitable_employer_if_referred",
+  "member_accepted_bona_fide_suitable_employment_offer_if_offered", "member_voluntarily_quit_or_reduced_work_below_30_hours_without_good_cause",
+  "snap_abawd_countable_months_in_three_year_period",
+];
+/** New York's facts about a person's cash assistance or SSI. */
+const CASH = /family_assistance|safety_net|ssi_benefits/;
+
 /** Facts about each person, and what it means when they hold. */
 const PEOPLE: Array<{ when: (is: (slot: string) => boolean) => boolean; one: string; all: string; none: string }> = [
   {
     when: (is) => is("snap_member_is_elderly_or_disabled"),
     one: "is 60 or over or disabled", all: "everybody is 60 or over or disabled", none: "nobody is 60 or over or disabled",
   },
-  { when: (is) => !is("member_is_us_citizen"), one: "isn't a U.S. citizen", all: "nobody is a U.S. citizen", none: "everybody is a U.S. citizen" },
+  { when: (is) => !is(CITIZEN), one: "isn't a U.S. citizen", all: "nobody is a U.S. citizen", none: EVERYBODY_CITIZEN },
   {
     when: (is) => is("member_refused_or_failed_to_provide_or_apply_for_ssn"),
     one: "has no Social Security number", all: "nobody has a Social Security number", none: "everybody has a Social Security number",
@@ -101,14 +117,17 @@ export function takenAsGiven(options: BuildOptions): string {
   facts.push(size === 1 ? "1 person" : `${size} people`);
 
   const zeros: string[] = [];
-  for (const { slots, less, kinds = [], some, none } of AMOUNTS) {
+  for (const { slots, less, or, kinds = [], some, none } of AMOUNTS) {
     const present = slots.filter((slot) => sent.has(slot));
     if (present.length === 0) {
       if (kinds.some((slot) => sent.has(slot)) && kinds.every((slot) => amount(slot) === 0)) zeros.push(none);
       continue;
     }
     for (const slot of [...present, ...(less ? [less] : [])]) named.add(slot);
-    const total = present.reduce((sum, slot) => sum + amount(slot), 0) - amount(less);
+    const sum = present.reduce((total, slot) => total + amount(slot), 0) - amount(less);
+    // Two different amounts for one thing: the second is named below.
+    if (or && (sum === 0 || amount(or) === sum)) named.add(or);
+    const total = sum || amount(or);
     if (total === 0) zeros.push(none);
     else facts.push(some(dollars(total)));
   }
@@ -116,11 +135,22 @@ export function takenAsGiven(options: BuildOptions): string {
   if (heating.length > 0) {
     facts.push(heating.some((slot) => value(slot) === true) ? "heating or cooling paid separately" : "no heating or cooling paid separately");
   }
+  const memberSlots = (program.inputs[program.member_entity ?? ""] ?? []).filter((slot) => !slot.aux);
+  const holds = (id: string, slot: string) => sent.get(slot)?.get(id) === true;
   for (const { when, one, all, none } of PEOPLE) {
-    const count = people.filter((id) => when((slot) => sent.get(slot)?.get(id) === true)).length;
+    const count = people.filter((id) => when((slot) => holds(id, slot))).length;
     if (count === 0) facts.push(none);
     else if (count === people.length && count > 1) facts.push(all);
     else facts.push(people.length === 1 ? `the person ${one}` : count === 1 ? `1 person ${one}` : `${count} people: each ${one}`);
+    if (none !== EVERYBODY_CITIZEN || count === 0) continue;
+    // The immigration facts sent for each of them.
+    const statuses = people.filter((id) => !holds(id, CITIZEN)).map((id) => {
+      const status = memberSlots
+        .filter((slot) => slot.name !== CITIZEN && slot.name !== FIVE_YEARS && STATUS.test(slot.name) && holds(id, slot.name))
+        .map((slot) => labelFor(slot.name).toLowerCase().replace(/^member (is|has) (an? )?/, ""));
+      return `${status.length > 0 ? listed(status, "and") : "no immigration status given"} (five years in that status: ${holds(id, FIVE_YEARS) ? "yes" : "no"})`;
+    });
+    facts.push(`${facts.pop()}: ${statuses.join("; ")}`);
   }
   // Whatever else was sent for the household in place of its default.
   for (const slot of program.inputs[program.primary_entity] ?? []) {
@@ -131,11 +161,27 @@ export function takenAsGiven(options: BuildOptions): string {
     } else if (slot.dtype === "date" || slot.dtype === "text") {
       facts.push(`${labelFor(slot.name).toLowerCase()}: ${used}`);
     } else if (Number(used) !== Number(slot.default)) {
-      const count = /month|hour|rate|percentage|count|size/.test(slot.name);
+      const count = /(^|_)(months|hours|rate|percentage|count|size)(_|$)/.test(slot.name);
       facts.push(`${labelFor(slot.name).toLowerCase()}: ${count ? Number(used).toLocaleString("en-US") : dollars(Number(used))}`);
     }
   }
   if (zeros.length > 0) facts.push(`no ${listed(zeros, "or")}`);
+  // What nobody was asked: the work rules, and in New York cash assistance.
+  const changed = (id: string, slots: typeof memberSlots) =>
+    slots.filter((slot) => {
+      const used = sent.get(slot.name)?.get(id);
+      return used !== undefined && (typeof used === "boolean" ? used !== slot.default : Number(used) !== Number(slot.default));
+    });
+  const work = people.flatMap((id) => changed(id, memberSlots.filter((slot) => WORK.includes(slot.name))).map((slot) => {
+    const used = sent.get(slot.name)!.get(id)!;
+    return `${labelFor(slot.name).toLowerCase()}: ${typeof used === "boolean" ? (used ? "yes" : "no") : used}`;
+  }));
+  facts.push(work.length > 0 ? `on the work rules, ${[...new Set(work)].join(", ")}` : "the work rules are met");
+  const cash = memberSlots.filter((slot) => CASH.test(slot.name));
+  if (cash.length > 0) {
+    const count = people.filter((id) => changed(id, cash).length > 0).length;
+    facts.push(count === 0 ? "nobody gets cash assistance or SSI" : `${count === 1 ? "1 person gets" : `${count} people get`} cash assistance or SSI`);
+  }
   return facts.join(", ");
 }
 

@@ -17,7 +17,7 @@ import { PAUSED_PROGRAMS, pausedReply } from "./paused-programs";
 import * as prefetch from "./prefetch";
 import * as prompts from "./prompts";
 import { MEMBER_CANNOT_GET_SNAP } from "./snap-members";
-import { SNAP_QUESTION, STATE_QUESTION, type ChatTurn } from "./snap-household";
+import { CITY_QUESTION, SNAP_QUESTION, STATE_QUESTION, type ChatTurn } from "./snap-household";
 import { UNDETERMINED } from "./snap-undetermined";
 import { createTools } from "./tools";
 
@@ -103,15 +103,17 @@ describe("the line under a SNAP amount", () => {
     expect(await shown([...result("us-ny-tanf", { outputs: [] }), text("**TANF: $789.**"), ...END], ["TANF in New York?"])).toBe("**TANF: $789.**");
   });
 
-  it("a refusal beside a result: only a paused State's and a member's are shown", async () => {
+  it("a refusal beside a result: only a paused State's, a member's and the question are shown", async () => {
     const amount = result("us-ny-snap", given(571, "A"));
     for (const kind of ["household_facts_missing", "members_missing", "student_facts_missing", "snap_not_determined", "age_contradicts_answer"]) {
       const refusal = result("us-ny-snap", { error: "Refused.", kind, program: "us-ny-snap" });
       const answer = `**$571**\n\n${LINE}`;
-      expect(await shown([...amount, ...refusal, text("**$571**"), ...END], [NY]), kind).toBe(answer);
+      const question = kind === "household_facts_missing";
+      expect(await shown([...amount, ...refusal, text("**$571**"), ...END], [NY]), kind).toBe(question ? `Refused.\n\n${answer}` : answer);
       expect(await shown([...refusal, ...amount, text("**$571**"), ...END], [NY]), kind).toBe(answer);
       // An amount from an earlier turn counts too.
-      expect(await shown([...refusal, text("It stays at that."), ...END], [NY], [{ toolName: "compute", args: { program: "us-ny-snap" }, result: given(571, "A") }]), kind).toBe("It stays at that.");
+      expect(await shown([...refusal, text("It stays at that."), ...END], [NY], [{ toolName: "compute", args: { program: "us-ny-snap" }, result: given(571, "A") }]), kind)
+        .toBe(question ? "Refused." : "It stays at that.");
       // Without a result the refusal is the whole reply.
       expect(await shown([...refusal, text("Roughly $485."), ...END], [NY]), kind).toBe("Refused.");
       expect(await shown([text("Roughly $485."), ...refusal, ...END], [NY]), kind).toBe("Refused.");
@@ -239,10 +241,8 @@ describe("the routes", () => {
       exports, console: quiet, Error, Response, AbortSignal, process: { env: { OPENAI_API_KEY: "offline-test" } },
       require: (name: string) => modules[name],
     }, { filename });
-    return async (...texts: string[]) => {
-      const messages = chat(...texts).map(({ role, text }) => ({ role, content: text }));
-      return exports.POST(new Request("http://localhost/api", { method: "POST", body: JSON.stringify({ messages }) }));
-    };
+    const raw = (messages: object[]) => exports.POST(new Request("http://localhost/api", { method: "POST", body: JSON.stringify({ messages }) }));
+    return Object.assign(async (...texts: string[]) => raw(chat(...texts).map(({ role, text }) => ({ role, content: text }))), { raw });
   }
   /** The visible text of a chat answer, one entry per piece sent. */
   async function pieces(steps: Part[][], ...texts: string[]): Promise<string[]> {
@@ -284,6 +284,27 @@ describe("the routes", () => {
     // Beside another program's result, before the answer about that.
     const both = [...callTool("lookup_value", { program: "us-co-tanf", output: "co_tanf" }), ...madeUp];
     expect(await answer([both, say("**TANF: $559/month.**")], "SNAP and TANF in Colorado?")).toBe(`${QUESTION}\n\n**TANF: $559/month.**`);
+  });
+
+  it("ask again where the tools wait for an answer, though the chat holds a result", async () => {
+    const amount = callTool("compute", { program: "us-ny-snap", ...answers("us-ny-snap") });
+    const post = route("chat/route.ts", modelOf([amount, say("")]));
+    const earlier = { role: "assistant", content: "**$571**", toolInvocations: [
+      { state: "result", toolCallId: "a", toolName: "compute", args: { program: "us-ny-snap" }, result: { program: "us-ny-snap", outputs: [{ name: "snap_benefit", value: 571 }] } },
+    ] };
+    const ask = async (send: typeof post, messages: object[]) => (await (await send.raw(messages)).text())
+      .split("\n").filter((l) => l.startsWith("0:")).map((l) => JSON.parse(l.slice(2)) as string).join("");
+    const before = [
+      { role: "user", content: "SNAP in New York City? No savings, nobody 60 or disabled." }, earlier,
+      { role: "user", content: "What would we get if we moved to Florida?" }, { role: "assistant", content: pausedReply("us-fl-snap") },
+      { role: "user", content: "And here, if I earn $200 more?" },
+    ];
+    expect(await ask(post, before)).toBe(STATE_QUESTION);
+    const next = route("chat/route.ts", modelOf([amount, say("**$498**")]));
+    expect(await ask(next, [...before, { role: "assistant", content: STATE_QUESTION }, { role: "user", content: "We live here." }])).toMatch(/^\*\*\$498\*\*\n\nThis takes as given: you live in New York City/);
+    // A chat that was open before the question existed.
+    const open = route("chat/route.ts", modelOf([amount, say("")]));
+    expect(await ask(open, [{ role: "user", content: "SNAP in New York City?" }, earlier, { role: "user", content: "And if I earn $200 more?" }])).toBe(`${SNAP_QUESTION} ${CITY_QUESTION}`);
   });
 
   it("give no amount for the others once a member can't get SNAP, also when the next call leaves the member out", async () => {
