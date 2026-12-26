@@ -2,7 +2,7 @@ import { NoSuchToolError, createDataStreamResponse, generateObject, jsonSchema, 
 
 import { checkGrounding } from "@/lib/grounding";
 import { FINBOT_MODEL_NAME, finbotModel, REASONING_EFFORT } from "@/lib/model";
-import { answerStream, chatTurns, withoutStaleAnswers } from "@/lib/paused-answer";
+import { answerStream, chatTurns, withoutPausedResults } from "@/lib/paused-answer";
 import { prefetchSection } from "@/lib/prefetch";
 import { buildSystemPrompt } from "@/lib/prompts";
 import { enforceRateLimit } from "@/lib/rate-limit";
@@ -23,10 +23,10 @@ export async function POST(req: Request) {
     );
   }
   const body = (await req.json()) as { messages: CoreMessage[] };
-  // What the tools and the check on the answer read is the chat as it stood on
-  // the page; the model gets it without results the tools would refuse now.
+  // The tools and the answer's own check read the chat as it stood on the
+  // page; the model gets it without SNAP results for a State now paused.
   const chat = chatTurns(body.messages);
-  const { messages, outcomes } = withoutStaleAnswers(body.messages);
+  const { messages, outcomes } = withoutPausedResults(body.messages);
 
   // Server-side describe pre-fetch: appended AFTER the static prompt so the
   // cacheable prefix stays byte-identical across requests. Detection runs
@@ -85,8 +85,8 @@ export async function POST(req: Request) {
         // next step while the model is still writing its arguments, instead of
         // only when the call is complete.
         toolCallStreaming: true,
-        // The server states a tool's refusal itself and takes out SNAP figures
-        // for a paused State, whatever the model writes (paused-answer.ts).
+        // The server states a tool's refusal itself, and prints what a SNAP
+        // result took as given, whatever the model writes (paused-answer.ts).
         experimental_transform: answerStream<typeof tools>(chat, outcomes),
         // The OpenAI Responses API (gpt-5.5-pro etc.) requires strict tool
         // schemas by default — every property must be marked required, which

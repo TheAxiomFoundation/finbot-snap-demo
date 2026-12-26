@@ -22,7 +22,7 @@ type Result = Record<string, unknown>;
 const call = (program: string, facts: Facts, members?: Facts[]) => {
   const given = answers(program);
   return {
-    program, period: SNAP_TEST_PERIOD, household_state: given.household_state,
+    program, period: SNAP_TEST_PERIOD,
     facts: { ...given.facts, household_size: members?.length ?? 3, ...facts }, members: members?.map((m) => ({ facts: m })),
   };
 };
@@ -117,7 +117,7 @@ describe.skipIf(!engineAvailable())("on the real engine", () => {
   it("gives the same amount as before below them", async () => {
     for (const [facts, members] of [[{ [EARNED]: 1000 }, family], [{ [SAVINGS]: 500 }, family], [{}, [{ member_age: 40 }]]] as Array<[Facts, Facts[]]>) {
       const { program, period, facts: given, members: people } = call(COLORADO, facts, members);
-      const before = numericOutput(await computeProgram({ program: getProgram(program)!, period, facts: { ...given, household_lives_in_application_state: true }, members: people }), "snap_benefit");
+      const before = numericOutput(await computeProgram({ program: getProgram(program)!, period, facts: given, members: people }), "snap_benefit");
       expect(before).toBeGreaterThan(0);
       expect(numericOutput((await compute(COLORADO, facts, members)) as unknown as ShapedResult, "snap_benefit")).toBe(before);
     }

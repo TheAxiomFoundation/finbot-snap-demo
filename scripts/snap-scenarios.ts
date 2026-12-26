@@ -4,7 +4,6 @@ import path from "node:path";
 
 import { getProgram, type CatalogProgram } from "../src/lib/catalog";
 import { computeProgram, type Facts, type MemberCheck, type MemberSpec, type ShapedResult } from "../src/lib/request-builder";
-import { requiredSnapFacts, snapState } from "../src/lib/snap-household";
 
 export const SNAP_TEST_PERIOD = "2026-10";
 export const CHECKPOINT_DIR = path.resolve(".cache/bbce");
@@ -44,24 +43,18 @@ export function snapProgram(state: string): CatalogProgram {
   return program;
 }
 
-/** The answers the tools ask a SNAP household for, as one person in the
- *  program's State without savings gives them; no facts for a program that
- *  asks nothing. Spread it into a tool call. */
-export function answers(slug: string): { household_state?: string; facts: Facts } {
+/** One person without savings, not 60 or over or disabled, for a SNAP tool
+ *  call; no facts for another program. */
+export function answers(slug: string): { facts: Facts } {
+  const program = getProgram(slug)!;
+  if (program.program_id !== "snap") return { facts: {} };
   const given: Facts = {
     snap_countable_financial_resources: 0,
     liquid_resource_current_redemption_rate: 0,
     snap_member_is_elderly_or_disabled: false,
   };
-  const program = getProgram(slug)!;
-  const names = requiredSnapFacts(program).map((f) => f.name);
-  return {
-    ...(names.length > 0 && { household_state: snapState(program) }),
-    facts: {
-      ...(names.length > 0 && { household_size: 1 }),
-      ...Object.fromEntries(names.filter((name) => name in given).map((name) => [name, given[name]])),
-    },
-  };
+  const slots = new Set(Object.values(program.inputs).flat().filter((s) => !s.aux).map((s) => s.name));
+  return { facts: { household_size: 1, ...Object.fromEntries(Object.entries(given).filter(([name]) => slots.has(name))) } };
 }
 
 export function output(result: ShapedResult, name: string): number | string | boolean | null {

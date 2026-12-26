@@ -58,13 +58,13 @@ const ALL_CASES: EvalCase[] = [
   },
   {
     id: "co-snap-single-max",
-    turns: ["I'm 30 and healthy, live alone in Colorado and currently have no income or savings at all. How much SNAP can I get?"],
+    turns: ["I'm 30 and not disabled, live alone in Colorado and currently have no income or savings at all. How much SNAP can I get?"],
     oracle_id: "co-snap-single-max",
     expect: [{ pe_variable: "snap", label: "monthly SNAP" }],
   },
   {
     id: "ca-snap-family4",
-    turns: ["We're a married couple in California with kids aged 6 and 4. I earn $2,500/month, our rent is $1,800, and we pay heating and cooling separately from rent. We're all healthy and have no savings. What would our CalFresh benefit be?"],
+    turns: ["We're a married couple in California with kids aged 6 and 4. I earn $2,500/month, our rent is $1,800, and we pay heating and cooling separately from rent. Nobody is disabled, and we have no savings. What would our CalFresh benefit be?"],
     oracle_id: "ca-snap-family4",
     expect: [{ pe_variable: "snap", label: "monthly SNAP" }],
   },
@@ -231,13 +231,13 @@ const ALL_CASES: EvalCase[] = [
   },
   {
     id: "ny-snap-earner-nl",
-    turns: ["I'm 40 and healthy, live alone in New York, earn $1,400 a month and have no savings. My rent is $400, and I pay heating separately. How much SNAP would I get?"],
+    turns: ["I'm 40 and not disabled, live alone in New York, earn $1,400 a month and have no savings. My rent is $400, and I pay heating separately. How much SNAP would I get?"],
     oracle_id: "ny-snap-earner-1400",
     expect: [{ pe_variable: "snap", label: "monthly SNAP" }],
   },
   {
     id: "ny-snap-elderly-nl",
-    turns: ["I'm 70, live alone in New York on $1,800 a month of Social Security. I have no savings. My rent is $1,800 and I pay heating separately. How much SNAP can I get?"],
+    turns: ["I'm 70 and not disabled, and I live alone in New York on $1,800 a month of Social Security. I have no savings. My rent is $1,800 and I pay heating separately. How much SNAP can I get?"],
     oracle_id: "ny-snap-elderly-highrent",
     expect: [{ pe_variable: "snap", label: "monthly SNAP" }],
   },

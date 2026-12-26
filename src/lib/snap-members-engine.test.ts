@@ -23,7 +23,7 @@ const context = { toolCallId: "snap-members-engine-test", messages: [] };
 const call = (program: keyof typeof EARNED, members: Facts[]) => {
   const given = answers(program);
   return {
-    program, period: SNAP_TEST_PERIOD, household_state: given.household_state,
+    program, period: SNAP_TEST_PERIOD,
     facts: { ...given.facts, household_size: members.length, [EARNED[program]]: 1000 },
     members: members.map((facts) => ({ facts })),
   };
@@ -33,7 +33,7 @@ const compute = async (...args: Parameters<typeof call>) =>
 /** The calculation without the tools' checks. */
 const plain = (...args: Parameters<typeof call>) => {
   const { program, period, facts, members } = call(...args);
-  return computeProgram({ program: getProgram(program)!, period, facts: { ...facts, household_lives_in_application_state: true }, members });
+  return computeProgram({ program: getProgram(program)!, period, facts, members });
 };
 
 describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real engine", () => {

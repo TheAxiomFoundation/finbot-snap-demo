@@ -7,7 +7,7 @@
  *  so it cannot safely become an automatic default. Kept for
  *  scripts/bbce-regression.ts; not featured in STARTERS (see below). */
 export const BBCE_STARTERS: readonly string[] = [
-  "I'm a single mom in Fresno, California with two kids (8 and 5). I make $3,400 a month before taxes, pay $1,500 rent, and pay about $120 a month for utilities, including heat. We have no savings, and we're all healthy. Can we get CalFresh, and how much would we get each month?",
+  "I'm a single mom in Fresno, California with two kids (8 and 5). I make $3,400 a month before taxes, pay $1,500 rent, and pay about $120 a month for utilities, including heat. We have no savings, and nobody is disabled. Can we get CalFresh, and how much would we get each month?",
 ];
 
 /** Pre-written starter prompts: one TANF question, one federal tax
@@ -79,5 +79,5 @@ export const BBCE_STARTERS: readonly string[] = [
 export const STARTERS: readonly string[] = [
   "What's the maximum monthly TANF cash benefit in Utah this month for a single parent with two children and no income?",
   "Single dad, kids 8 and 5 with SSNs, $40,000 in wages in 2026. What's my EITC?",
-  "I'm a healthy 30-year-old refugee without a green card yet. I live alone in Colorado with no income or savings. Can I get SNAP?",
+  "I'm 30, not disabled, and a refugee without a green card yet. I live alone in Colorado with no income or savings. Can I get SNAP?",
 ];

@@ -12,7 +12,6 @@
  * the app warns about it any more.
  */
 import type { CatalogOutput, CatalogProgram } from "./catalog";
-import { statesNamed } from "./state-names";
 
 const NO_SAVINGS_OR_RESIDENCE_TEST = "don't check a household's savings or whether it lives in the State";
 const NO_ELIGIBILITY_TEST = "don't test whether a household qualifies at all";
@@ -48,9 +47,9 @@ export function pausedNotice(slug: string): string {
   return `${pausedReason(slug)} The chatbot can still explain the law, or estimate other programs.`;
 }
 
-/** The paused programs whose State a text names. */
+/** The paused programs whose State a text names in full, as whole words. */
 export const pausedStatesIn = (text: string): string[] =>
-  statesNamed(text).map((code) => `us-${code}-snap`).filter(isPaused);
+  Object.keys(PAUSED_PROGRAMS).filter((slug) => new RegExp(`\\b${PAUSED_PROGRAMS[slug].state}\\b`, "i").test(text));
 
 /** Whether a rule under another program is a food stamp rule. Florida's cash
  *  program is encoded from a manual that covers both, which numbers its food

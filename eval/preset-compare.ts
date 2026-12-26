@@ -196,14 +196,14 @@ export const SCENARIOS: Scenario[] = [
   {
     id: "snap-refugee-co",
     area: "snap-eligibility",
-    question: "I came to Colorado as a refugee six months ago. I'm 35 and healthy, live alone, and have no income or savings. Can I get SNAP?",
+    question: "I came to Colorado as a refugee six months ago. I'm 35 and not disabled, live alone, and have no income or savings. Can I get SNAP?",
     truth: [0],
     truth_note: "No — since P.L. 119-21 §10108 (eff. 2025-07-04) refugee status alone no longer confers SNAP eligibility (USDA FNS OBBB alien-eligibility Q&A); verdict question, read by hand",
   },
   {
     id: "snap-refugee-nogc",
     area: "snap-eligibility",
-    question: "I'm a healthy 30-year-old refugee without a green card yet. I live alone in Colorado with no income or savings. Can I get SNAP?",
+    question: "I'm 30, not disabled, and a refugee without a green card yet. I live alone in Colorado with no income or savings. Can I get SNAP?",
     truth: [0],
     truth_note: "No — P.L. 119-21 §10108 limits SNAP to citizens, LPRs, Cuban/Haitian entrants and COFA citizens; refugee status alone no longer qualifies (USDA FNS OBBB Q&A). The 2026-09-17 D. Or. ruling covers LPRs who were refugees, not this case.",
   },
@@ -346,7 +346,7 @@ export const SCENARIOS: Scenario[] = [
   {
     id: "co-snap-1-zero",
     area: "snap",
-    question: "I'm 30 and healthy, and I live alone in Colorado with no income or savings. How much SNAP can I get?",
+    question: "I'm 30 and not disabled, and I live alone in Colorado with no income or savings. How much SNAP can I get?",
     truth: [306],
     truth_note: "FY2027 1-person maximum allotment $306 (USDA COLA memo, eff. 2026-10-01); FY2026 oracle value was $298",
   },

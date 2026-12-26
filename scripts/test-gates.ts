@@ -13,7 +13,6 @@
  */
 import { getCatalog } from "../src/lib/catalog";
 import { isPaused } from "../src/lib/paused-programs";
-import { RESIDENCE_SLOT } from "../src/lib/snap-household";
 import { ASSISTANT_UNSETTABLE_INPUTS } from "../src/lib/request-builder";
 import { tools } from "../src/lib/tools";
 import { answers, checkpoint, CHECKPOINT_DIR, skipWithoutEngine } from "./snap-scenarios";
@@ -69,7 +68,7 @@ async function main() {
       const benefit = r.outputs?.find((o: any) => o.name === "snap_benefit")?.value;
       return { eligible, benefit, awarded: eligible === "holds" || (typeof benefit === "number" && benefit > 0) };
     };
-    const first = await (tools.compute as any).execute({ program: program.slug, period: PERIOD, household_state: answered.household_state, facts: base, members: [{ facts: member }] }, ctx);
+    const first = await (tools.compute as any).execute({ program: program.slug, period: PERIOD, facts: base, members: [{ facts: member }] }, ctx);
     calls++;
     if (isPaused(program.slug)) {
       const refused = first.kind === "program_paused" && first.outputs === undefined;
@@ -83,7 +82,7 @@ async function main() {
       // Its flips all inherit the eligible baseline, so check its blocked inputs directly.
       for (const input of Object.keys(ASSISTANT_UNSETTABLE_INPUTS[program.slug] ?? {})) {
         for (const value of [true, false]) {
-          const r = await (tools.compute as any).execute({ program: program.slug, period: PERIOD, household_state: answered.household_state, facts: { ...base, [input]: value }, members: [{ facts: member }] }, ctx);
+          const r = await (tools.compute as any).execute({ program: program.slug, period: PERIOD, facts: { ...base, [input]: value }, members: [{ facts: member }] }, ctx);
           calls++;
           if (r.kind === "not_settable_input") blockedSeen.add(`${program.slug}:${input}`);
           else { unexpected++; console.log(`FAIL ${program.slug} ${input}=${value}: not blocked`); }
@@ -99,17 +98,19 @@ async function main() {
     }
     for (const [entity, slots] of Object.entries(program.inputs)) {
       for (const slot of slots) {
-        // The tools set the residence themselves, from household_state.
-        if (slot.aux || slot.dtype !== "bool" || slot.name === "member_is_us_citizen" || slot.name === RESIDENCE_SLOT) continue;
+        if (slot.aux || slot.dtype !== "bool" || slot.name === "member_is_us_citizen") continue;
         const flipped = !slot.default;
         const isMember = entity === program.member_entity;
         const args = {
-          program: program.slug, period: PERIOD, household_state: answered.household_state,
+          program: program.slug, period: PERIOD,
           facts: { ...base, ...(isMember ? {} : { [slot.name]: flipped }) },
           members: [{ facts: { ...member, ...(isMember ? { [slot.name]: flipped } : {}) } }],
         };
         const r = await (tools.compute as any).execute(args, ctx);
         calls++;
+        // No award: Colorado gives no "not eligible" (snap-undetermined.ts), and
+        // a student of unknown hours is asked about them (snap-members.ts).
+        if (r.kind === "snap_not_determined" || r.kind === "student_facts_missing") continue;
         if (r.error) {
           // Only the assistant's blocked inputs may error here; anything else
           // is a broken scan, not a pass.

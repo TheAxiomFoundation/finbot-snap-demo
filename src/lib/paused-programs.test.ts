@@ -29,6 +29,7 @@ import * as pinStamp from "./pin-stamp";
 import { detectProgramSlugs, prefetchSection } from "./prefetch";
 import { buildSystemPrompt } from "./prompts";
 import * as requestBuilder from "./request-builder";
+import { STATE_QUESTION } from "./snap-household";
 import { STARTERS } from "./starters";
 import { createTools } from "./tools";
 
@@ -190,36 +191,30 @@ describe("another program or another State's program", () => {
     }
   });
 
-  it("calculates no SNAP for a household that lives in a paused State", async () => {
+  it("calculates no other State's SNAP for a visitor who names a paused State before asking where they live", async () => {
     for (const slug of paused) {
-      const { state } = PAUSED_PROGRAMS[slug];
-      const code = slug.slice(3, 5);
+      const asked = createTools(onProvenance, [{ role: "user", text: `I live in ${PAUSED_PROGRAMS[slug].state}. No savings, nobody is disabled. SNAP?` }]);
       for (const program of ["us-ca-snap", "us-co-snap", "us-ny-snap"]) {
-        for (const household_state of [state, code, code.toUpperCase(), `Springfield, ${state}`]) {
-          const args = { ...answers(program), program, household_state };
-          for (const result of [
-            await call(tools.compute, args),
-            await lookup({ ...args, output: "snap_benefit" }),
-            await lookup({ ...args, output: "snap_maximum_allotment" }),
-          ]) expect(result, `${program} ${household_state}`).toMatchObject({ kind: "program_paused", program: slug, error: pausedReply(slug) });
-        }
+        const args = { ...answers(program), program };
+        for (const result of [
+          await call(asked.compute, args),
+          await call(asked.lookup_value, { ...args, output: "snap_benefit" }),
+          await call(asked.lookup_value, { ...args, output: "snap_maximum_allotment" }),
+        ]) expect(result, `${program} from ${slug}`).toMatchObject({ kind: "household_facts_missing", error: STATE_QUESTION });
       }
     }
     expect(runCompiled).not.toHaveBeenCalled();
   });
 });
 
-describe("the names of a State", () => {
-  it("are read as a visitor writes them", () => {
+describe("the name of a paused State", () => {
+  it("is read in full, as whole words, and nothing else is", () => {
     const only = (text: string, slug: string) => expect(pausedStatesIn(text), text).toEqual([slug]);
     for (const slug of paused) {
       only(`How much SNAP in ${PAUSED_PROGRAMS[slug].state}?`, slug);
       only(`how much snap in ${PAUSED_PROGRAMS[slug].state.toLowerCase()}`, slug);
-      only(`Family of 3 in ${slug.slice(3, 5).toUpperCase()}, no income`, slug);
-      only(`snap for 3 in Springfield, ${slug.slice(3, 5)}?`, slug);
     }
-    only("I'm in Atlanta, Ga. and out of work", "us-ga-snap");
-    for (const text of ["My ma gets SNAP in New York", "Al and I live in California", "What does SNAP pay in Colorado?", "an old flat in Reno"]) {
+    for (const text of ["My ma gets SNAP in New York", "Al and I live in LA", "What does SNAP pay in Colorado?", "Atlanta, GA", "the Georgian language"]) {
       expect(pausedStatesIn(text), text).toEqual([]);
     }
   });

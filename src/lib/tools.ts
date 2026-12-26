@@ -40,8 +40,9 @@ import {
   type RuleProvenance,
   type Stamps,
 } from "./request-builder";
-import { householdQuestion, otherState, SNAP_TABLE_VALUES, takenAsGiven, visitorSays, withResidence, type ChatTurn, type Household, type HouseholdQuestion, type VisitorSays } from "./snap-household";
-import { memberRefusal, memberRules } from "./snap-members";
+import { resultOf, takenAsGiven, type Given } from "./snap-given";
+import { ageContradiction, questionBefore, SNAP_TABLE_VALUES, type ChatTurn, type HouseholdQuestion } from "./snap-household";
+import { memberRefusal, memberRules, type MemberRefusal } from "./snap-members";
 import { undeterminedSnap } from "./snap-undetermined";
 
 const FactsSchema = z
@@ -74,13 +75,6 @@ const PeriodSchema = z
     "Evaluation period, YYYY-MM or YYYY, subject to encoded formula and parameter coverage. Defaults to the current month (current year for annual programs) — only pass this when the user asks about a different time. A missing formula version or parameter value returns a coverage limitation instead of an amount or eligibility verdict."
   );
 
-const HouseholdStateSchema = z
-  .string()
-  .optional()
-  .describe(
-    "For every SNAP program, ignored for others: the State the household lives in, as the user said it (\"Colorado\" or \"CO\"). For a question about a State's table value, the State it asks about. The tools check it against the user's own messages; never take it from the program you chose."
-  );
-
 type PausedProgram = { error: string; kind: "program_paused"; program: string; hint: string };
 
 function pausedProgram(slug: string): PausedProgram {
@@ -104,17 +98,11 @@ function programOr404(slug: string): CatalogProgram | PausedProgram | { error: s
   };
 }
 
-/** Why this SNAP calculation isn't run yet, or null: the household lives in
- *  another State, or something must be asked first. A household in a State
- *  whose SNAP is paused gets that State's reply. A wrong input name comes
- *  before a question: buildRequest throws the error that names it. */
-function beforeSnap(options: BuildOptions, given: Household, tableValue: boolean, visitor?: VisitorSays): PausedProgram | HouseholdQuestion | null {
-  // The visitor's own messages name the State, not the model.
-  const household = visitor ? { ...given, household_state: visitor.state ?? undefined } : given;
-  const elsewhere = otherState(options.program, household);
-  if (elsewhere && isPaused(`us-${elsewhere}-snap`)) return pausedProgram(`us-${elsewhere}-snap`);
-  const question = householdQuestion(options.program, household, tableValue, visitor);
-  if (question && question.kind !== "other_state") buildRequest(options);
+/** The question to put before this SNAP result, or null. A wrong input name
+ *  comes before it: buildRequest throws the error that names it. */
+function beforeSnap(options: BuildOptions, tableValue: boolean, chat?: readonly ChatTurn[]): HouseholdQuestion | null {
+  const question = (chat && questionBefore(options.program, chat, tableValue)) ?? (tableValue ? null : ageContradiction(options.program, options));
+  if (question) buildRequest(options);
   return question;
 }
 
@@ -277,13 +265,6 @@ function engineFailure(err: unknown): { error: string; hint: string } {
   };
 }
 
-/** A SNAP result's `applied`, with what it took as given: shown on the tool
- *  card, and stated in the answer like the other disclosures. */
-function withGiven<A extends { disclosures: string[] }>(program: CatalogProgram, household: Household, applied: A): A {
-  const given = takenAsGiven(program, household);
-  return given ? { ...applied, disclosures: [...applied.disclosures, given] } : applied;
-}
-
 /** Wrap a tool executor so every object result carries `_ms` (execution time)
  *  and the server logs a timing line. This is how we attribute latency between
  *  engine work (fast) and LLM round-trips (slow). */
@@ -321,11 +302,20 @@ export interface ProvenanceAnnotation {
  *  compute/lookup_value with the trace-derived rule paths and stamps that
  *  call produced — the model never sees them (see `ProvenanceAnnotation`);
  *  route.ts forwards them to the client as stream annotations instead.
- *  `chat` is what the visitor and the app wrote so far: with it, a SNAP result
- *  needs the visitor's own word (snap-household.ts). The route always gives
- *  it; scripts and tests of the calculation don't. */
+ *  `chat` is what the visitor and the app wrote so far: with it, no SNAP is
+ *  calculated before the app has put its question (snap-household.ts). The
+ *  route always gives it; scripts and tests of the calculation don't. */
 export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void, chat?: readonly ChatTurn[]) {
-  const visitor = chat && visitorSays(chat);
+  /** Programs this answer was refused for because a member can't get SNAP. In a
+   *  chat that holds for the rest of the answer: leaving the member out of the
+   *  next call would bring the amount back. */
+  const barredHere = new Map<string, MemberRefusal>();
+  const noteBarred = (refusal: MemberRefusal) => {
+    if (chat && refusal.kind === "member_cannot_get_snap") barredHere.set(refusal.program, refusal);
+  };
+  /** What a SNAP result took as given, for the line under the answer. */
+  const given = (options: BuildOptions, name: string, value: unknown): { taken_as_given?: Given } =>
+    options.program.program_id === "snap" ? { taken_as_given: { result: resultOf(name, value), facts: takenAsGiven(options) } } : {};
   return {
     list_programs: tool({
       description:
@@ -401,7 +391,6 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
         "Run an encoded program against a scenario and return its primary output plus all published outputs, with citations. Facts are input-slot overrides on top of documented defaults; everything else stays defaulted. If the result flags acknowledged_incomplete outputs, tell the user that part of the rule chain is not fully encoded yet.",
       parameters: z.object({
         program: z.string().describe("Program slug from list_programs, e.g. 'us-ny-snap'."),
-        household_state: HouseholdStateSchema,
         period: PeriodSchema,
         facts: FactsSchema.optional(),
         members: MembersSchema.optional(),
@@ -410,7 +399,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           .optional()
           .describe("Additional encoded output names to include in the same run (e.g. intermediate deductions for a breakdown)."),
       }),
-      execute: timed("compute", async ({ program: slug, household_state, period, facts, members, extra_outputs }) => {
+      execute: timed("compute", async ({ program: slug, period, facts, members, extra_outputs }) => {
         const program = programOr404(slug);
         if (isErr(program)) return program;
         try {
@@ -432,14 +421,16 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
               throw err;
             }
           });
-          const options: BuildOptions = { program, period, facts: withResidence(program, facts), members, extraOutputs: validExtras };
-          const refusal = beforeSnap(options, { household_state, facts, members }, false, visitor);
+          const options: BuildOptions = { program, period, facts, members, extraOutputs: validExtras };
+          const refusal = beforeSnap(options, false, chat) ?? barredHere.get(program.slug);
           if (refusal) return refusal;
           const [full, barred, undetermined] = await Promise.all([computeProgram(options), memberRefusal(options), undeterminedSnap(options)]);
+          if (barred) noteBarred(barred);
           const withheld = barred ?? undetermined;
           if (withheld) return withheld;
           const { provenance, stamps, ...rest } = full;
-          const result = { ...rest, applied: withGiven(program, { facts, members }, rest.applied) };
+          const headline = rest.outputs.find((o) => o.name === program.primary_output);
+          const result = { ...rest, ...given(options, program.primary_output, headline?.value) };
           onProvenance?.({ type: "provenance", tool: "compute", program: program.slug, stamps, provenance });
           return extraErrors.length === 0
             ? result
@@ -466,27 +457,27 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
       parameters: z.object({
         program: z.string().describe("Program slug from list_programs."),
         output: z.string().describe("Output name (or legal id) exactly as returned by describe_program or list_programs search."),
-        household_state: HouseholdStateSchema,
         period: PeriodSchema,
         facts: FactsSchema.optional(),
         members: MembersSchema.optional(),
       }),
-      execute: timed("lookup_value", async ({ program: slug, output, household_state, period, facts, members }) => {
+      execute: timed("lookup_value", async ({ program: slug, output, period, facts, members }) => {
         const program = programOr404(slug);
         if (isErr(program)) return program;
         try {
           const meta = resolveOutput(program, output);
           const paused = pausedSnapOf(program, meta);
           if (paused) return pausedProgram(paused);
-          const options: BuildOptions = { program, period, facts: withResidence(program, facts), members, outputsOverride: [meta.name] };
+          const options: BuildOptions = { program, period, facts, members, outputsOverride: [meta.name] };
           const tableValue = SNAP_TABLE_VALUES.has(meta.name);
-          const refusal = beforeSnap(options, { household_state, facts, members }, tableValue, visitor);
+          const refusal = beforeSnap(options, tableValue, chat) ?? (tableValue ? undefined : barredHere.get(program.slug));
           if (refusal) return refusal;
           // A rule about one person (citizenship, say) rests on no income limit.
           const personal = tableValue || memberRules(program).some((rule) => rule.name === meta.name);
           const [shaped, barred, undetermined] = await Promise.all([
             computeProgram(options), tableValue ? null : memberRefusal(options), personal ? null : undeterminedSnap(options),
           ]);
+          if (barred) noteBarred(barred);
           const withheld = barred ?? undetermined;
           if (withheld) return withheld;
           onProvenance?.({
@@ -527,7 +518,8 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
             source: meta.source,
             url: meta.id ? citationUrl(meta.id) : null,
             ...(amended && { amended_by: amended }),
-            applied: tableValue ? shaped.applied : withGiven(program, { facts, members }, shaped.applied),
+            applied: shaped.applied,
+            ...(!tableValue && given(options, meta.name, value?.value)),
           };
         } catch (err) {
           try {

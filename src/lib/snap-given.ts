@@ -1,0 +1,162 @@
+/**
+ * What a SNAP result took as given, in one line for the visitor.
+ *
+ * It is read from the request as it goes to the rules engine, after rounding,
+ * defaults and each member's own facts, never from what the model says it
+ * sent. So a fact the visitor never stated is in sight under the amount that
+ * rests on it.
+ */
+import type { InputRecord } from "./engine";
+import { buildRequest, isMemberCountSlot, labelFor, type BuildOptions } from "./request-builder";
+
+type Value = string | number | boolean;
+
+const dollars = (n: number) =>
+  `$${n.toLocaleString("en-US", Number.isInteger(n) ? {} : { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const listed = (items: string[], last: string) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} ${last} ${items.at(-1)}`);
+
+/** Amounts with a name of their own: the inputs that carry each one, for the
+ *  three States. Those that are 0 stand together at the end ("no savings,
+ *  child care ..."). Colorado's liquid resources count less what is owed, and
+ *  it takes other income by kind: each that isn't 0 is named on its own. */
+const AMOUNTS: Array<{ slots: string[]; less?: string; kinds?: string[]; some: (amount: string) => string; none: string }> = [
+  { slots: ["snap_gross_monthly_earned_income", "snap_countable_earned_income"], some: (a) => `${a} a month in earnings`, none: "earnings" },
+  {
+    slots: ["snap_total_monthly_unearned_income"],
+    kinds: [
+      "assistance_payments", "retirement_disability_payments", "direct_support_and_alimony_payments", "other_gain_or_benefit_payments",
+      "gifts_from_other_sources", "available_trust_dividends", "trust_fund_withdrawals", "sponsor_income_deemed_to_household",
+      "rental_property_gross_income", "vacation_sick_or_bonus_pay", "household_member_allocated_lottery_or_gambling_winnings",
+    ],
+    some: (a) => `${a} a month in other income`, none: "other income",
+  },
+  { slots: ["household_shelter_costs_incurred"], some: (a) => `${a} a month in rent or mortgage`, none: "rent or mortgage" },
+  {
+    slots: ["snap_countable_financial_resources", "liquid_resource_current_redemption_rate"], less: "liquid_resource_encumbrances",
+    some: (a) => `${a} in savings`, none: "savings",
+  },
+  { slots: ["snap_allowable_monthly_dependent_care_expenses", "dependent_care_expenses_paid"], some: (a) => `${a} a month in child care`, none: "child care" },
+  {
+    slots: ["snap_allowable_monthly_child_support_payments", "average_monthly_child_support_paid"],
+    some: (a) => `${a} a month in child support paid`, none: "child support paid",
+  },
+  { slots: ["snap_total_medical_expenses", "total_medical_expenses"], some: (a) => `${a} a month in medical costs`, none: "medical costs" },
+];
+const HEATING = [
+  "household_has_heating_and_cooling_costs_separate_from_rent_or_mortgage",
+  "household_incurred_or_anticipated_heating_or_cooling_costs_separate_from_rent_or_mortgage",
+];
+const STATE = "household_lives_in_application_state";
+const CITY = "household_resides_in_new_york_city";
+const NASSAU_SUFFOLK = "household_resides_in_nassau_or_suffolk_county";
+
+/** Facts about each person, and what it means when they hold. */
+const PEOPLE: Array<{ when: (is: (slot: string) => boolean) => boolean; one: string; all: string; none: string }> = [
+  {
+    when: (is) => is("snap_member_is_elderly_or_disabled"),
+    one: "is 60 or over or disabled", all: "everybody is 60 or over or disabled", none: "nobody is 60 or over or disabled",
+  },
+  { when: (is) => !is("member_is_us_citizen"), one: "isn't a U.S. citizen", all: "nobody is a U.S. citizen", none: "everybody is a U.S. citizen" },
+  {
+    when: (is) => is("member_refused_or_failed_to_provide_or_apply_for_ssn"),
+    one: "has no Social Security number", all: "nobody has a Social Security number", none: "everybody has a Social Security number",
+  },
+  {
+    when: (is) =>
+      is("enrolled_in_college_or_university_degree_program") ||
+      is("enrolled_in_business_technical_trade_or_vocational_school_requiring_high_school_diploma"),
+    one: "is in college", all: "everybody is in college", none: "nobody is in college",
+  },
+];
+
+/** The facts a SNAP calculation used, as they were sent: "you live in Colorado,
+ *  3 people, $1,800 a month in earnings, ...". */
+export function takenAsGiven(options: BuildOptions): string {
+  const { program } = options;
+  const sent = new Map<string, Map<string, Value>>();
+  const slotOf = (record: InputRecord) => record.name.split("#input.").pop()!;
+  for (const record of buildRequest(options).request.dataset.inputs) {
+    const byId = sent.get(slotOf(record)) ?? new Map<string, Value>();
+    if (!byId.has(record.entity_id)) byId.set(record.entity_id, record.value.value as Value);
+    sent.set(slotOf(record), byId);
+  }
+  const household = `${program.primary_entity.toLowerCase()}:1`;
+  const value = (slot: string) => sent.get(slot)?.get(household);
+  const amount = (slot: string | undefined) => Number((slot && value(slot)) ?? 0);
+  // The builder sets the last one itself, from the earnings.
+  const named = new Set<string>([STATE, CITY, NASSAU_SUFFOLK, ...HEATING, "household_has_earned_income_budgeted_for_snap"]);
+
+  const state = program.display_name.replace(/ SNAP$/, "");
+  const places = [
+    value(CITY) === true && "New York City",
+    value(NASSAU_SUFFOLK) === true && "Nassau or Suffolk County",
+    value(CITY) === false && value(NASSAU_SUFFOLK) !== true && "New York State outside New York City, Nassau and Suffolk",
+  ].filter((place) => place !== false);
+  const facts = [
+    value(STATE) === false ? `you don't live in ${state}` : `you live in ${places.length > 0 ? listed(places, "and") : state}`,
+  ];
+
+  const people = [...new Set([...sent.values()].flatMap((byId) => [...byId.keys()]))].filter((id) => id.startsWith(`${program.member_entity?.toLowerCase()}:`));
+  const size = amount("household_size") || people.length;
+  facts.push(size === 1 ? "1 person" : `${size} people`);
+
+  const zeros: string[] = [];
+  for (const { slots, less, kinds = [], some, none } of AMOUNTS) {
+    const present = slots.filter((slot) => sent.has(slot));
+    if (present.length === 0) {
+      if (kinds.some((slot) => sent.has(slot)) && kinds.every((slot) => amount(slot) === 0)) zeros.push(none);
+      continue;
+    }
+    for (const slot of [...present, ...(less ? [less] : [])]) named.add(slot);
+    const total = present.reduce((sum, slot) => sum + amount(slot), 0) - amount(less);
+    if (total === 0) zeros.push(none);
+    else facts.push(some(dollars(total)));
+  }
+  const heating = HEATING.filter((slot) => sent.has(slot));
+  if (heating.length > 0) {
+    facts.push(heating.some((slot) => value(slot) === true) ? "heating or cooling paid separately" : "no heating or cooling paid separately");
+  }
+  for (const { when, one, all, none } of PEOPLE) {
+    const count = people.filter((id) => when((slot) => sent.get(slot)?.get(id) === true)).length;
+    if (count === 0) facts.push(none);
+    else if (count === people.length && count > 1) facts.push(all);
+    else facts.push(people.length === 1 ? `the person ${one}` : count === 1 ? `1 person ${one}` : `${count} people: each ${one}`);
+  }
+  // Whatever else was sent for the household in place of its default.
+  for (const slot of program.inputs[program.primary_entity] ?? []) {
+    const used = value(slot.name);
+    if (slot.aux || used === undefined || named.has(slot.name) || isMemberCountSlot(slot) || used === slot.default) continue;
+    if (typeof used === "boolean") {
+      if (used !== Boolean(slot.default)) facts.push(`${labelFor(slot.name).toLowerCase()}: ${used ? "yes" : "no"}`);
+    } else if (slot.dtype === "date" || slot.dtype === "text") {
+      facts.push(`${labelFor(slot.name).toLowerCase()}: ${used}`);
+    } else if (Number(used) !== Number(slot.default)) {
+      const count = /month|hour|rate|percentage|count|size/.test(slot.name);
+      facts.push(`${labelFor(slot.name).toLowerCase()}: ${count ? Number(used).toLocaleString("en-US") : dollars(Number(used))}`);
+    }
+  }
+  if (zeros.length > 0) facts.push(`no ${listed(zeros, "or")}`);
+  return facts.join(", ");
+}
+
+/** One SNAP result with the facts it used, as the tools return it. */
+export interface Given {
+  /** The result in a word, to tell two of them apart: "$571". */
+  result: string;
+  facts: string;
+}
+
+/** The line under an answer: one for each calculation whose facts differ. */
+export function givenLines(given: readonly Given[]): string {
+  const byFacts = new Map<string, string[]>();
+  for (const { result, facts } of given) byFacts.set(facts, [...new Set([...(byFacts.get(facts) ?? []), result])]);
+  const lines = byFacts.size === 1
+    ? [...byFacts.keys()].map((facts) => `This takes as given: ${facts}.`)
+    : [...byFacts].map(([facts, results]) => `${listed(results, "and")} takes as given: ${facts}.`);
+  return lines.length > 0 ? `${lines.join("\n\n")} If one of these is wrong, tell me.` : "";
+}
+
+export const resultOf = (name: string, value: unknown): string => {
+  const shown = typeof value === "number" ? dollars(Math.round(value)) : value === "holds" ? "yes" : value === "not_holds" ? "no" : "no result";
+  return name === "snap_benefit" ? shown : `${labelFor(name)} (${shown})`;
+};

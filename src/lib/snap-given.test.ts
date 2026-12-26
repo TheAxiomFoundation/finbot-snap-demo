@@ -1,0 +1,140 @@
+import fc from "fast-check";
+import { describe, expect, it, vi } from "vitest";
+
+import { getProgram } from "./catalog";
+import { runCompiled, type ExecutionRequest } from "./engine";
+import { buildRequest, type BuildOptions, type Facts } from "./request-builder";
+import { givenLines, takenAsGiven, type Given } from "./snap-given";
+import { createTools } from "./tools";
+
+vi.mock("./engine", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./engine")>()),
+  runCompiled: vi.fn((await import("../../scripts/mock-engine")).mockRun()),
+}));
+
+const ELDERLY = "snap_member_is_elderly_or_disabled";
+const SAVINGS = { "us-ca-snap": "snap_countable_financial_resources", "us-co-snap": "liquid_resource_current_redemption_rate", "us-ny-snap": "snap_countable_financial_resources" } as const;
+const EARNED = { "us-ca-snap": "snap_gross_monthly_earned_income", "us-co-snap": "snap_countable_earned_income", "us-ny-snap": "snap_gross_monthly_earned_income" } as const;
+const slugs = Object.keys(SAVINGS) as Array<keyof typeof SAVINGS>;
+const options = (slug: string, facts: Facts = {}, members?: Facts[]): BuildOptions => ({
+  program: getProgram(slug)!, facts: { ...(members && { household_size: members.length }), ...facts }, members: members?.map((m) => ({ facts: m })),
+});
+const line = (...args: Parameters<typeof options>) => takenAsGiven(options(...args));
+/** What the request sends for an input, by entity. */
+const sentIn = (request: ExecutionRequest, slot: string) =>
+  Object.fromEntries(request.dataset.inputs.filter((i) => i.name.endsWith(`#input.${slot}`)).map((i) => [i.entity_id, i.value.value]));
+
+const PEOPLE = "nobody is 60 or over or disabled, everybody is a U.S. citizen, everybody has a Social Security number, nobody is in college";
+const NOTHING = "earnings, other income, rent or mortgage, savings, child care, child support paid or medical costs";
+
+describe("what a SNAP result took as given", () => {
+  it("names every default when the model sent nothing", () => {
+    expect(line("us-ca-snap")).toBe(`you live in California, 1 person, no heating or cooling paid separately, ${PEOPLE}, no ${NOTHING}`);
+    expect(line("us-co-snap")).toBe(`you live in Colorado, 1 person, no heating or cooling paid separately, ${PEOPLE}, no ${NOTHING}`);
+    expect(line("us-ny-snap")).toBe(`you live in New York City, 1 person, no heating or cooling paid separately, ${PEOPLE}, no ${NOTHING}`);
+  });
+
+  it("names each fact with its value once it is sent", () => {
+    for (const slug of slugs) {
+      const full = line(slug, { [SAVINGS[slug]]: 1500, [EARNED[slug]]: 1800, household_shelter_costs_incurred: 900 }, [{ member_age: 40 }, { member_age: 70, [ELDERLY]: true }, { member_age: 8 }]);
+      for (const part of ["3 people", "$1,800 a month in earnings", "$900 a month in rent or mortgage", "$1,500 in savings", "1 person is 60 or over or disabled"]) {
+        expect(full, slug).toContain(part);
+      }
+      expect(full.slice(full.lastIndexOf(", no "))).not.toMatch(/earnings|rent|savings/);
+    }
+    expect(line("us-ca-snap", {
+      snap_total_monthly_unearned_income: 300, snap_allowable_monthly_dependent_care_expenses: 200,
+      snap_allowable_monthly_child_support_payments: 100, snap_total_medical_expenses: 50, household_has_heating_and_cooling_costs_separate_from_rent_or_mortgage: true,
+    })).toBe(
+      "you live in California, 1 person, $300 a month in other income, $200 a month in child care, $100 a month in child support paid, " +
+      `$50 a month in medical costs, heating or cooling paid separately, ${PEOPLE}, no earnings, rent or mortgage or savings`
+    );
+  });
+
+  it("says where in New York, and that somebody doesn't live in the State", () => {
+    const CITY = "household_resides_in_new_york_city";
+    const NASSAU = "household_resides_in_nassau_or_suffolk_county";
+    expect(line("us-ny-snap", { [CITY]: false })).toMatch(/^you live in New York State outside New York City, Nassau and Suffolk, /);
+    expect(line("us-ny-snap", { [CITY]: false, [NASSAU]: true })).toMatch(/^you live in Nassau or Suffolk County, /);
+    expect(line("us-ny-snap", { [NASSAU]: true })).toMatch(/^you live in New York City and Nassau or Suffolk County, /);
+    for (const [slug, state] of [["us-ca-snap", "California"], ["us-co-snap", "Colorado"], ["us-ny-snap", "New York"]] as const) {
+      expect(line(slug, { household_lives_in_application_state: false })).toMatch(new RegExp(`^you don't live in ${state}, `));
+    }
+  });
+
+  it("counts the people a fact holds for, from the members' own facts", () => {
+    for (const slug of slugs) {
+      expect(line(slug, { [ELDERLY]: false }, [{ [ELDERLY]: true }, {}, {}])).toContain("1 person is 60 or over or disabled");
+      expect(line(slug, { [ELDERLY]: true }, [{ [ELDERLY]: false }, {}, {}])).toContain("2 people: each is 60 or over or disabled");
+      expect(line(slug, {}, [{ [ELDERLY]: true }, { [ELDERLY]: true }])).toContain("everybody is 60 or over or disabled");
+      expect(line(slug, {}, [{ [ELDERLY]: true }])).toContain("the person is 60 or over or disabled");
+      expect(line(slug, {}, [{}, { member_is_us_citizen: false, member_is_refugee: true }])).toContain("1 person isn't a U.S. citizen");
+      expect(line(slug, {}, [{ member_is_us_citizen: false }])).toContain("the person isn't a U.S. citizen");
+      expect(line(slug, {}, [{}, { member_refused_or_failed_to_provide_or_apply_for_ssn: true }])).toContain("1 person has no Social Security number");
+      expect(line(slug, {}, [{}, { enrolled_in_college_or_university_degree_program: true }])).toContain("1 person is in college");
+    }
+  });
+
+  it("names whatever else was sent in place of its default", () => {
+    expect(line("us-co-snap", { retirement_disability_payments: 900 })).toContain("payments: $900");
+    expect(line("us-co-snap", { retirement_disability_payments: 900 })).not.toContain("other income");
+    expect(line("us-co-snap", { other_household_resource_value: 5000 })).toContain("resource value: $5,000");
+    // What is owed comes off the savings.
+    expect(line("us-co-snap", { liquid_resource_current_redemption_rate: 5000, liquid_resource_encumbrances: 2000 })).toContain("$3,000 in savings");
+    expect(line("us-ny-snap", { all_household_members_experiencing_homelessness: true })).toMatch(/homelessness: yes/);
+    // Set by the builder from the earnings: no fact of the visitor's.
+    expect(line("us-ny-snap", { snap_gross_monthly_earned_income: 1800 })).not.toMatch(/: yes/);
+  });
+
+  it("holds the values the engine gets, for any amounts and any mix of people", () => {
+    const money = fc.oneof(fc.integer({ min: 0, max: 1_000_000 }), fc.constantFrom(500.75, 0.4, 1234.5));
+    fc.assert(fc.property(fc.constantFrom(...slugs), money, money, money, fc.array(fc.boolean(), { minLength: 1, maxLength: 8 }), (slug, savings, earned, rent, elderly) => {
+      const given = options(slug, { [SAVINGS[slug]]: savings, [EARNED[slug]]: earned, household_shelter_costs_incurred: rent }, elderly.map((is) => ({ [ELDERLY]: is })));
+      const { request } = buildRequest(given);
+      const text = takenAsGiven(given);
+      const used = (slot: string) => Number(sentIn(request, slot)["household:1"]);
+      const shown = (n: number) => `$${n.toLocaleString("en-US", Number.isInteger(n) ? {} : { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+      for (const [slot, some, none] of [[SAVINGS[slug], "in savings", "savings"], [EARNED[slug], "a month in earnings", "earnings"], ["household_shelter_costs_incurred", "a month in rent or mortgage", "rent or mortgage"]]) {
+        if (used(slot) === 0) expect(text.slice(text.lastIndexOf(", no "))).toContain(none);
+        else expect(text).toContain(`${shown(used(slot))} ${some}`);
+      }
+      expect(text).toContain(elderly.length === 1 ? "1 person" : `${elderly.length} people`);
+      const over = Object.values(sentIn(request, ELDERLY)).filter((v) => v === true).length;
+      expect(over).toBe(elderly.filter(Boolean).length);
+      if (over === 0) expect(text).toContain("nobody is 60 or over or disabled");
+      else expect(text).not.toContain("nobody is 60 or over or disabled");
+    }), { numRuns: 60 });
+  });
+});
+
+describe("the tools", () => {
+  const tools = createTools();
+  const context = { toolCallId: "snap-given-test", messages: [] };
+  type Result = { taken_as_given?: Given };
+
+  it("return it with every SNAP result, as the main calculation was sent, and with no other", async () => {
+    for (const slug of slugs) {
+      const facts = { household_size: 2, [SAVINGS[slug]]: 700 };
+      const compute = (await tools.compute.execute!({ program: slug, facts }, context)) as Result;
+      expect(compute.taken_as_given?.facts, slug).toBe(line(slug, facts));
+      for (const output of ["snap_benefit", "snap_eligible", "snap_net_income"]) {
+        const looked = (await tools.lookup_value.execute!({ program: slug, output, facts }, context)) as Result;
+        expect(looked.taken_as_given?.facts, `${slug} ${output}`).toBe(line(slug, facts));
+      }
+      expect(await tools.lookup_value.execute!({ program: slug, output: "snap_maximum_allotment", facts }, context)).not.toHaveProperty("taken_as_given");
+      const [, request] = vi.mocked(runCompiled).mock.calls.find(([program]) => program === slug)!;
+      expect(Object.values(sentIn(request, SAVINGS[slug]))).toEqual([700]);
+    }
+    expect(await tools.compute.execute!({ program: "us-ga-tanf" }, context)).not.toHaveProperty("taken_as_given");
+  });
+});
+
+describe("the line under an answer", () => {
+  it("stands once for one set of facts, and once for each when they differ", () => {
+    expect(givenLines([])).toBe("");
+    expect(givenLines([{ result: "$571", facts: "A" }, { result: "Snap net income ($900)", facts: "A" }])).toBe("This takes as given: A. If one of these is wrong, tell me.");
+    expect(givenLines([{ result: "$571", facts: "A" }, { result: "$646", facts: "B" }, { result: "$571", facts: "A" }])).toBe(
+      "$571 takes as given: A.\n\n$646 takes as given: B. If one of these is wrong, tell me."
+    );
+  });
+});
