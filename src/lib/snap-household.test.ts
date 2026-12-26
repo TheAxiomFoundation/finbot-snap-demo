@@ -117,7 +117,7 @@ describe("the question before the first SNAP calculation", () => {
 describe("an age of 60 or over without \"60 or over or disabled\"", () => {
   it("goes back to the model, whether the fact was sent as false or left out", async () => {
     for (const slug of slugs) {
-      for (const facts of [{ household_size: 1, member_age: 60 }, { household_size: 1, member_age: 60, [ELDERLY]: false }]) {
+      for (const facts of [{ household_size: 1, member_age: 60 }, { household_size: 1, member_age: 60, [ELDERLY]: false }] as Facts[]) {
         for (const result of await both(undefined, slug, { facts })) {
           expect(result).toMatchObject({ kind: "age_contradicts_answer", error: expect.stringMatching(/^The person is 60, but wasn't given/) });
         }
