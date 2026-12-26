@@ -217,6 +217,26 @@ describe.skipIf(!hasEngine)("the child tax credit in a whole calculation for 202
     expect(JSON.stringify(result)).not.toMatch(/\b(1700|1,700|1875|1,875|2200|2,200)\b/);
   }, 60_000);
 
+  it("asks for the total income of a couple with $600,000 in wages, and not with $390,000", async () => {
+    const couple = (wages: number, total?: number) => {
+      const given = args({ status: 1, children: 2, wages });
+      const { adjusted_gross_income, ...facts } = given.facts;
+      return { ...given, facts: { ...facts, ...(total !== undefined && { adjusted_gross_income: total }) } };
+    };
+    const asked = await run(couple(600000));
+    expect(values(asked)).not.toHaveProperty("ctc_after_advance_payments");
+    expect(reasons(asked)).toContain(over!.highIncome.question);
+    for (const [given, amount] of [[couple(600000, 600000), 0], [couple(400000), 4400], [couple(390000), 4400]] as const) {
+      const result = await run(given);
+      expect(values(result)).toMatchObject({ ctc_after_advance_payments: amount });
+      expect(reasons(result)).toHaveLength(1);
+    }
+    // The limit is a couple's, and somebody else's is half of it.
+    const single = args({ status: 3, children: 1, wages: 200001 });
+    const { adjusted_gross_income, ...facts } = single.facts;
+    expect(reasons(await run({ ...single, facts }))).toContain(over!.highIncome.question);
+  }, 60_000);
+
   it("asks for the taxable income where only the wages were given", async () => {
     const { taxable_income, ...facts } = args({ status: 3, children: 2, wages: 40000 }).facts;
     expect(taxable_income).toBe(15850);

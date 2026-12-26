@@ -80,6 +80,10 @@ export interface CreditOverTax {
   /** What to ask while none of a line's facts was sent. */
   asks: ReadonlyArray<{ facts: readonly string[]; question: string }>;
   why: string;
+  /** The credit gets smaller above this result, a limit on the `total` income.
+   *  While nobody sent that one, and what was sent is above the limit already,
+   *  the question stands in place of the credit. */
+  highIncome: { limit: string; total: string; question: string };
   /** What the family reads in place of its credit. */
   sentence: string;
   /** Results that go with the credit from the same calculation. By themselves
@@ -262,6 +266,11 @@ export const STOPS: Stop[] = [
         },
         { facts: ["taxable_income"], question: "what is your taxable income, after deductions" },
       ],
+      highIncome: {
+        limit: "ctc_phaseout_threshold",
+        total: "adjusted_gross_income",
+        question: "What is your total income for the year before deductions (your adjusted gross income)? The credit gets smaller for high incomes.",
+      },
       why: "Axiom needs this for the child tax credit: when the credit is larger than your tax, you may get only part of the rest.",
       sentence:
         "The child tax credit is larger than your tax here, and you may get only part of the rest. Axiom can't calculate that part yet. " +
@@ -529,8 +538,9 @@ export const creditEntry = (slug: string, name: string): Stop | undefined =>
 /** The entry that takes the credit out of these results, or null where it is
  *  certainly paid in full: what is left of it after the tax is no more than
  *  the law pays out for these children and these earnings. While somebody
- *  still has to say what they earned, or the income that the tax is on, the
- *  sentence asks for it. Without `amounts` nothing counts as paid out. */
+ *  still has to say what they earned, the income that the tax is on, or a
+ *  high income's total, the sentence asks for it. A result that is absent
+ *  counts as 0, and without `amounts` nothing counts as paid out. */
 export function creditOverTax(
   slug: string, stops: readonly Stop[], facts: Facts = {}, members: Members = [], results: Results, start: string, amounts: RuleAmounts = {}
 ): Stop | null {
@@ -538,8 +548,16 @@ export function creditOverTax(
   if (!stop?.over || names(stops).has(stop.outputs![0])) return null;
   const { over } = stop;
   const value = (name: string) => Number(results.find((result) => result.name === name)?.value ?? 0);
-  const first = over.firstCredits.reduce((sum, name) => sum + Math.max(0, Number(facts[name]) || 0), 0);
-  const left = Math.max(...stop.outputs!.map(value)) - Math.max(0, value(over.tax) - first);
+  const total = (slots: readonly string[]) => slots.reduce((sum, name) => sum + Math.max(0, Number(facts[name]) || 0), 0);
+  const given = (slots: readonly string[]) => sent(facts, members, slots, (fact) => fact !== undefined && fact !== null);
+  const outputs = [...stop.outputs!, ...over.alongside];
+  const credit = Math.max(...stop.outputs!.map(value));
+  if (credit <= 0) return null;
+  const { highIncome } = over;
+  if (!given([highIncome.total]) && Math.max(...over.asks.map((ask) => total(ask.facts))) > value(highIncome.limit)) {
+    return { ...stop, outputs, sentence: highIncome.question, waitsFor: [highIncome.total] };
+  }
+  const left = credit - Math.max(0, value(over.tax) - total(over.firstCredits));
   const amount = (id: string) => {
     const found = amounts[id];
     return found && found.from <= start && (!found.to || start <= found.to) ? found.value : null;
@@ -550,11 +568,11 @@ export function creditOverTax(
     : Math.min(Math.max(0, perChild * value(over.children) - value(over.phaseOut)), rate * Math.max(0, value(over.earnings) - above));
   // Half a cent for the binary fractions of the comparison itself.
   if (left <= 0 || left <= paidOut + 0.005) return null;
-  const open = over.asks.filter((ask) => !sent(facts, members, ask.facts, (given) => given !== undefined && given !== null));
+  const open = over.asks.filter((ask) => !given(ask.facts));
   const question = open.map((ask) => ask.question).join(", and ");
   return {
     ...stop,
-    outputs: [...stop.outputs!, ...over.alongside],
+    outputs,
     sentence: question ? `${question[0].toUpperCase()}${question.slice(1)}? ${over.why}` : over.sentence,
     ...(question && { waitsFor: open.flatMap((ask) => ask.facts) }),
   };

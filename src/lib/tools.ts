@@ -109,26 +109,25 @@ const lookInstead = ({ program, sentence, instead }: Stop) => ({
   hint: `Look up ${instead} in this program with the same facts, and give that. Never give the law's older amount.`,
 });
 
-/** In place of a credit that can't be held against the tax and the earnings
- *  yet, because nobody gave them. */
+/** In place of a credit that waits for an income nobody gave. */
 const incomeQuestion = ({ program, sentence, waitsFor = [] }: Stop) => ({
   error: sentence,
   kind: "family_facts_missing" as const,
   program,
-  hint: `If the user already said this, state it (${waitsFor.join(", ")}; 0 for no earnings) and call again. Otherwise ask it, word for word. Give no amount for the credit, not $0 either.`,
+  hint: `If the user already said this, state it (${waitsFor.join(", ")}; 0 for none) and call again. Otherwise ask it, word for word. Give no amount for the credit, not $0 either.`,
 });
 
 const startOf = ({ program, period }: BuildOptions) => periodStartDate(period?.trim() || defaultPeriodFor(program));
 
 /** The entry that takes the child tax credit out of these results, or null.
- *  Where it is larger than the tax, a second calculation gives the children
- *  and the earnings that decide on it. */
+ *  Where it could be, a second calculation gives what decides on it: the
+ *  children, the earnings and the limit for high incomes. */
 async function unpaidCredit(options: BuildOptions, stops: readonly Stop[], results: ShapedResult["outputs"]): Promise<Stop | null> {
   const { program, facts, members } = options;
   const larger = creditOverTax(program.slug, stops, facts, members, results, startOf(options));
   if (!larger?.over) return null;
-  const { tax, children, phaseOut, earnings } = larger.over;
-  const outputsOverride = [...larger.outputs!.filter((name) => !larger.over!.alongside.includes(name)), tax, children, phaseOut, earnings];
+  const { tax, children, phaseOut, earnings, highIncome } = larger.over;
+  const outputsOverride = [...larger.outputs!.filter((name) => !larger.over!.alongside.includes(name)), tax, children, phaseOut, earnings, highIncome.limit];
   const { outputs } = await computeProgram({ ...options, extraOutputs: undefined, outputsOverride });
   return creditOverTax(program.slug, stops, facts, members, outputs, startOf(options), getCatalog().amounts);
 }
