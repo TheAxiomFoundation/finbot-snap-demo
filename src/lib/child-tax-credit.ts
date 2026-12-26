@@ -491,7 +491,7 @@ export function heldAnswer(calls: readonly Call[], credit: CheckedCredit | null,
 /** Numbers that aren't amounts: the IRS's forms and phone lines. */
 const NOT_AMOUNTS = /\b(form|forms|formulario|schedule|anexo|publication|publicaci[oó]n|notice)\s+\d{3,5}\b|\b(1[-. ])?\(?8\d\d\)?[-. ]\d{3}[-. ]\d{4}\b/giu;
 /** The hundreds and thousands in words, English and Spanish. */
-const IN_WORDS = /\b(hundred|thousand|mil|cien|cientos?)\b|cient[oa]s\b|\bquinient[oa]s\b/iu;
+export const IN_WORDS = /\b(hundred|thousand|mil|cien|cientos?)\b|cient[oa]s\b|\bquinient[oa]s\b/iu;
 const MONEY = String.raw`\p{Sc}|k\b|dollars?\b|bucks\b|usd\b|d[oó]lares\b`;
 const NUMBER = new RegExp(String.raw`(\p{Sc}\s?|\busd\s?)?(\d(?:[\d.,'’\u00a0\u202f]*\d)?)(\s?(?:${MONEY}))?`, "giu");
 /** The most that six children could bring. A larger family's is a multiple of
