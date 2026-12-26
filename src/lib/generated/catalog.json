@@ -2,6 +2,36 @@
  "release_tag": "program-artifacts-16a667719019",
  "corpus_sha": "16a6677190194da2431a78fcaa5b6548cd0e2845",
  "repo": "TheAxiomFoundation/rulespec-us",
+ "amounts": {
+  "us:policies/irs/rev-proc-2025-32/child-tax-credit#ctc_refundable_child_amount": {
+   "value": 1700,
+   "from": "2026-01-01"
+  },
+  "us:statutes/26/24/d#ctc_refundable_phase_in_rate": {
+   "value": 0.15,
+   "from": "2026-01-01"
+  },
+  "us:statutes/26/24/h#ctc_refundable_phase_in_threshold_under_subsection_h": {
+   "value": 2500,
+   "from": "2018-01-01"
+  },
+  "us:policies/irs/rev-proc-2025-32/standard-deduction#unmarried_individual_standard_deduction_amount": {
+   "value": 16100,
+   "from": "2026-01-01"
+  },
+  "us:policies/irs/rev-proc-2025-32/standard-deduction#joint_or_surviving_spouse_standard_deduction_amount": {
+   "value": 32200,
+   "from": "2026-01-01"
+  },
+  "us:policies/irs/rev-proc-2025-32/standard-deduction#married_filing_separately_standard_deduction_amount": {
+   "value": 16100,
+   "from": "2026-01-01"
+  },
+  "us:policies/irs/rev-proc-2025-32/standard-deduction#head_of_household_standard_deduction_amount": {
+   "value": 24150,
+   "from": "2026-01-01"
+  }
+ },
  "programs": [
   {
    "slug": "us-ak-tanf",
