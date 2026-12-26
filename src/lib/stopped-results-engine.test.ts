@@ -42,7 +42,8 @@ describe.skipIf(!hasEngine)("the gaps in the pinned release", () => {
   });
 
   it("us-in-tanf: a parent with children gets no amount for two to five people", async () => {
-    const amounts = (participating_members: number) => unfiltered("us-in-tanf", { participating_members });
+    // Its table of poverty levels starts in March 2026.
+    const amounts = (participating_members: number) => unfiltered("us-in-tanf", { participating_members }, "2026-06");
     for (const [size, amount] of [[1, 248], [6, 825]]) expect(await amounts(size)).toMatchObject({ in_tanf_new_application_monthly_benefit: amount });
     for (const size of [2, 3, 4, 5]) {
       await expect(amounts(size), `${size}`).rejects.toThrow(/recipient_parent_or_caretaker_ag_table` has no value for key/);
