@@ -303,8 +303,10 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
           const own = amounts.filter((n) => n !== 0 && !sourced.has(Math.round(n)) && (about || !legal.has(Math.round(n))));
           return own.length === 0 || (own.length < amounts.length && !about);
         });
-        if (kept.length < lines.length) omitted = true;
-        text = kept.join("\n");
+        if (kept.length < lines.length) {
+          omitted = true;
+          text = kept.join("\n").replace(/\n{3,}/g, "\n\n").replace(/^\n+/, "");
+        }
       }
       // The question is the whole reply, unless the answer calculated something.
       if (replies.length > paused.size && !outcomes.some(calculatedFor)) text = "";
