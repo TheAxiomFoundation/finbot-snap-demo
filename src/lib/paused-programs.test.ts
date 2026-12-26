@@ -32,7 +32,7 @@ import * as requestBuilder from "./request-builder";
 import { STATE_QUESTION } from "./snap-household";
 import { STARTERS } from "./starters";
 import * as stoppedResults from "./stopped-results";
-import { partialStops, publishedResults, STOPS } from "./stopped-results";
+import { partialStops, publishedResults, STOPS, stopNotes } from "./stopped-results";
 import { createTools } from "./tools";
 
 // No engine: a paused program must not reach it, and the others only have to.
@@ -314,7 +314,7 @@ describe("the pages", () => {
     text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#x27;");
   /** The limitations a page shows for a program that isn't paused. */
   const limitations = (program: catalog.CatalogProgram) => [
-    ...partialStops(program.slug).map((stop) => stop.sentence),
+    ...stopNotes(program.slug),
     ...overlay.programDisclosures(program),
     ...annualUpdates.annualUpdateNoticesAt(program, annualUpdates.periodStartDate(requestBuilder.defaultPeriodFor(program))),
   ];

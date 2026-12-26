@@ -9,7 +9,7 @@ import { SCENARIOS } from "../eval/preset-compare";
 describe("BBCE starter candidates", () => {
   it("features one TANF, one federal tax and one SNAP starter", () => {
     expect(STARTERS.filter((s) => s.includes("TANF"))).toHaveLength(1);
-    expect(STARTERS.some((s) => s.includes("EITC"))).toBe(true);
+    expect(STARTERS.some((s) => s.includes("federal income tax before credits"))).toBe(true);
     expect(STARTERS.some((s) => s.includes("SNAP"))).toBe(true);
     expect(STARTERS.some((s) => s.includes("New York"))).toBe(false);
   });

@@ -1,9 +1,10 @@
 import fc from "fast-check";
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { getCatalog, getProgram } from "./catalog";
 import { buildRequest, computeProgram, type Facts, type MemberSpec } from "./request-builder";
 import { tools } from "./tools";
+import { liftCreditPause } from "../../scripts/lift-credit-pause";
 import { engineAvailable, memberCheck, numericOutput } from "../../scripts/snap-scenarios";
 
 // Asked "What's the maximum earned income tax credit for a family with two
@@ -25,6 +26,12 @@ const TIN = "qualifying_child_name_age_and_tin_included_on_return";
 const GATE = "eitc_qualifying_child";
 const EITC_RELATION = "us:statutes/26/32#relation.qualifying_child_of_tax_unit";
 const context = { toolCallId: "eitc-max-child-count-test", messages: [] };
+// The tools give no amount of the credit at the moment (paused-credits.ts).
+let pauseAgain = () => {};
+beforeAll(() => {
+  pauseAgain = liftCreditPause();
+});
+afterAll(() => pauseAgain());
 const hasEngine = engineAvailable();
 if (process.env.REQUIRE_ENGINE === "1" && !hasEngine) {
   throw new Error("REQUIRE_ENGINE=1 but no hosted or local engine is available");

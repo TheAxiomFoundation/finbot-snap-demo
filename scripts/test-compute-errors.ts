@@ -44,6 +44,7 @@ import { getProgram } from "../src/lib/catalog";
 import type { InputRecord } from "../src/lib/engine";
 import { buildRequest, computeProgram } from "../src/lib/request-builder";
 import { tools } from "../src/lib/tools";
+import { liftCreditPause } from "./lift-credit-pause";
 
 const SENIOR_OUTPUTS = [
   "senior_deduction",
@@ -64,6 +65,7 @@ const QUALIFIED_FILER = {
   qualified_individual_social_security_number_included_on_return: true,
 };
 const CALL = { toolCallId: "test", messages: [] };
+liftCreditPause();
 
 const fiit = getProgram("us-fiit")!;
 assert.ok(fiit, "us-fiit not in catalog");

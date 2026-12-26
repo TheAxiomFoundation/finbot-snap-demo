@@ -9,6 +9,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
+import { creditsNamed } from "../src/lib/paused-credits";
 import { isPaused } from "../src/lib/paused-programs";
 import { checkGrounding, dollarsIn } from "../src/lib/grounding";
 import { evalBaseUrl } from "../scripts/eval-url";
@@ -339,7 +340,8 @@ const ALL_CASES: EvalCase[] = [
     budget_steps: 8,
   },
 ];
-const CASES = ALL_CASES.filter((c) => !c.program || !isPaused(c.program));
+// Nor the cases on a paused credit: the app gives no amount of it.
+const CASES = ALL_CASES.filter((c) => (!c.program || !isPaused(c.program)) && creditsNamed(c.turns.join(" ")).length === 0);
 
 // ---------------------------------------------------------------------------
 

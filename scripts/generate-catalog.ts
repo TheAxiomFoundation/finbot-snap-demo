@@ -30,6 +30,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSy
 import path from "node:path";
 import YAML from "yaml";
 
+import { CREDIT_LIMITS } from "../src/lib/credit-limits";
 import { classifyAnnualParameter, groupAnnualUpdates, type AnnualParameter } from "../src/lib/annual-updates";
 import {
   type ArtifactLock,
@@ -555,6 +556,21 @@ function ruleExpressions(rule: DerivedRule): unknown[] {
 
 const PRIMARY_OUTPUT_SUFFIX =
   /(^|_)(benefit|allotment|award|payment|tax|credit|grant|amount)$/;
+
+/** The numbers of these parameters in a program's artifact, in the latest
+ *  version of each. A release without one of them stops the generator. */
+function limitsIn(manifestProgram: ManifestProgram | undefined, names: readonly string[]): Record<string, { values: number[]; from: string }> {
+  if (!manifestProgram) throw new Error(`no program for the parameters ${names.join(", ")}`);
+  const { program } = JSON.parse(
+    readVerifiedFileSync(path.join(ARTIFACTS_DIR, manifestProgram.artifact), manifestProgram.artifact_sha256, manifestProgram.artifact).toString("utf8")
+  ) as { program: { parameters: Array<{ name: string; versions?: Array<{ effective_from?: string; values?: Record<string, { value?: unknown }> }> }> } };
+  return Object.fromEntries(names.map((name) => {
+    const version = program.parameters.find((parameter) => parameter.name === name)?.versions?.at(-1);
+    const values = Object.values(version?.values ?? {}).map(({ value }) => Number(value));
+    if (!version?.effective_from || values.length === 0 || !values.every(Number.isFinite)) throw new Error(`${manifestProgram.artifact} holds no numbers for ${name}`);
+    return [name, { values, from: version.effective_from }];
+  }));
+}
 
 function analyzeProgram(
   manifestProgram: ManifestProgram,
@@ -2035,6 +2051,7 @@ async function main() {
     release_tag: lock.release_tag,
     corpus_sha: lock.corpus_sha,
     repo: lock.repo,
+    limits: limitsIn(selectedPrograms.find((mp) => mp.artifact === "us-fiit.compiled.json"), CREDIT_LIMITS),
     programs,
     corpus_paths: corpusPaths,
   };

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { getProgram } from "./catalog";
 import type { ExecutionResponse, OutputValue } from "./engine";
@@ -12,6 +12,7 @@ import {
   type MemberSpec,
 } from "./request-builder";
 import { tools } from "./tools";
+import { liftCreditPause } from "../../scripts/lift-credit-pause";
 import { engineAvailable, memberCheck, numericOutput } from "../../scripts/snap-scenarios";
 
 // 26 USC 24(h)(7): a child counts for the $2,200 credit only with the
@@ -28,6 +29,12 @@ const GATE = "ctc_qualifying_child_under_subsection_h";
 const TP_SSN_INCLUDED = "taxpayer_or_spouse_ssn_included_on_return";
 const TP_SSN_VALID = "taxpayer_or_spouse_ssn_is_valid_for_subsection_h";
 const hasEngine = engineAvailable();
+// The tools give no amount of the credit at the moment (paused-credits.ts).
+let pauseAgain = () => {};
+beforeAll(() => {
+  pauseAgain = liftCreditPause();
+});
+afterAll(() => pauseAgain());
 if (process.env.REQUIRE_ENGINE === "1" && !hasEngine) {
   throw new Error("REQUIRE_ENGINE=1 but no hosted or local engine is available");
 }

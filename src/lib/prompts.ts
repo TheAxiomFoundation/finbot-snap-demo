@@ -7,9 +7,10 @@ import { annualUpdateDigestNote, periodStartDate } from "./annual-updates";
 import { getCatalog, type CatalogProgram } from "./catalog";
 import { FINBOT_MODEL_NAME } from "./model";
 import { MODEL_PROVIDER, modelDisplayName } from "./model-label";
+import { TAX } from "./paused-credits";
 import { isPaused, pausedReply } from "./paused-programs";
 import { defaultPeriodFor } from "./request-builder";
-import { notCalculated, partialStops, publishedResults } from "./stopped-results";
+import { notCalculated, partialStops, publishedResults, together } from "./stopped-results";
 
 let cached: { key: string; prompt: string } | null = null;
 
@@ -33,7 +34,7 @@ For a paused program these rules win over everything below:
 /** The results that stopped-results.ts takes out; "" when none is. */
 function stoppedSection(programs: CatalogProgram[]): string {
   const lines = programs.flatMap((p) =>
-    notCalculated(p, partialStops(p.slug)).map(({ outputs, reason }) => `- ${p.slug} — ${outputs.join(", ")}: "${reason}"`)
+    together(notCalculated(p, partialStops(p.slug))).map(({ outputs, reason }) => `- ${p.slug} — ${outputs.join(", ")}: "${reason}"`)
   );
   if (lines.length === 0) return "";
   return `
@@ -44,6 +45,7 @@ ${lines.join("\n")}
 For these results, these rules win over everything below:
 - Never state one: not from memory, not worked out from other results, not as $0, "not met" or "not eligible". The program's other results stand; give them as usual, each under its own name, and don't call one of them the missing result.
 - Under your answer the app prints each sentence from \`not_calculated\`. Don't write it yourself.
+- The federal child tax credit (with the credit for other dependents and the additional child tax credit) and the earned income tax credit are left out whatever facts the user gives. When the user asks about one of them, call lookup_value once for ${TAX}, output \`ctc_after_advance_payments\` or \`eitc\`, without facts. The app then writes the whole answer, with the limits that hold for everybody and the IRS's own tool; it also gives the amounts of other programs you calculated. Ask the user for no facts about these credits.
 - On \`kind: result_stopped\`, reply with the sentences in \`error\`, word for word, with no other section around them. Never leave out or change a fact the user gave, and never fill in a deduction or a limit yourself, to get an amount.`;
 }
 

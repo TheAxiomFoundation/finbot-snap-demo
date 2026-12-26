@@ -1,0 +1,9 @@
+/** The parameters of the federal income tax that hold the limits of the paused
+ *  credits (paused-credits.ts). scripts/generate-catalog.ts reads their numbers
+ *  from the release into the catalogue. */
+export const CREDIT_LIMITS = [
+  "ctc_child_maximum_amount", "ctc_child_age_ceiling_exclusive", "ctc_other_dependent_amount_under_subsection_h", "ctc_refundable_child_amount",
+  "ctc_other_phase_out_threshold_under_subsection_h", "ctc_joint_phase_out_threshold_under_subsection_h",
+  "eitc_maximum_credit_amounts", "eitc_threshold_phaseout_amounts_other", "eitc_threshold_phaseout_amounts_joint", "eitc_maximum_investment_income",
+  "eitc_childless_minimum_age", "eitc_childless_age_ceiling_exclusive",
+] as const;

@@ -44,7 +44,7 @@ import { resultOf, takenAsGiven, type Given } from "./snap-given";
 import { ageContradiction, questionBefore, SNAP_TABLE_VALUES, type ChatTurn, type HouseholdQuestion } from "./snap-household";
 import { memberRefusal, memberRules, type MemberRefusal } from "./snap-members";
 import { undeterminedSnap } from "./snap-undetermined";
-import { activeStops, besideLookup, familyAtZero, publishedResults, withoutStopped, type Family, type Stop } from "./stopped-results";
+import { activeStops, besideLookup, familyAtZero, partialStops, publishedResults, withoutStopped, type Family, type Stop } from "./stopped-results";
 
 const FactsSchema = z
   .record(z.union([z.boolean(), z.number(), z.string()]))
@@ -520,6 +520,9 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           const meta = resolveOutput(program, output);
           const paused = pausedSnapOf(program, meta);
           if (paused) return pausedProgram(paused);
+          // A paused credit is refused before the facts are read: none opens it.
+          const credit = partialStops(program.slug).find((stop) => stop.brief && stop.outputs?.includes(meta.name));
+          if (credit) return stoppedCall(program.slug, [credit]);
           const options: BuildOptions = { program, period, facts, members, outputsOverride: [meta.name] };
           const tableValue = SNAP_TABLE_VALUES.has(meta.name);
           const refusal = beforeSnap(options, tableValue, chat) ?? (tableValue ? undefined : barredHere.get(program.slug));

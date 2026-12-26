@@ -14,6 +14,7 @@
  * release that fills one no longer waits for its input, and the test of this
  * list names it, and what the entry still stands for.
  */
+import { CHILD_CREDIT, CREDITS_LEFT_OUT, EARNED_CREDIT, TAX } from "./paused-credits";
 import type { ShapedResult } from "./request-builder";
 
 export interface Stop {
@@ -41,6 +42,9 @@ export interface Stop {
   /** For an entry about income: what stands under an amount for which none was
    *  stated, so that nobody takes it for the amount with income. */
   without?: string;
+  /** For the two paused credits: what stands under a calculation of the whole
+   *  tax, which leaves them out without having been asked for them. */
+  brief?: string;
 }
 
 /** A program whose amounts are $0 until somebody says who is in the family. */
@@ -180,7 +184,24 @@ export const STOPS: Stop[] = [
     under: ["regular_tax_before_credits"],
     sentence:
       "Axiom can't put together the final federal income tax yet: a step between the regular tax and the credits is missing. " +
-      "Axiom can calculate the regular tax, the child tax credit and the earned income credit separately. The IRS or a tax preparer can tell you the final amount.",
+      "Axiom can calculate the regular tax before credits. The IRS or a tax preparer can tell you the final amount.",
+  },
+  // The two credits, whatever the facts (paused-credits.ts).
+  {
+    program: TAX,
+    missing: [],
+    alsoMissing: ["questions about each child's Social Security number, other credits and a credit that was denied before"],
+    outputs: CHILD_CREDIT.outputs,
+    sentence: CHILD_CREDIT.sentence,
+    brief: CREDITS_LEFT_OUT,
+  },
+  {
+    program: TAX,
+    missing: [],
+    alsoMissing: ["questions about each child's Social Security number, income from investments and a credit that was denied before"],
+    outputs: EARNED_CREDIT.outputs,
+    sentence: EARNED_CREDIT.sentence,
+    brief: CREDITS_LEFT_OUT,
   },
 
   // -- Some results of a program, where a fact is stated ---------------------
@@ -288,6 +309,9 @@ export const wholeStop = (slug: string): string | null =>
 /** The entries for some of a program's results, whatever the facts. */
 export const partialStops = (slug: string): Stop[] => STOPS.filter((stop) => stop.program === slug && stop.outputs);
 
+/** What to say of them where nobody asked for one: on the list of programs. */
+export const stopNotes = (slug: string): string[] => [...new Set(partialStops(slug).map((stop) => stop.brief ?? stop.sentence))];
+
 const names = (stops: readonly Stop[]) => new Set(stops.flatMap((stop) => stop.outputs ?? []));
 type Facts = Readonly<Record<string, unknown>>;
 type Members = ReadonlyArray<{ facts?: Facts }>;
@@ -323,10 +347,16 @@ export interface NotCalculated {
 type Published = { slug: string; certified_outputs: readonly string[]; primary_output: string; acknowledged_incomplete: readonly string[] };
 
 export const notCalculated = (program: Published, stops: readonly Stop[], asked: readonly string[] = []): NotCalculated[] =>
-  stops.map((stop) => ({
-    outputs: [...new Set([...program.certified_outputs, ...asked])].filter((name) => stop.outputs?.includes(name)),
-    reason: stop.sentence,
-  }));
+  stops.map((stop) => {
+    const outputs = [...new Set([...program.certified_outputs, ...asked])].filter((name) => stop.outputs?.includes(name));
+    // A result that the program doesn't publish is there because a call asked for it.
+    const byName = outputs.some((name) => !program.certified_outputs.includes(name));
+    return { outputs, reason: byName ? stop.sentence : stop.brief ?? stop.sentence };
+  });
+
+/** The entries with the same words as one. */
+export const together = (entries: readonly NotCalculated[]): NotCalculated[] =>
+  [...new Set(entries.map((entry) => entry.reason))].map((reason) => ({ outputs: entries.filter((entry) => entry.reason === reason).flatMap((entry) => entry.outputs), reason }));
 
 /** The entries about income that don't hold here, because none was stated. */
 const withoutIncome = (slug: string, stops: readonly Stop[]) => partialStops(slug).filter((stop) => stop.without && !stops.includes(stop));
@@ -407,7 +437,7 @@ export function withoutStopped(program: Published, result: ShapedResult, stops: 
     ...result,
     primary_output: stopped.has(result.primary_output) ? null : result.primary_output,
     outputs,
-    not_calculated: [...missing, ...labels.filter(({ reason }) => !missing.some((entry) => entry.reason === reason))],
+    not_calculated: [...together(missing), ...labels.filter(({ reason }) => !missing.some((entry) => entry.reason === reason))],
     ...(result.member_checks && {
       member_checks: result.member_checks.map((member) => ({ ...member, ...(member.checks && { checks: kept(member.checks) }) })),
     }),

@@ -2,6 +2,89 @@
  "release_tag": "program-artifacts-16a667719019",
  "corpus_sha": "16a6677190194da2431a78fcaa5b6548cd0e2845",
  "repo": "TheAxiomFoundation/rulespec-us",
+ "limits": {
+  "ctc_child_maximum_amount": {
+   "values": [
+    2200
+   ],
+   "from": "2026-01-01"
+  },
+  "ctc_child_age_ceiling_exclusive": {
+   "values": [
+    17
+   ],
+   "from": "2018-01-01"
+  },
+  "ctc_other_dependent_amount_under_subsection_h": {
+   "values": [
+    500
+   ],
+   "from": "2018-01-01"
+  },
+  "ctc_refundable_child_amount": {
+   "values": [
+    1700
+   ],
+   "from": "2026-01-01"
+  },
+  "ctc_other_phase_out_threshold_under_subsection_h": {
+   "values": [
+    200000
+   ],
+   "from": "2018-01-01"
+  },
+  "ctc_joint_phase_out_threshold_under_subsection_h": {
+   "values": [
+    400000
+   ],
+   "from": "2018-01-01"
+  },
+  "eitc_maximum_credit_amounts": {
+   "values": [
+    664,
+    4427,
+    7316,
+    8231
+   ],
+   "from": "2026-01-01"
+  },
+  "eitc_threshold_phaseout_amounts_other": {
+   "values": [
+    10860,
+    23890,
+    23890,
+    23890
+   ],
+   "from": "2026-01-01"
+  },
+  "eitc_threshold_phaseout_amounts_joint": {
+   "values": [
+    18140,
+    31160,
+    31160,
+    31160
+   ],
+   "from": "2026-01-01"
+  },
+  "eitc_maximum_investment_income": {
+   "values": [
+    12200
+   ],
+   "from": "2026-01-01"
+  },
+  "eitc_childless_minimum_age": {
+   "values": [
+    25
+   ],
+   "from": "2026-01-01"
+  },
+  "eitc_childless_age_ceiling_exclusive": {
+   "values": [
+    65
+   ],
+   "from": "2026-01-01"
+  }
+ },
  "programs": [
   {
    "slug": "us-ak-tanf",

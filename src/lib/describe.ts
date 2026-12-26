@@ -9,7 +9,7 @@ import { annualUpdateNoticesAt, periodStartDate } from "./annual-updates";
 import { slotDefaultAt, type CatalogProgram } from "./catalog";
 import { programDisclosures } from "./catalog-overlay";
 import { defaultPeriodFor, memberCountSlotNames, synthesizesMembers } from "./request-builder";
-import { notCalculated, partialStops, publishedResults } from "./stopped-results";
+import { notCalculated, partialStops, publishedResults, together } from "./stopped-results";
 
 /** Compact one-token slot description:
  *  `name:dtype`, `=default` when non-zero/false, `{1=joint,2=separate}` for
@@ -82,7 +82,7 @@ export function describeProgramPayload(program: CatalogProgram, inputsSearch?: s
       .filter((r) => r.used)
       .map((r) => ({ name: shortName(r.name), related_entity: r.related_entity })),
     ...publishedResults(program),
-    ...(stops.length > 0 && { not_calculated: notCalculated(program, stops) }),
+    ...(stops.length > 0 && { not_calculated: together(notCalculated(program, stops)) }),
     disclosures: [
       ...programDisclosures(program),
       ...annualUpdateNoticesAt(program, periodStart),

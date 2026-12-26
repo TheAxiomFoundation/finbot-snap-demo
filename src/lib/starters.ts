@@ -35,7 +35,12 @@ export const BBCE_STARTERS: readonly string[] = [
  *    $498 in 10/10 without saying it couldn't confirm the rate (4/10 still
  *    suggest checking the current amount with DWS), but then the question
  *    names no month. Same as the axiom.org/aspen live-demo question.
- *  - EITC: plain model answers "about $3,650" from the 2025 schedule or
+ *  - Federal tax: the regular tax before credits on a stated taxable income,
+ *    $5,752 for this one (IRS Rev. Proc. 2025-32: 10% to $12,400, 12% above).
+ *    It stands in for the EITC starter below while that credit is paused
+ *    (paused-credits.ts), and hasn't been run against the plain model.
+ *  - EITC (paused): "Single dad, kids 8 and 5 with SSNs, $40,000 in wages in
+ *    2026. What's my EITC?" The plain model answers "about $3,650" from the 2025 schedule or
  *    gives a range; IRS Rev. Proc. 2025-32 (two children: $7,316 maximum,
  *    phase-out from $23,890 at 21.06%) gives $3,923, matching the engine and
  *    PolicyEngine. Grounded 5/5 once failed judgments carry `failed_because`
@@ -78,6 +83,6 @@ export const BBCE_STARTERS: readonly string[] = [
  *  compare-mode sides run without it. */
 export const STARTERS: readonly string[] = [
   "What's the maximum monthly TANF cash benefit in Utah this month for a single parent with two children and no income?",
-  "Single dad, kids 8 and 5 with SSNs, $40,000 in wages in 2026. What's my EITC?",
+  "I'm single with $50,000 of taxable income in 2026. What's my federal income tax before credits?",
   "I'm 30, not disabled, and a refugee without a green card yet. I live alone in Colorado with no income or savings. Can I get SNAP?",
 ];

@@ -13,6 +13,7 @@ import { runCompiled } from "./engine";
 import * as grounding from "./grounding";
 import * as pausedAnswers from "./paused-answer";
 import { answerStream, chatTurns, pausedComparison, withoutPausedResults, type ToolOutcome } from "./paused-answer";
+import { EARNED_CREDIT, withLinks } from "./paused-credits";
 import { PAUSED_PROGRAMS, pausedReply } from "./paused-programs";
 import * as prefetch from "./prefetch";
 import * as prompts from "./prompts";
@@ -76,11 +77,11 @@ describe("an answer in which a paused State's SNAP was refused", () => {
 
   it("no other answer is changed", async () => {
     for (const answer of [
-      "**You'd get $4,400** ($2,200 for each child). Your SNAP stays at $300.",
+      "**Your regular tax is $7,040** ($587 a month). Your SNAP stays at $300.",
       "**Yes, you likely qualify: your SNAP benefits don't count as income for TANF.**",
       "**Estimated SNAP: $485/month.**",
     ]) {
-      for (const question of ["I'm in Georgia on SNAP. What's my child tax credit?", ASKED, "Hello"]) expect(await shown([text(answer), ...END], [question])).toBe(answer);
+      for (const question of ["I'm in Georgia on SNAP. What's my federal tax?", ASKED, "Hello"]) expect(await shown([text(answer), ...END], [question])).toBe(answer);
     }
   });
 });
@@ -96,13 +97,13 @@ describe("an answer in which Florida's cash program was asked for food stamps", 
   };
 
   it("loses the SNAP amount, also beside another program's result", async () => {
-    const eitc = result("us-fiit", { program: "us-fiit", name: "eitc", value: 3923 }, "lookup_value");
+    const tax = result("us-fiit", { program: "us-fiit", name: "regular_tax_before_credits", value: 5020 }, "lookup_value");
     const looked = await called("lookup_value", { program: "us-fl-tca", output });
     const computed = await called("compute", { program: "us-fl-tca", extra_outputs: [output] });
     for (const line of ["SNAP $198", "**Food stamps: $198 a month**", "| SNAP | $198 |"]) {
-      const says = [...eitc, text(`Your EITC is $3,923.\n${line}`), ...END];
-      expect(await shown([...looked, ...says], ["What do I get in Florida?"]), line).toBe(`${FOOD}\n\nYour EITC is $3,923.`);
-      expect(await shown([...computed, ...says], ["What do I get in Florida?"]), line).toBe(`${FOOD}\n\n${CASH}\n\nYour EITC is $3,923.`);
+      const says = [...tax, text(`Your regular tax is $5,020.\n${line}`), ...END];
+      expect(await shown([...looked, ...says], ["What do I get in Florida?"]), line).toBe(`${FOOD}\n\nYour regular tax is $5,020.`);
+      expect(await shown([...computed, ...says], ["What do I get in Florida?"]), line).toBe(`${FOOD}\n\n${CASH}\n\nYour regular tax is $5,020.`);
     }
   });
 
@@ -351,16 +352,24 @@ describe("the routes", () => {
     vi.mocked(runCompiled).mockImplementation(mockRun());
   });
 
+  it("write the answer once a call asked for a paused credit, in either language", async () => {
+    const eitc = callTool("lookup_value", { program: "us-fiit", output: "eitc" });
+    for (const question of ["What's my EITC with two kids and $18,000?", "¿Cuánto recibo del EITC con dos hijos y $18,000?", "What do I get back for my two kids?"]) {
+      expect(await answer([eitc, say("About $7,200.")], question)).toBe(withLinks(EARNED_CREDIT.sentence));
+      expect(await answer([[...say("Probably $7,200."), ...eitc], say("As I said.")], question)).toBe(withLinks(EARNED_CREDIT.sentence));
+    }
+    expect(await answer([say("About $7,200.")], "What's my EITC with two kids and $18,000?")).toBe(withLinks(EARNED_CREDIT.sentence));
+  });
+
   it("answer about another program in the same State, and give the reply beside it", async () => {
     const text = "Cash assistance is a separate program.";
     const steps = [[...callTool("compute", { program: "us-ga-tanf" }), ...callTool("lookup_value", { program: "us-ga-snap", output: "snap_benefit" })], say(text)];
     expect(await answer(steps, "TANF and SNAP in Georgia?")).toBe(`${GEORGIA}\n\n${text}`);
   });
 
-  it("stream a chat without SNAP piece by piece, and hold one about SNAP until it's clear that nothing was refused", async () => {
+  it("send every answer in one piece, once it's clear what the tools refused", async () => {
     const text = "Your tax is $4,120 this year.";
-    expect(await pieces([say(text)], "What's my federal tax on $60,000 in Georgia?")).toEqual(text.split(/(?<= )/));
-    expect(await pieces([say(text)], "How much SNAP in New York?")).toEqual([text]);
+    for (const question of ["What's my federal tax on $60,000 in Georgia?", "How much SNAP in New York?"]) expect(await pieces([say(text)], question)).toEqual([text]);
   });
 
   it("the compare column gives the paused State's reply only where the last question names it, without asking the model", async () => {

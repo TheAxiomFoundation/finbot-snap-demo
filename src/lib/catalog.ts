@@ -196,6 +196,9 @@ export interface Catalog {
   release_tag: string;
   corpus_sha: string;
   repo: string;
+  /** The numbers of some parameters of the federal income tax, by name, each
+   *  with the first day they hold (credit-limits.ts). */
+  limits: Record<string, { values: number[]; from: string }>;
   programs: CatalogProgram[];
   corpus_paths: Record<string, string>;
 }
