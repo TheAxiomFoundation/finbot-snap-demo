@@ -86,8 +86,8 @@ describe("an answer in which a paused State's SNAP was refused", () => {
 });
 
 describe("an answer in which a program was refused beside another one's result", () => {
-  const eitc = result("us-fiit", { program: "us-fiit", name: "eitc", value: 3923.23, applied: { facts_applied: { wages: 40000 } } }, "lookup_value");
-  const RIGHT = "Your EITC is $3,923, or about $327 a month, on wages of $40,000.";
+  const tax = result("us-fiit", { program: "us-fiit", name: "regular_tax_before_credits", value: 3923.23, applied: { facts_applied: { wages: 40000 } } }, "lookup_value");
+  const RIGHT = "Your regular tax is $3,923, or about $327 a month, on wages of $40,000.";
   /** The parts of a refused call, with the result that the tools give. */
   const refused = async (toolName: "compute" | "lookup_value", args: { program: string } & Record<string, unknown>) => {
     const tool = createTools()[toolName].execute as unknown as (args: object, options: object) => Promise<object>;
@@ -105,7 +105,7 @@ describe("an answer in which a program was refused beside another one's result",
       ["SNAP $198", ""], ["**Food stamps: $198 a month**", ""], ["| SNAP | $198 |", ""], ["SNAP is $0.", ""],
       ["- You would get $198.", `\n\n${AMOUNT_LEFT_OUT}`], ["Florida: $198", `\n\n${AMOUNT_LEFT_OUT}`],
     ]) {
-      const says = [...eitc, text(`${RIGHT}\n${line}`), ...END];
+      const says = [...tax, text(`${RIGHT}\n${line}`), ...END];
       expect(await shown([...looked, ...says], ["What do I get in Florida?"]), line).toBe(`${SNAP_REPLY}\n\n${RIGHT}${more}`);
       expect(await shown([...computed, ...says], ["What do I get in Florida?"]), line).toBe(`${SNAP_REPLY}\n\n${pausedReply("us-fl-tca")}\n\n${RIGHT}${more}`);
     }
@@ -120,8 +120,8 @@ describe("an answer in which a program was refused beside another one's result",
       const kind = program === "us-il-scretd" ? "Property tax deferral" : "Cash assistance";
       for (const toolName of ["compute", "lookup_value"] as const) {
         const call = await refused(toolName, { program, output: "x" });
-        for (const line of [`${kind}: $303 a month`, `${kind}: $0`, `In ${states[program]} you'd get $303.`, "- about 303 dollars", `EITC $3,923, ${kind.toLowerCase()} $303`]) {
-          expect(await shown([...call, ...eitc, text(`${RIGHT}\n${line}`), ...END], ["What do I get?"]), `${program} ${line}`).toBe(`${pausedReply(program)}\n\n${RIGHT}\n\n${AMOUNT_LEFT_OUT}`);
+        for (const line of [`${kind}: $303 a month`, `${kind}: $0`, `In ${states[program]} you'd get $303.`, "- about 303 dollars", `Tax $3,923, ${kind.toLowerCase()} $303`]) {
+          expect(await shown([...call, ...tax, text(`${RIGHT}\n${line}`), ...END], ["What do I get?"]), `${program} ${line}`).toBe(`${pausedReply(program)}\n\n${RIGHT}\n\n${AMOUNT_LEFT_OUT}`);
         }
       }
     }
@@ -138,37 +138,37 @@ describe("an answer in which a program was refused beside another one's result",
       expect(await beside(calls, `${RIGHT}\n${say}\nAnd $77 more.`, question), say).toBe(`${KANSAS}\n\n${RIGHT}\n\n${AMOUNT_LEFT_OUT}`);
 
     it("with an amount the visitor wrote", async () => {
-      await stays(eitc, "You said that your rent is $1,150.", "I earned $40,000 and my rent is 1150. What do I get?");
-      await goes(eitc, "You said that your rent is $1,250.", "I earned $40,000 and my rent is 1150. What do I get?");
+      await stays(tax, "You said that your rent is $1,150.", "I earned $40,000 and my rent is 1150. What do I get?");
+      await goes(tax, "You said that your rent is $1,250.", "I earned $40,000 and my rent is 1150. What do I get?");
     });
 
     it("with a calculated amount by the month and by the year", async () => {
       await stays(result("us-ga-tanf", TANF.result as object), "TANF in Georgia: $280 a month ($3,360 a year), with an income of $0.", "TANF in Kansas or Georgia? I have $0.");
-      await stays(eitc, "That is $326.94 a month.");
-      await goes(eitc, "That is $75 a week.");
+      await stays(tax, "That is $326.94 a month.");
+      await goes(tax, "That is $75 a week.");
     });
 
     it("with an amount that the law fixes and a look-up returned", async () => {
       const threshold = result("us-fiit", { name: "income_tax_bracket_2_threshold", value: 50400 }, "lookup_value");
-      await stays([...eitc, ...threshold], "The 22% rate begins at $50,400.");
-      await goes(eitc, "The 22% rate begins at $50,400.");
+      await stays([...tax, ...threshold], "The 22% rate begins at $50,400.");
+      await goes(tax, "The 22% rate begins at $50,400.");
       const text32 = law("us:statutes/26/32/c/2", "earned income up to $5,280 is counted");
-      await stays([...eitc, ...text32], "The law names $5,280.");
+      await stays([...tax, ...text32], "The law names $5,280.");
       // Not a paused program's own law, and not as its amount.
-      await goes([...eitc, ...text32], "Cash assistance in Kansas: $5,280.");
-      await goes([...eitc, ...law("us-ks:policies/kansas-dcf/keesm", "a benefit of $303")], "You'd get $303.");
+      await goes([...tax, ...text32], "Cash assistance in Kansas: $5,280.");
+      await goes([...tax, ...law("us-ks:policies/kansas-dcf/keesm", "a benefit of $303")], "You'd get $303.");
     });
 
     it("with the sum of two results, but not with their difference", async () => {
       const state = result("us-ny-income-tax", { primary_output: "ny_income_tax", outputs: [{ name: "ny_income_tax", value: 1200.5 }, { name: "other", value: 17 }] });
-      await stays([...eitc, ...state], "Together that's $5,123.73, or $5,124.");
-      await goes([...eitc, ...state], "That leaves $2,722.73.");
-      await goes([...eitc, ...state], "Together that's $3,940.");
-      await goes([...eitc, ...eitc], "Together that's $7,846.");
+      await stays([...tax, ...state], "Together that's $5,123.73, or $5,124.");
+      await goes([...tax, ...state], "That leaves $2,722.73.");
+      await goes([...tax, ...state], "Together that's $3,940.");
+      await goes([...tax, ...tax], "Together that's $7,846.");
     });
 
     it("but no number of a legal id", async () => {
-      await goes(result("us-fiit", { name: "eitc", value: 3923.23, id: "us:statutes/26/273#eitc", applied: { facts_applied: { wages: 40000 } } }, "lookup_value"), "You'd get $273.");
+      await goes(result("us-fiit", { name: "regular_tax_before_credits", value: 3923.23, id: "us:statutes/26/273#tax", applied: { facts_applied: { wages: 40000 } } }, "lookup_value"), "You'd get $273.");
     });
   });
 });
