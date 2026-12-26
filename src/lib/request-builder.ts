@@ -1640,7 +1640,12 @@ export interface ShapedResult {
   stamps: Stamps;
 }
 
+/** Labels that a rule's name would make unclear. No advance payments have been
+ *  made since 2021. */
+const LABELS: Readonly<Record<string, string>> = { ctc_after_advance_payments: "Child tax credit" };
+
 export function labelFor(name: string): string {
+  if (LABELS[name]) return LABELS[name];
   const words = name.replace(/_/g, " ");
   return words.charAt(0).toUpperCase() + words.slice(1);
 }

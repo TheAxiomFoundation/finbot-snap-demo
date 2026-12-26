@@ -38,6 +38,12 @@ export const PAIRS: ReadonlyArray<readonly [string, string]> = [
   ["The credit gets smaller for high incomes.", "El crédito es menor cuando los ingresos son altos."],
   ["Axiom needs it for your earned income tax credit.", `Axiom lo necesita para su ${EITC}.`],
   ["Axiom can't calculate the earned income tax credit yet for somebody with income from abroad.", `Axiom todavía no puede calcular el ${EITC} de una persona con ingresos del extranjero.`],
+  ["These amounts are without the additions for age and blindness.", "Estas cantidades no incluyen los aumentos por edad y por ceguera."],
+  [
+    "Somebody who can be claimed as a dependent, or who files separately while the spouse itemizes, may get less.",
+    "Una persona a la que otra puede declarar como dependiente, o que presenta una declaración por separado mientras su cónyuge detalla las deducciones, puede recibir menos.",
+  ],
+  ["A State's income tax can have its own amounts. Source: IRS, Rev. Proc. 2025-32.", "El impuesto sobre los ingresos de un estado puede tener sus propias cantidades. Fuente: IRS, Rev. Proc. 2025-32."],
   ["This assumes that your income from investments is within the limit for this credit.", "Esto supone que sus ingresos por inversiones no pasan del límite de este crédito."],
   ["Axiom can't give your earned income tax credit here either.", `En este caso, Axiom tampoco puede darle su ${EITC}.`],
   ["Axiom needs this for the child tax credit: when the credit is larger than your tax, you may get only part of the rest.", `Axiom necesita este dato para el ${CTC}: cuando el crédito es mayor que su impuesto, es posible que reciba solo una parte del resto.`],
@@ -138,6 +144,19 @@ const NAME = "([A-Z][a-z]+(?: [A-Z][a-z]+)?)";
 const TEMPLATES: ReadonlyArray<readonly [RegExp, (...found: string[]) => string]> = [
   [/We don't have the (\d{4}) amounts yet\. I can calculate (\d{4}): just write "\2"\./g, (_, year, last) => `Todavía no tenemos las cantidades de ${year}. Puedo calcular ${last}: escriba solo "${last}".`],
   [/Axiom can calculate the child tax credit only for (\d{4}) so far\./g, (_, year) => `Por ahora, Axiom puede calcular el ${CTC} solo para ${year}.`],
+  [/The federal standard deduction for (\d{4}):/g, (_, year) => `La deducción estándar federal de ${year}:`],
+  [/^- Single: (?=\$)/g, () => "- Soltero: "],
+  [/^- Married filing separately: (?=\$)/g, () => "- Casado que presenta una declaración por separado: "],
+  [/^- Head of household: (?=\$)/g, () => "- Cabeza de familia: "],
+  [/^- Married filing jointly, or a qualifying surviving spouse: (?=\$)/g, () => "- Casados que presentan una declaración conjunta, o cónyuge sobreviviente que reúne los requisitos: "],
+  [
+    /Somebody who is 65 or older gets (\$[\d,]+) more, and somebody who is blind gets (\$[\d,]+) more as well\./g,
+    (_, age, blind) => `Una persona de 65 años o más recibe ${age} más, y una persona ciega recibe también ${blind} más.`,
+  ],
+  [
+    /For somebody who is married or a surviving spouse, each addition is (\$[\d,]+), and on a joint return both spouses can have them\./g,
+    (_, amount) => `Para una persona casada o un cónyuge sobreviviente, cada aumento es de ${amount}, y en una declaración conjunta pueden recibirlos los dos cónyuges.`,
+  ],
   [/Your earned income tax credit for (\d{4}) is (\$[\d,.]*\d)\./g, (_, year, amount) => `Su ${EITC} de ${year} es de ${amount}.`],
   [/Your regular tax for (\d{4}), before credits, is (\$[\d,.]*\d)\./g, (_, year, amount) => `Su impuesto regular de ${year}, antes de los créditos, es de ${amount}.`],
   [

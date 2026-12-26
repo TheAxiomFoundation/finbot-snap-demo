@@ -38,6 +38,7 @@ import { isPaused, pausedReply, pausedSnapOf } from "./paused-programs";
 import { givenLines, type Given } from "./snap-given";
 import { SNAP_TABLE_VALUES, type ChatTurn } from "./snap-household";
 import { forVisitor } from "./spanish";
+import { deductionAnswer, deductionIn, namesDeduction } from "./standard-deduction";
 import { STATE_NAMES } from "./state-names";
 import { activeStops, DENIED, withoutOneByOne } from "./stopped-results";
 
@@ -402,6 +403,8 @@ export function answerStream<TOOLS extends ToolSet>(
       [...JSON.stringify([...history.filter((outcome) => !holdsCredit(outcome)), ...outcomes].filter(calculatedFor).map((outcome) => outcome.result)).matchAll(/\d+(\.\d+)?/g)].flatMap(([n]) => [Math.floor(+n), Math.round(+n)]);
     /** The visitor asks about a year whose amounts the rules don't hold yet. */
     const later = laterYear(chat);
+    /** The visitor asks for the federal standard deduction, or speaks of it. */
+    const deduction = deductionIn(chat, aboutSnap);
     /** Whether an earlier answer of the chat gave the child tax credit. */
     const checked = history.some((outcome) => creditIn(outcome.result)?.state === "shown");
     /** The visitor just said that a credit was denied, in a chat about taxes. */
@@ -410,10 +413,15 @@ export function answerStream<TOOLS extends ToolSet>(
       release(true);
       const credit = creditAfter(outcomes);
       if (isHeld(credit)) return ownAnswer(credit, credit.sentence);
-      // The chat's last word on the credit is that it can't be given, and this
-      // answer checked nothing new.
+      // The standard deduction, where nothing was calculated: the app's answer
+      // for the question, and for an amount that the model states.
+      if (deduction && !outcomes.some(calculatedFor) && (deduction === "asks" || (namesDeduction(ready) && namesAmount(ready, numbersIn(chat), Infinity)))) {
+        return [...shown(), later ?? deductionAnswer(getCatalog().amounts)].join("\n\n");
+      }
       // An amount for a later year that no call gave is the model's own.
       if (later && !outcomes.some(calculatedFor) && namesAmount(ready, numbersIn(chat), Infinity)) return [...shown(), later].join("\n\n");
+      // The chat's last word on the credit is that it can't be given, and this
+      // answer checked nothing new.
       const silent = deniedNow && !outcomes.some(calculatedFor);
       if (credit === null && openCredit && (silent || namesAmount(ready, known()))) return ownAnswer(null, openCredit);
       // An amount for the credit that no call of the chat gave is the model's

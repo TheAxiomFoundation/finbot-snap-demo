@@ -30,6 +30,14 @@
   "us:policies/irs/rev-proc-2025-32/standard-deduction#head_of_household_standard_deduction_amount": {
    "value": 24150,
    "from": "2026-01-01"
+  },
+  "us:policies/irs/rev-proc-2025-32/standard-deduction#additional_standard_deduction_amount": {
+   "value": 1650,
+   "from": "2026-01-01"
+  },
+  "us:policies/irs/rev-proc-2025-32/standard-deduction#additional_standard_deduction_amount_unmarried_not_surviving_spouse": {
+   "value": 2050,
+   "from": "2026-01-01"
   }
  },
  "programs": [

@@ -29,6 +29,7 @@
  * out, so no amount of its own can.
  */
 import { formatValue } from "./money";
+import { DEDUCTION_AMOUNTS, DEDUCTIONS } from "./standard-deduction";
 
 export const TAX = "us-fiit";
 export const CREDIT = "ctc_after_advance_payments";
@@ -60,17 +61,9 @@ export const CHECK_OUTPUTS: readonly string[] = [...CREDIT_OUTPUTS, ...Object.va
 const PER_CHILD = "us:policies/irs/rev-proc-2025-32/child-tax-credit#ctc_refundable_child_amount";
 const RATE = "us:statutes/26/24/d#ctc_refundable_phase_in_rate";
 const ABOVE = "us:statutes/26/24/h#ctc_refundable_phase_in_threshold_under_subsection_h";
-const DEDUCTION = "us:policies/irs/rev-proc-2025-32/standard-deduction#";
-/** The standard deduction by the filing status's code. */
-const DEDUCTIONS: Readonly<Record<string, string>> = {
-  0: `${DEDUCTION}unmarried_individual_standard_deduction_amount`,
-  1: `${DEDUCTION}joint_or_surviving_spouse_standard_deduction_amount`,
-  2: `${DEDUCTION}married_filing_separately_standard_deduction_amount`,
-  3: `${DEDUCTION}head_of_household_standard_deduction_amount`,
-  4: `${DEDUCTION}joint_or_surviving_spouse_standard_deduction_amount`,
-};
-/** The legal ids that the generator reads for the check. */
-export const RULE_AMOUNTS: readonly string[] = [...new Set([PER_CHILD, RATE, ABOVE, ...Object.values(DEDUCTIONS)])];
+/** The legal ids that the generator reads: for the check, and for the answer on
+ *  the standard deduction. */
+export const RULE_AMOUNTS: readonly string[] = [...new Set([PER_CHILD, RATE, ABOVE, ...DEDUCTION_AMOUNTS])];
 export type RuleAmounts = Readonly<Record<string, { value: number; from: string; to?: string }>>;
 
 /** The tax table gives the tax for the middle of a $50 step, so it can be a few

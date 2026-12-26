@@ -125,6 +125,8 @@ describe("the numbers and the names", () => {
       [`${deduction}joint_or_surviving_spouse_standard_deduction_amount`]: { value: 32200, from: "2026-01-01" },
       [`${deduction}married_filing_separately_standard_deduction_amount`]: { value: 16100, from: "2026-01-01" },
       [`${deduction}head_of_household_standard_deduction_amount`]: { value: 24150, from: "2026-01-01" },
+      [`${deduction}additional_standard_deduction_amount`]: { value: 1650, from: "2026-01-01" },
+      [`${deduction}additional_standard_deduction_amount_unmarried_not_surviving_spouse`]: { value: 2050, from: "2026-01-01" },
     });
     expect(Object.keys(amounts).sort()).toEqual([...RULE_AMOUNTS].sort());
   });
