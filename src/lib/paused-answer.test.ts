@@ -16,6 +16,7 @@ import { answerStream, chatTurns, pausedComparison, withoutPausedResults, type T
 import { PAUSED_PROGRAMS, pausedReply } from "./paused-programs";
 import * as prefetch from "./prefetch";
 import * as prompts from "./prompts";
+import * as spanish from "./spanish";
 import { MEMBER_CANNOT_GET_SNAP } from "./snap-members";
 import { CITY_QUESTION, SNAP_QUESTION, STATE_QUESTION, type ChatTurn } from "./snap-household";
 import { UNDETERMINED } from "./snap-undetermined";
@@ -232,7 +233,7 @@ describe("the routes", () => {
     const filename = path.resolve(__dirname, "../app/api", file);
     const modules: Record<string, unknown> = {
       ai, "@/lib/copy": copy, "@/lib/grounding": grounding, "@/lib/paused-answer": pausedAnswers,
-      "@/lib/prefetch": prefetch, "@/lib/prompts": prompts, "@/lib/tools": { createTools },
+      "@/lib/prefetch": prefetch, "@/lib/prompts": prompts, "@/lib/spanish": spanish, "@/lib/tools": { createTools },
       "@/lib/rate-limit": { enforceRateLimit: () => null },
       "@/lib/model": { FINBOT_MODEL_NAME: "offline-test", REASONING_EFFORT: "low", finbotModel: () => model },
     };
@@ -345,6 +346,8 @@ describe("the routes", () => {
       expect(await response.json()).toEqual({ text: pausedReply(slug), by: "axiom" });
       expect(doGenerate).not.toHaveBeenCalled();
     }
+    const georgia = await route("raw/route.ts", modelOf([say("Unos $485 al mes.")]))("¿Cuánto SNAP recibiría en Georgia?");
+    expect(await georgia.json()).toEqual({ text: spanish.inSpanish(pausedReply("us-ga-snap")), by: "axiom" });
     // The programs that are stopped as a whole, by the words for their kind.
     const states: Record<string, string> = {
       "us-fl-tca": "Florida", "us-az-tanf": "Arizona", "us-ct-tanf": "Connecticut", "us-de-tanf": "Delaware", "us-ca-tanf": "California",

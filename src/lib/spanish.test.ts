@@ -76,7 +76,7 @@ describe("the pairs", () => {
     expect(alone).toMatch(/^Esto supone: usted vive en Colorado, 1 persona, .*, nadie tiene 60 años o más ni una discapacidad, .*sin .* ni .*, se cumplen las reglas de trabajo\. Si algo de esto no es correcto, dígamelo\.$/);
     for (const text of [
       alone, line("us-ny-snap", { household_size: 1, household_resides_in_new_york_city: true }), line("us-ny-snap", { household_size: 3, household_resides_in_new_york_city: false }),
-      line("us-ca-snap", { snap_countable_earned_income: 1800, household_shelter_costs_incurred: 1200.5 }, [{ facts: { member_is_us_citizen: true } }, { facts: { member_is_us_citizen: false } }]),
+      line("us-ca-snap", { snap_gross_monthly_earned_income: 1800, household_shelter_costs_incurred: 1200.5 }, [{ facts: { member_is_us_citizen: true } }, { facts: { member_is_us_citizen: false } }]),
     ]) expect(text).not.toMatch(ENGLISH);
     expect(inSpanish("$571 takes as given: you live in Colorado, 2 people.\n\n$646 takes as given: you live in Colorado, 3 people."))
       .toBe("$571 supone: usted vive en Colorado, 2 personas.\n\n$646 supone: usted vive en Colorado, 3 personas.");
