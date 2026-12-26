@@ -245,11 +245,14 @@ export const STOPS: Stop[] = [
   },
   {
     // The rules do have the step (snap_allotment), but the published amount
-    // goes past it, and without the day of application the step gives a full
-    // month, too.
+    // goes past it. Its own result isn't right yet, either: it counts a day
+    // too many, and a full month where nobody gave the day of application.
     program: "us-co-snap",
     missing: [],
-    alsoMissing: ["the first month in the published amount: snap_benefit is the full month's snap_monthly_allotment"],
+    alsoMissing: [
+      "the first month in the published amount: snap_benefit is the full month's snap_monthly_allotment",
+      "the days in snap_allotment: the app ends a month on the next one's first day, and the rule adds a day to it",
+    ],
     when: { given: ["initial_application_month", "application_date"] },
     outputs: [
       "snap_benefit", "snap_allotment", "snap_initial_month_prorated_allotment", "snap_initial_month_allotment_after_minimum_issuance",

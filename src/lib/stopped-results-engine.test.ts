@@ -47,9 +47,10 @@ describe.skipIf(!hasEngine)("the gaps in the pinned release", () => {
       program: getProgram("us-co-snap")!, period, facts: alone, extraOutputs: ["snap_monthly_allotment", "snap_allotment"],
     });
     const value = Object.fromEntries(outputs.map((o) => [o.name, o.value]));
-    expect(value).toMatchObject({ snap_benefit: 298, snap_monthly_allotment: 298 });
-    // Half a month's, by the rule for the day of application.
-    expect(value.snap_allotment).toBe(153);
+    // The rules' own step isn't right here either: from the 16th on, 16 of 31
+    // days make $153. The app ends a month on the next one's first day, and
+    // the rule adds a day to that: 17 of 32.
+    expect(value).toMatchObject({ snap_benefit: 298, snap_monthly_allotment: 298, snap_allotment: 158 });
   });
 
   it("us-fiit: the final tax is $0 beside a regular tax", async () => {
@@ -107,11 +108,12 @@ describe.skipIf(!hasEngine)("what the tools give", () => {
   it("Colorado's SNAP for a full month, and none for the first", async () => {
     const alone = { household_size: 1 };
     expect(values(await given("us-co-snap", alone))).toEqual({ snap_eligible: "holds", snap_benefit: 298 });
-    for (const month of [{ initial_application_month: true }, { application_date: "2026-01-16" }]) {
-      const first = await given("us-co-snap", { ...alone, ...month } as Facts);
+    const months: Facts[] = [{ initial_application_month: true }, { application_date: "2026-01-16" }];
+    for (const month of months) {
+      const first = await given("us-co-snap", { ...alone, ...month });
       expect(values(first)).toEqual({ snap_eligible: "holds" });
       expect(first.not_calculated).toEqual([{ outputs: ["snap_benefit"], reason: partialStops("us-co-snap")[0].sentence }]);
-      expect(await looked("us-co-snap", "snap_allotment", { ...alone, ...month } as Facts)).toMatchObject({ kind: "result_stopped" });
+      expect(await looked("us-co-snap", "snap_allotment", { ...alone, ...month })).toMatchObject({ kind: "result_stopped" });
     }
   }, 60_000);
 
