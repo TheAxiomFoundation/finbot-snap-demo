@@ -33,7 +33,7 @@ For a paused program these rules win over everything below:
 /** The results that stopped-results.ts takes out; "" when none is. */
 function stoppedSection(programs: CatalogProgram[]): string {
   const lines = programs.flatMap((p) =>
-    notCalculated(p, withPastYear(partialStops(p.slug), pastYear(p, periodStartDate(defaultPeriodFor(p))))).map(({ outputs, reason }) => `- ${p.slug} — ${outputs.join(", ")}: "${reason}"`)
+    notCalculated(p, withPastYear(p, partialStops(p.slug), pastYear(p, periodStartDate(defaultPeriodFor(p))))).map(({ outputs, reason }) => `- ${p.slug} — ${outputs.join(", ")}: "${reason}"`)
   );
   if (lines.length === 0) return "";
   return `

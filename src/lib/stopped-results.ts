@@ -491,10 +491,16 @@ export function pastYear(program: { slug: string; outputs: ReadonlyArray<{ name:
   };
 }
 
-/** The entries together with what `pastYear` takes out. An entry whose results
- *  are all among it is left to it. */
-export const withPastYear = (stops: readonly Stop[], past: Stop | null): Stop[] =>
-  past ? [...stops.filter((stop) => !covers(past, stop)), past] : [...stops];
+/** The entries together with what `pastYear` takes out. An entry whose
+ *  published results are all among it goes into it: one sentence is enough. */
+export function withPastYear(program: Published, stops: readonly Stop[], past: Stop | null): Stop[] {
+  if (!past) return [...stops];
+  const inside = stops.filter((stop) => {
+    const published = program.certified_outputs.filter((name) => stop.outputs!.includes(name));
+    return published.length > 0 && published.every((name) => past.outputs!.includes(name));
+  });
+  return [...stops.filter((stop) => !inside.includes(stop)), { ...past, outputs: [...new Set([past, ...inside].flatMap((stop) => stop.outputs!))] }];
+}
 
 /** The entries that hold for these facts and a period that starts on `start`,
  *  and those in `earlier`. An entry whose results another one takes out as

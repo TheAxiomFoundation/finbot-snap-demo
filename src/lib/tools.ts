@@ -500,7 +500,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           if (barred) noteBarred(barred);
           const withheld = barred ?? undetermined;
           if (withheld) return withheld;
-          const stops = withPastYear(stopsFor(options), past);
+          const stops = withPastYear(program, stopsFor(options), past);
           if (program.certified_outputs.every((name) => stops.some((stop) => stop.outputs?.includes(name)))) return stoppedCall(program.slug, stops);
           const family = familyAtZero(program.slug, stops, facts, members, full.outputs);
           if (family && !family.answered) return familyQuestion(family);

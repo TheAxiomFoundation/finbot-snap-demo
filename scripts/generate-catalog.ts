@@ -115,6 +115,8 @@ interface CatalogOutput {
   zero_unless?: string[];
   /** Earliest due date among annually reissued parameters this rule reaches. */
   annual_update_due?: string;
+  /** The first day on which an amount this rule reaches no longer holds. */
+  amounts_end?: string;
   /** The rule's dated formula versions (`effective_to` inclusive), when the
    *  compiled artifact carries any — the law the engine applies changes at
    *  each boundary. Absent for single-formula rules. */

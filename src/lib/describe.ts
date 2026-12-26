@@ -70,7 +70,7 @@ export function describeProgramPayload(program: CatalogProgram, inputsSearch?: s
   const memberCountSlots = (program.inputs[program.primary_entity] ?? []).filter(synthesizesMembers).map((slot) => slot.name);
   // With no member entity, members[] sets the count inputs on any entity.
   const noMemberCountSlots = program.member_entity ? [] : memberCountSlotNames(program);
-  const stops = withPastYear(partialStops(program.slug), pastYear(program, periodStart));
+  const stops = withPastYear(program, partialStops(program.slug), pastYear(program, periodStart));
   return {
     slug: program.slug,
     display_name: program.display_name,
