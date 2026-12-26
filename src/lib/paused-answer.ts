@@ -355,8 +355,12 @@ export function answerStream<TOOLS extends ToolSet>(
       if (paused.size > 0 && outcomes.some(calculatedFor)) {
         const calls = [...history, ...outcomes];
         const [sourced, legal] = [sourcedAmounts(chat, calls), legalAmounts(calls, paused)];
+        // The app's own sentences, as the model repeats them, aren't lines of
+        // its own: some say that a result would always be $0.
+        const sentences = replies.flatMap((reply) => reply.split(/(?<=[.?!]) /));
         const lines = text.split("\n");
-        const kept = lines.filter((line) => {
+        const kept = lines.filter((whole) => {
+          const line = sentences.reduce((rest, sentence) => rest.replaceAll(sentence, ""), whole);
           const amounts = amountsIn(line);
           const about = speaksOf(line, paused);
           if (about && IN_WORDS.test(line)) return false;
@@ -364,8 +368,10 @@ export function answerStream<TOOLS extends ToolSet>(
           const own = amounts.filter((n) => n !== 0 && !sourced.has(Math.round(n)) && (about || !legal.has(Math.round(n))));
           return own.length === 0 || (own.length < amounts.length && !about);
         });
-        if (kept.length < lines.length) omitted = true;
-        text = kept.join("\n");
+        if (kept.length < lines.length) {
+          omitted = true;
+          text = kept.join("\n").replace(/\n{3,}/g, "\n\n").replace(/^\n+/, "");
+        }
       }
       // The question is the whole reply, unless the answer calculated something.
       if (replies.length > paused.size && !outcomes.some(calculatedFor)) text = "";
