@@ -1,19 +1,23 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import fc from "fast-check";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
+
+import nextConfig from "../next.config";
+import * as evalUrl from "./eval-url";
 
 // Run the real entry point against synthetic AI SDK stream data. Every
 // case's numeric/tool requirements are satisfied so only the disclaimer
 // being tested can change the eval outcome; no app or model is contacted.
 const script = ts.transpileModule(
   readFileSync(new URL("./eval-llm.ts", import.meta.url), "utf8"),
-  { compilerOptions: { target: ts.ScriptTarget.ES2022 } }
+  { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }
 ).outputText;
 
-async function evaluateReply(reply: string) {
+async function runEval(reply: string, env: Record<string, string> = {}) {
   const output: string[] = [];
+  const urls: string[] = [];
   let exitCode: number | undefined;
   const amounts = [773, 994, 571, 572, 298, 923];
   const stream = [
@@ -24,13 +28,45 @@ async function evaluateReply(reply: string) {
 
   await runInNewContext(script, {
     AbortSignal,
+    exports: {},
+    require(name: string) {
+      if (name !== "./eval-url") throw new Error(`Unmocked dependency: ${name}`);
+      return evalUrl;
+    },
     console: { log: (...args: unknown[]) => output.push(args.join(" ")) },
-    fetch: async () => new Response(stream),
-    process: { env: {}, exit: (code: number) => { exitCode = code; } },
+    fetch: async (url: string) => {
+      urls.push(url);
+      return new Response(stream);
+    },
+    process: { env, exit: (code: number) => { exitCode = code; } },
   });
 
-  return { exitCode, overclaims: output.filter((line) => line.includes("reply overclaims:")) };
+  return { exitCode, urls: [...new Set(urls)], overclaims: output.filter((line) => line.includes("reply overclaims:")) };
 }
+
+async function evaluateReply(reply: string) {
+  const { exitCode, overclaims } = await runEval(reply);
+  return { exitCode, overclaims };
+}
+
+describe("LLM eval address", () => {
+  it("defaults to the chat route that `bun run dev` serves", async () => {
+    // Next serves src/app/api/chat/route.ts at <basePath>/api/chat, and plain
+    // `next dev` listens on 3000.
+    expect(existsSync(new URL("../src/app/api/chat/route.ts", import.meta.url))).toBe(true);
+    const { scripts } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+    expect(scripts.dev).toBe("next dev");
+    expect(nextConfig.basePath).toMatch(/^\/./);
+    expect((await runEval("")).urls).toEqual([`http://localhost:3000${nextConfig.basePath}/api/chat`]);
+  });
+
+  it.each([
+    "http://localhost:3947/gallery/chatbot",
+    "http://localhost:3947/gallery/chatbot/",
+  ])("uses FINBOT_EVAL_URL=%s as given, apart from a trailing slash", async (FINBOT_EVAL_URL) => {
+    expect((await runEval("", { FINBOT_EVAL_URL })).urls).toEqual(["http://localhost:3947/gallery/chatbot/api/chat"]);
+  });
+});
 
 const claim = fc.constantFrom(
   "certified", "verified", "validated", "guaranteed",
