@@ -9,9 +9,11 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
+import { answers } from "../../scripts/snap-scenarios";
 import { getCatalog } from "./catalog";
 import { INPUT_PLACEHOLDER, PAGE_METADATA, RAW_SYSTEM } from "./copy";
 import { describeProgramPayload } from "./describe";
+import { isPaused, pausedReply } from "./paused-programs";
 import { prefetchSection } from "./prefetch";
 import { buildSystemPrompt } from "./prompts";
 import { buildRequest, shapeResult } from "./request-builder";
@@ -20,10 +22,7 @@ import { tools } from "./tools";
 // lookup_value runs the engine; stub it so the payload test stays offline.
 vi.mock("./engine", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./engine")>()),
-  runCompiled: async () => ({
-    metadata: { requested_mode: "fast", actual_mode: "fast", fallback_reason: null },
-    results: [],
-  }),
+  runCompiled: (await import("../../scripts/mock-engine")).mockRun(),
 }));
 
 // Tool executes take (args, options); these tools ignore options.
@@ -68,8 +67,8 @@ describe("no certified claims", () => {
     expect(listed).toContain("published_output");
     expect(listed).not.toMatch(CERTIFIED);
     for (const program of getCatalog().programs) {
-      const looked = JSON.stringify(await run(tools.lookup_value, { program: program.slug, output: program.primary_output }));
-      expect(looked, program.slug).toContain("published_output");
+      const looked = JSON.stringify(await run(tools.lookup_value, { program: program.slug, output: program.primary_output, ...answers(program.slug) }));
+      expect(looked, program.slug).toContain(isPaused(program.slug) ? pausedReply(program.slug) : "published_output");
       expect(looked, program.slug).not.toMatch(CERTIFIED);
     }
   });

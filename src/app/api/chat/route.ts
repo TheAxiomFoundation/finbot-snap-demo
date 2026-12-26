@@ -2,6 +2,7 @@ import { NoSuchToolError, createDataStreamResponse, generateObject, jsonSchema, 
 
 import { checkGrounding } from "@/lib/grounding";
 import { FINBOT_MODEL_NAME, finbotModel, REASONING_EFFORT } from "@/lib/model";
+import { answerStream, chatTurns, withoutPausedResults } from "@/lib/paused-answer";
 import { prefetchSection } from "@/lib/prefetch";
 import { buildSystemPrompt } from "@/lib/prompts";
 import { enforceRateLimit } from "@/lib/rate-limit";
@@ -22,19 +23,15 @@ export async function POST(req: Request) {
     );
   }
   const body = (await req.json()) as { messages: CoreMessage[] };
-  const { messages } = body;
+  // The tools and the answer's own check read the chat as it stood on the
+  // page; the model gets it without SNAP results for a State now paused.
+  const chat = chatTurns(body.messages);
+  const { messages, outcomes } = withoutPausedResults(body.messages);
 
   // Server-side describe pre-fetch: appended AFTER the static prompt so the
   // cacheable prefix stays byte-identical across requests. Detection runs
   // over every user message so the section stays stable on follow-up turns.
-  const userText = messages
-    .filter((m) => m.role === "user")
-    .map((m) =>
-      typeof m.content === "string"
-        ? m.content
-        : m.content.map((part) => ("text" in part ? part.text : "")).join(" ")
-    )
-    .join("\n");
+  const userText = chat.filter((turn) => turn.role === "user").map((turn) => turn.text).join("\n");
   const prefetch = prefetchSection(userText);
   if (prefetch) {
     const slugs = [...prefetch.matchAll(/^### (\S+)/gm)].map((m) => m[1]);
@@ -72,7 +69,7 @@ export async function POST(req: Request) {
         // recursive JSONValue index signature; round-tripping through
         // JSON satisfies it without weakening those types elsewhere.
         dataStream.writeMessageAnnotation(JSON.parse(JSON.stringify(event)));
-      });
+      }, chat);
 
       const result = streamText({
         model: finbotModel(),
@@ -88,6 +85,9 @@ export async function POST(req: Request) {
         // next step while the model is still writing its arguments, instead of
         // only when the call is complete.
         toolCallStreaming: true,
+        // The server states a tool's refusal itself, and prints what a SNAP
+        // result took as given, whatever the model writes (paused-answer.ts).
+        experimental_transform: answerStream<typeof tools>(chat, outcomes),
         // The OpenAI Responses API (gpt-5.5-pro etc.) requires strict tool
         // schemas by default — every property must be marked required, which
         // breaks our zod .optional() fact fields. Disable strictSchemas to keep

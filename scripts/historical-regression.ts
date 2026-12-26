@@ -6,6 +6,7 @@ import path from "node:path";
 import { getCatalog, getProgram } from "../src/lib/catalog";
 import { computeProgram } from "../src/lib/request-builder";
 import { tools } from "../src/lib/tools";
+import { answers } from "./snap-scenarios";
 
 export async function runHistoricalRegressions() {
   // The engine CI job fetches artifacts before running this suite. Keep this
@@ -59,6 +60,7 @@ export async function runHistoricalRegressions() {
     program: program.slug,
     output: "snap_member_citizenship_or_alien_status_eligible",
     period: "2025-07",
+    ...answers(program.slug),
     members: [{ facts: { member_age: 35, member_is_us_citizen: true } }],
   }, { toolCallId: "historical-formula-gap", messages: [] });
   assert.ok("kind" in unavailable);

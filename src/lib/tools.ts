@@ -16,6 +16,7 @@ import { citationUrl, fetchCitation } from "./citations";
 import { programDisclosures } from "./catalog-overlay";
 import { describeProgramPayload } from "./describe";
 import { EngineError } from "./engine";
+import { isPaused, pausedReply, pausedSnapOf } from "./paused-programs";
 import {
   UnknownInputError,
   UnknownOutputError,
@@ -26,6 +27,7 @@ import {
   UnitFactUnsetError,
   UnknownRelationError,
   UnstatedCitizenshipError,
+  buildRequest,
   computeProgram,
   defaultPeriodFor,
   labelFor,
@@ -34,9 +36,14 @@ import {
   nearestNames,
   resolveOutput,
   shownValue,
+  type BuildOptions,
   type RuleProvenance,
   type Stamps,
 } from "./request-builder";
+import { resultOf, takenAsGiven, type Given } from "./snap-given";
+import { ageContradiction, questionBefore, SNAP_TABLE_VALUES, type ChatTurn, type HouseholdQuestion } from "./snap-household";
+import { memberRefusal, memberRules, type MemberRefusal } from "./snap-members";
+import { undeterminedSnap } from "./snap-undetermined";
 
 const FactsSchema = z
   .record(z.union([z.boolean(), z.number(), z.string()]))
@@ -68,13 +75,35 @@ const PeriodSchema = z
     "Evaluation period, YYYY-MM or YYYY, subject to encoded formula and parameter coverage. Defaults to the current month (current year for annual programs) — only pass this when the user asks about a different time. A missing formula version or parameter value returns a coverage limitation instead of an amount or eligibility verdict."
   );
 
-function programOr404(slug: string): CatalogProgram | { error: string; known_slugs: string[] } {
+type PausedProgram = { error: string; kind: "program_paused"; program: string; hint: string };
+
+function pausedProgram(slug: string): PausedProgram {
+  return {
+    error: pausedReply(slug),
+    kind: "program_paused",
+    program: slug,
+    hint: "Reply with the sentences in `error`, word for word. Give no amount, limit or eligibility opinion for this program from memory, the federal rules, a legal text or another State's program, and don't try another tool to get one.",
+  };
+}
+
+/** The program, or the error to return in its place. describe_program,
+ *  compute and lookup_value all start here, so a paused program never reaches
+ *  the engine and its inputs are never offered. */
+function programOr404(slug: string): CatalogProgram | PausedProgram | { error: string; known_slugs: string[] } {
   const program = getProgram(slug);
-  if (program) return program;
+  if (program) return isPaused(program.slug) ? pausedProgram(program.slug) : program;
   return {
     error: `unknown program: ${slug}`,
     known_slugs: nearestNames(slug, getCatalog().programs.map((p) => p.slug), 8),
   };
+}
+
+/** The question to put before this SNAP result, or null. A wrong input name
+ *  comes before it: buildRequest throws the error that names it. */
+function beforeSnap(options: BuildOptions, tableValue: boolean, chat?: readonly ChatTurn[]): HouseholdQuestion | null {
+  const question = (chat && questionBefore(options.program, chat, tableValue)) ?? (tableValue ? null : ageContradiction(options.program, options));
+  if (question) buildRequest(options);
+  return question;
 }
 
 function isErr(x: unknown): x is { error: string } {
@@ -272,8 +301,21 @@ export interface ProvenanceAnnotation {
 /** Build the tool set. `onProvenance`, when given, is called once per
  *  compute/lookup_value with the trace-derived rule paths and stamps that
  *  call produced — the model never sees them (see `ProvenanceAnnotation`);
- *  route.ts forwards them to the client as stream annotations instead. */
-export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void) {
+ *  route.ts forwards them to the client as stream annotations instead.
+ *  `chat` is what the visitor and the app wrote so far: with it, no SNAP is
+ *  calculated before the app has put its question (snap-household.ts). The
+ *  route always gives it; scripts and tests of the calculation don't. */
+export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void, chat?: readonly ChatTurn[]) {
+  /** Programs this answer was refused for because a member can't get SNAP. In a
+   *  chat that holds for the rest of the answer: leaving the member out of the
+   *  next call would bring the amount back. */
+  const barredHere = new Map<string, MemberRefusal>();
+  const noteBarred = (refusal: MemberRefusal) => {
+    if (chat && refusal.kind === "member_cannot_get_snap") barredHere.set(refusal.program, refusal);
+  };
+  /** What a SNAP result took as given, for the line under the answer. */
+  const given = (options: BuildOptions, name: string, value: unknown): { taken_as_given?: Given } =>
+    options.program.program_id === "snap" ? { taken_as_given: { result: resultOf(name, value), facts: takenAsGiven(options) } } : {};
   return {
     list_programs: tool({
       description:
@@ -300,8 +342,13 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
             primary_output: p.primary_output,
             published_outputs: p.certified_outputs,
             acknowledged_incomplete: p.acknowledged_incomplete,
+            ...(isPaused(p.slug) && { paused: true }),
           }));
-        const matches = search ? searchOutputs(search, { jurisdiction }) : null;
+        // A paused program's rules stay findable, for questions about the law;
+        // the same rules under another program would be a way round the pause.
+        const matches = search
+          ? searchOutputs(search, { jurisdiction }).filter((m) => !pausedSnapOf(getProgram(m.program)!, m.output))
+          : null;
         return {
           release: catalog.release_tag,
           programs,
@@ -360,11 +407,12 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           // main calculation is still valid, and failing it costs the model a
           // full retry round-trip (the dominant latency flake before this).
           // Skip unknown names and report them with suggestions instead.
-          const extraErrors: Array<{ name: string; error: string; suggestions?: string[] }> = [];
+          const extraErrors: Array<{ name: string; error: string; suggestions?: string[]; kind?: string; program?: string }> = [];
           const validExtras = extra_outputs?.filter((name) => {
             try {
-              resolveOutput(program, name);
-              return true;
+              const paused = pausedSnapOf(program, resolveOutput(program, name));
+              if (paused) extraErrors.push({ name, ...pausedProgram(paused) });
+              return !paused;
             } catch (err) {
               if (err instanceof UnknownOutputError) {
                 extraErrors.push({ name, error: err.message, suggestions: err.suggestions });
@@ -373,14 +421,16 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
               throw err;
             }
           });
-          const full = await computeProgram({
-            program,
-            period,
-            facts,
-            members,
-            extraOutputs: validExtras,
-          });
-          const { provenance, stamps, ...result } = full;
+          const options: BuildOptions = { program, period, facts, members, extraOutputs: validExtras };
+          const refusal = beforeSnap(options, false, chat) ?? barredHere.get(program.slug);
+          if (refusal) return refusal;
+          const [full, barred, undetermined] = await Promise.all([computeProgram(options), memberRefusal(options), undeterminedSnap(options)]);
+          if (barred) noteBarred(barred);
+          const withheld = barred ?? undetermined;
+          if (withheld) return withheld;
+          const { provenance, stamps, ...rest } = full;
+          const headline = rest.outputs.find((o) => o.name === program.primary_output);
+          const result = { ...rest, ...given(options, program.primary_output, headline?.value) };
           onProvenance?.({ type: "provenance", tool: "compute", program: program.slug, stamps, provenance });
           return extraErrors.length === 0
             ? result
@@ -388,7 +438,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
                 ...result,
                 extra_outputs_errors: extraErrors,
                 extra_outputs_note:
-                  "Unknown extra_outputs names were SKIPPED (suggestions listed) — every other output above was computed normally. Re-request a skipped output (once, via a suggested name) only if it is essential to the user's question.",
+                  "These extra_outputs names were SKIPPED (each with its error, an unknown name with suggestions) — every other output above was computed normally. Re-request a skipped output (once, via a suggested name) only if it is essential to the user's question.",
               };
         } catch (err) {
           try {
@@ -416,13 +466,20 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
         if (isErr(program)) return program;
         try {
           const meta = resolveOutput(program, output);
-          const shaped = await computeProgram({
-            program,
-            period,
-            facts,
-            members,
-            outputsOverride: [meta.name],
-          });
+          const paused = pausedSnapOf(program, meta);
+          if (paused) return pausedProgram(paused);
+          const options: BuildOptions = { program, period, facts, members, outputsOverride: [meta.name] };
+          const tableValue = SNAP_TABLE_VALUES.has(meta.name);
+          const refusal = beforeSnap(options, tableValue, chat) ?? (tableValue ? undefined : barredHere.get(program.slug));
+          if (refusal) return refusal;
+          // A rule about one person (citizenship, say) rests on no income limit.
+          const personal = tableValue || memberRules(program).some((rule) => rule.name === meta.name);
+          const [shaped, barred, undetermined] = await Promise.all([
+            computeProgram(options), tableValue ? null : memberRefusal(options), personal ? null : undeterminedSnap(options),
+          ]);
+          if (barred) noteBarred(barred);
+          const withheld = barred ?? undetermined;
+          if (withheld) return withheld;
           onProvenance?.({
             type: "provenance",
             tool: "lookup_value",
@@ -463,6 +520,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
             url: meta.id ? citationUrl(meta.id) : null,
             ...(amended && { amended_by: amended }),
             applied: shaped.applied,
+            ...(!tableValue && given(options, meta.name, value?.value)),
           };
         } catch (err) {
           try {

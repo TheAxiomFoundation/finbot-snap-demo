@@ -60,7 +60,7 @@ const CASES: EvalCase[] = [
   {
     name: "ny-snap-calc",
     prompt:
-      "I'm in New York with two kids, work 30 hrs/week at $16/hr, and pay $1,300/month rent. What would my SNAP benefit be?",
+      "I'm in New York with two kids, work 30 hrs/week at $16/hr, and pay $1,300/month rent. Nobody is disabled, and we have no savings. What would my SNAP benefit be?",
     // computeProgram(us-ny-snap, {household_size:3, earned 2078–2080, shelter 1300}) → 571–572.
     // PolicyEngine corroborates the same household at $572.30/mo (see
     // scripts/oracle-cases.json ny-snap-family3).
@@ -70,7 +70,7 @@ const CASES: EvalCase[] = [
   },
   {
     name: "co-snap-zero-income",
-    prompt: "I'm single in Colorado with no income at all. How much SNAP would I get?",
+    prompt: "I'm 30, single and not disabled, in Colorado, and I have no income or savings at all. How much SNAP would I get?",
     // Maximum-allotment case: engine and PolicyEngine both give $298/mo
     // (oracle-cases.json co-snap-single-max). Robust to defaults — at zero
     // income the shelter/utility facts can't change the answer.

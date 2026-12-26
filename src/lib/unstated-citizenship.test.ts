@@ -2,7 +2,7 @@ import { generateText } from "ai";
 import { MockLanguageModelV1 } from "ai/test";
 import { describe, expect, it, vi } from "vitest";
 
-import { engineAvailable, numericOutput } from "../../scripts/snap-scenarios";
+import { answers, engineAvailable, numericOutput } from "../../scripts/snap-scenarios";
 import { getCatalog, getProgram } from "./catalog";
 import { buildSystemPrompt } from "./prompts";
 import { buildRequest, computeProgram, NotBooleanInputError, shownValue, UnstatedCitizenshipError, type BuildOptions, type Facts } from "./request-builder";
@@ -253,7 +253,7 @@ describe("the tools and the prompt", () => {
   });
 
   it("a tool loop makes both corrections in a row and still calculates", async () => {
-    const args = (facts: Facts) => JSON.stringify({ program: "us-ca-snap", period: "2026-10", facts: { household_size: 1 }, members: [{ facts }] });
+    const args = (facts: Facts) => JSON.stringify({ program: "us-ca-snap", period: "2026-10", ...answers("us-ca-snap"), members: [{ facts }] });
     const base = { rawCall: { rawPrompt: null, rawSettings: {} }, usage: { promptTokens: 0, completionTokens: 0 } };
     const compute = (facts: Facts) => ({
       ...base,

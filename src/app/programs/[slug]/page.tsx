@@ -7,6 +7,7 @@ import { getCatalog, getProgram } from "@/lib/catalog";
 import { programDisclosures } from "@/lib/catalog-overlay";
 import { citationUrl } from "@/lib/citations";
 import { programCoverageStatus } from "@/lib/coverage";
+import { isPaused, pausedNotice } from "@/lib/paused-programs";
 import { PIN_ENGINE_REF, PIN_ENGINE_REPO, PIN_RELEASE_DATE } from "@/lib/pin-stamp";
 import { defaultPeriodFor } from "@/lib/request-builder";
 
@@ -32,6 +33,7 @@ export default async function ProgramPage({ params }: PageProps) {
   const program = getProgram(slug);
   if (!program) notFound();
   const catalog = getCatalog();
+  const paused = isPaused(program.slug);
 
   const publishedSet = new Set(program.certified_outputs);
   const incompleteSet = new Set(program.acknowledged_incomplete);
@@ -47,11 +49,14 @@ export default async function ProgramPage({ params }: PageProps) {
       </div>
       <h1 style={{ fontSize: 28, fontWeight: 700 }}>{program.display_name}</h1>
       <p style={{ color: "#374151", margin: "6px 0 4px" }}>{program.description}</p>
-      <p className="tool-coverage-status">{programCoverageStatus(program)}</p>
-      {[
-        ...programDisclosures(program),
-        ...annualUpdateNoticesAt(program, periodStartDate(defaultPeriodFor(program))),
-      ].map((note) => <p key={note} className="tool-coverage-status">{note}</p>)}
+      <p className="tool-coverage-status">{paused ? "Paused" : programCoverageStatus(program)}</p>
+      {(paused
+        ? [pausedNotice(program.slug)]
+        : [
+            ...programDisclosures(program),
+            ...annualUpdateNoticesAt(program, periodStartDate(defaultPeriodFor(program))),
+          ]
+      ).map((note) => <p key={note} className="tool-coverage-status">{note}</p>)}
       <p className="mono" style={{ fontSize: 12, color: "#6b7280", marginBottom: 20 }}>
         {program.slug} · period {program.evaluation_period} · {program.counts.derived} rules ·{" "}
         {program.counts.parameters} parameters ·{" "}
@@ -98,7 +103,7 @@ export default async function ProgramPage({ params }: PageProps) {
       <section style={{ marginBottom: 24 }}>
         <h2 style={{ fontSize: 18, fontWeight: 700, marginBottom: 8 }}>
           Published outputs
-          {otherOutputCount > 0 && (
+          {otherOutputCount > 0 && !paused && (
             <span style={{ fontSize: 12, fontWeight: 400, color: "#6b7280" }}>
               {" "}
               (+{otherOutputCount} more encoded rules readable via lookup_value)

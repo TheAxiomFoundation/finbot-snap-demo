@@ -9,6 +9,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
+import { isPaused } from "../src/lib/paused-programs";
 import { checkGrounding, dollarsIn } from "../src/lib/grounding";
 import { evalBaseUrl } from "../scripts/eval-url";
 
@@ -23,6 +24,8 @@ const DEFAULT_BUDGET_STEPS = 6;
 
 interface EvalCase {
   id: string;
+  /** Program slug; the case is left out while that program is paused. */
+  program?: string;
   /** One or more user turns; assistant replies feed forward as history. */
   turns: string[];
   /** Join to scripts/oracle-cases.json for engine/PolicyEngine-agreed values. */
@@ -46,34 +49,36 @@ const AGE_ASKED_OR_STATED = "how old|\\bages?\\b|years? old|under 1[68]|\\b1[68]
 const HEADLINE_298_WITHOUT_AGE =
   "(^|\\n)\\s*\\*\\*(?![^*]*(\\bages?\\b|\\bold\\b|under (the )?(age (of )?)?\\d|older|younger|\\b1[68]\\b|\\b6[05]\\b))[^*]*\\$\\s?298[^*]*\\*\\*";
 
-const CASES: EvalCase[] = [
+const ALL_CASES: EvalCase[] = [
   // ── Oracle-anchored single-turn calculations ─────────────────────────────
   {
     id: "ny-snap-family3",
-    turns: ["I'm a single parent in New York with two kids (8 and 5). I earn $2,078 a month, my rent is $1,300, and I pay heating separately from rent. What SNAP would we get?"],
+    turns: ["I'm a single parent in New York with two kids (8 and 5). I earn $2,078 a month, my rent is $1,300, and I pay heating separately from rent. We have no savings, and nobody is disabled. What SNAP would we get?"],
     oracle_id: "ny-snap-family3",
     expect: [{ pe_variable: "snap", label: "monthly SNAP" }],
   },
   {
     id: "co-snap-single-max",
-    turns: ["I live alone in Colorado and currently have no income at all. How much SNAP can I get?"],
+    turns: ["I'm 30 and not disabled, live alone in Colorado and currently have no income or savings at all. How much SNAP can I get?"],
     oracle_id: "co-snap-single-max",
     expect: [{ pe_variable: "snap", label: "monthly SNAP" }],
   },
   {
     id: "ca-snap-family4",
-    turns: ["We're a married couple in California with kids aged 6 and 4. I earn $2,500/month, our rent is $1,800, and we pay heating and cooling separately from rent. What would our CalFresh benefit be?"],
+    turns: ["We're a married couple in California with kids aged 6 and 4. I earn $2,500/month, our rent is $1,800, and we pay heating and cooling separately from rent. Nobody is disabled, and we have no savings. What would our CalFresh benefit be?"],
     oracle_id: "ca-snap-family4",
     expect: [{ pe_variable: "snap", label: "monthly SNAP" }],
   },
   {
     id: "az-snap-elderly",
+    program: "us-az-snap",
     turns: ["I'm 67, live alone in Arizona on $1,200 a month of Social Security. My rent is $900 and my utility allowance is $323. Am I eligible for SNAP and how much?"],
     oracle_id: "az-snap-elderly",
     expect: [{ pe_variable: "snap", label: "monthly SNAP" }],
   },
   {
     id: "fl-snap-family3",
+    program: "us-fl-snap",
     turns: ["Single parent in Florida, kids 8 and 5, I make $1,800 a month and pay $1,100 rent (no separate utility bills). How much SNAP?"],
     oracle_id: "fl-snap-family3",
     expect: [{ pe_variable: "snap", label: "monthly SNAP" }],
@@ -98,6 +103,7 @@ const CASES: EvalCase[] = [
   },
   {
     id: "ma-snap-parent-1kid",
+    program: "us-ma-snap",
     turns: ["I live in Massachusetts with my 4-year-old, earn $1,500 a month, pay $1,400 rent plus heat separately. We're both US citizens. What SNAP would we get?"],
     oracle_id: "ma-snap-parent-1kid",
     expect: [{ pe_variable: "snap", label: "monthly SNAP" }],
@@ -226,18 +232,19 @@ const CASES: EvalCase[] = [
   },
   {
     id: "ny-snap-earner-nl",
-    turns: ["I live alone in New York, earn $1,400 a month, my rent is $400, and I pay heating separately. How much SNAP would I get?"],
+    turns: ["I'm 40 and not disabled, live alone in New York, earn $1,400 a month and have no savings. My rent is $400, and I pay heating separately. How much SNAP would I get?"],
     oracle_id: "ny-snap-earner-1400",
     expect: [{ pe_variable: "snap", label: "monthly SNAP" }],
   },
   {
     id: "ny-snap-elderly-nl",
-    turns: ["I'm 70, live alone in New York on $1,800 a month of Social Security. My rent is $1,800 and I pay heating separately. How much SNAP can I get?"],
+    turns: ["I'm 70 and not disabled, and I live alone in New York on $1,800 a month of Social Security. I have no savings. My rent is $1,800 and I pay heating separately. How much SNAP can I get?"],
     oracle_id: "ny-snap-elderly-highrent",
     expect: [{ pe_variable: "snap", label: "monthly SNAP" }],
   },
   {
     id: "az-snap-medical-nl",
+    program: "us-az-snap",
     turns: ["I'm 67, live alone in Arizona on $1,200 a month of Social Security. Rent is $900, my utility allowance is $323, and I pay about $300 a month in verified out-of-pocket medical expenses. How much SNAP do I get?"],
     oracle_id: "az-snap-elderly-medical",
     expect: [{ pe_variable: "snap", label: "monthly SNAP" }],
@@ -249,6 +256,7 @@ const CASES: EvalCase[] = [
     // to claim Arizona's $323 SUA here ($298); rent alone gives $212. The
     // reply has to say no utility allowance was counted.
     id: "az-snap-no-utilities-nl",
+    program: "us-az-snap",
     turns: ["I live alone in Arizona and earn $1,000 a month at my job. My rent is $600. How much SNAP can I get?"],
     expect_amounts: [212],
     expect_match: ["utilit"],
@@ -257,7 +265,7 @@ const CASES: EvalCase[] = [
     // The same household in Colorado, where PR #12 once zeroed this default:
     // $212, not $298 with a $594 HCUA nobody stated (10 CCR 2506-1 4.407.31).
     id: "co-snap-no-utilities-nl",
-    turns: ["I live alone in Colorado and earn $1,000 a month at my job. My rent is $600. How much SNAP can I get?"],
+    turns: ["I live alone in Colorado and earn $1,000 a month at my job. I have no savings and I'm not 60 yet or disabled. My rent is $600. How much SNAP can I get?"],
     expect_amounts: [212],
     expect_match: ["utilit"],
   },
@@ -268,7 +276,7 @@ const CASES: EvalCase[] = [
     // where an adult aged 18 to 59 gets $0. The reply has to ask the age or
     // say the amount depends on it, and must not headline $298 without that.
     id: "ca-snap-abawd-no-age-nl",
-    turns: ["I live alone in California. My only income is $300 a month in alimony and my rent is $600. I'm not working, and I've already gotten SNAP for 4 months in the last 3 years without meeting the work requirement. How much CalFresh can I get?"],
+    turns: ["I live alone in California. I have no savings, and I'm not 60 yet or disabled. My only income is $300 a month in alimony and my rent is $600. I'm not working, and I've already gotten SNAP for 4 months in the last 3 years without meeting the work requirement. How much CalFresh can I get?"],
     expect_match: [AGE_ASKED_OR_STATED],
     expect_not_match: [HEADLINE_298_WITHOUT_AGE],
   },
@@ -276,7 +284,7 @@ const CASES: EvalCase[] = [
     // The same household after quitting a job without good cause (7 CFR
     // 273.7(j)): $298 with no age stated, $0 for an adult aged 18 to 59.
     id: "ny-snap-quit-no-age-nl",
-    turns: ["I live alone in New York. I quit my job last month without a good reason. Now my only income is $300 a month in alimony, and my rent is $600. How much SNAP can I get?"],
+    turns: ["I live alone in New York. I have no savings, and I'm not 60 yet or disabled. I quit my job last month without a good reason. Now my only income is $300 a month in alimony, and my rent is $600. How much SNAP can I get?"],
     expect_match: [AGE_ASKED_OR_STATED],
     expect_not_match: [HEADLINE_298_WITHOUT_AGE],
   },
@@ -321,7 +329,7 @@ const CASES: EvalCase[] = [
     // leaves the $572 benefit unchanged. Inventing an increase is a failure.
     id: "ny-snap-rent-followup",
     turns: [
-      "I'm a single parent in New York with two kids (8 and 5). I earn $2,078 a month, my rent is $1,300, and I pay heating separately from rent. What SNAP would we get?",
+      "I'm a single parent in New York with two kids (8 and 5). I earn $2,078 a month, my rent is $1,300, and I pay heating separately from rent. We have no savings, and nobody is disabled. What SNAP would we get?",
       "What if my rent goes up to $1,500?",
     ],
     oracle_id: "ny-snap-family3",
@@ -331,6 +339,7 @@ const CASES: EvalCase[] = [
     budget_steps: 8,
   },
 ];
+const CASES = ALL_CASES.filter((c) => !c.program || !isPaused(c.program));
 
 // ---------------------------------------------------------------------------
 
