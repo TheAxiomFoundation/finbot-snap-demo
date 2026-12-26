@@ -109,7 +109,7 @@ function chatHarness(search: string, savedLaunch?: ReturnType<typeof parseChatLa
     "@/lib/copy": {}, "@/lib/starters": { STARTERS: [] },
     "@/lib/chat-launch": { isFramed, parseChatLaunch },
     "./AssistantTurn": { AssistantTurn: () => null },
-    "./MarkdownText": { MarkdownText: () => null }, "./RunningPill": { RunningPill: () => null },
+    "./CompareColumns": {}, "./RunningPill": { RunningPill: () => null },
   };
   const browser = { location: { search }, __finbotChatLaunch: savedLaunch };
   runInNewContext(chatSource, {
