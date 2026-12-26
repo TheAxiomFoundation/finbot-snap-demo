@@ -2,12 +2,14 @@
  * Plain-LLM endpoint — same model the chat uses, no tools, no axiom
  * grounding. Used by the side-by-side compare-mode in Chat.tsx so each
  * assistant turn can show what the model alone would have said next to
- * the axiom-grounded answer.
+ * the axiom-grounded answer. For a paused program it gives the same reply as
+ * the grounded side: a figure from memory is no better for being compared.
  */
 import { generateText, type CoreMessage } from "ai";
 
 import { RAW_SYSTEM } from "@/lib/copy";
 import { finbotModel, REASONING_EFFORT } from "@/lib/model";
+import { checkedAnswer, pausedAnswer, pausedTopic, userTextsOf } from "@/lib/paused-answer";
 import { enforceRateLimit } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
@@ -21,6 +23,9 @@ export async function POST(req: Request) {
   }
   const body = (await req.json()) as { messages: CoreMessage[] };
   const { messages } = body;
+  const userTexts = userTextsOf(messages);
+  const paused = pausedTopic(userTexts);
+  if (paused.length > 0) return Response.json({ text: pausedAnswer(paused) });
   try {
     const r = await generateText({
       model: finbotModel(),
@@ -29,7 +34,7 @@ export async function POST(req: Request) {
       temperature: 0.2,
       providerOptions: { openai: { reasoningEffort: REASONING_EFFORT } },
     });
-    return Response.json({ text: r.text });
+    return Response.json({ text: checkedAnswer(r.text, { userTexts }) });
   } catch (err) {
     console.error("[finbot] /api/raw failed:", err);
     return Response.json(

@@ -2,6 +2,7 @@ import { NoSuchToolError, createDataStreamResponse, generateObject, jsonSchema, 
 
 import { checkGrounding } from "@/lib/grounding";
 import { FINBOT_MODEL_NAME, finbotModel, REASONING_EFFORT } from "@/lib/model";
+import { pausedAnswerStream, userTextsOf, withoutPausedAnswers } from "@/lib/paused-answer";
 import { prefetchSection } from "@/lib/prefetch";
 import { buildSystemPrompt } from "@/lib/prompts";
 import { enforceRateLimit } from "@/lib/rate-limit";
@@ -22,19 +23,14 @@ export async function POST(req: Request) {
     );
   }
   const body = (await req.json()) as { messages: CoreMessage[] };
-  const { messages } = body;
+  // An open chat still carries what it was told before a program was paused.
+  const { messages, outcomes } = withoutPausedAnswers(body.messages);
 
   // Server-side describe pre-fetch: appended AFTER the static prompt so the
   // cacheable prefix stays byte-identical across requests. Detection runs
   // over every user message so the section stays stable on follow-up turns.
-  const userText = messages
-    .filter((m) => m.role === "user")
-    .map((m) =>
-      typeof m.content === "string"
-        ? m.content
-        : m.content.map((part) => ("text" in part ? part.text : "")).join(" ")
-    )
-    .join("\n");
+  const userTexts = userTextsOf(messages);
+  const userText = userTexts.join("\n");
   const prefetch = prefetchSection(userText);
   if (prefetch) {
     const slugs = [...prefetch.matchAll(/^### (\S+)/gm)].map((m) => m[1]);
@@ -88,6 +84,9 @@ export async function POST(req: Request) {
         // next step while the model is still writing its arguments, instead of
         // only when the call is complete.
         toolCallStreaming: true,
+        // No figure or verdict for a paused program leaves the server, whether
+        // the model asked a tool or not (paused-answer.ts).
+        experimental_transform: pausedAnswerStream<typeof tools>(userTexts, outcomes),
         // The OpenAI Responses API (gpt-5.5-pro etc.) requires strict tool
         // schemas by default — every property must be marked required, which
         // breaks our zod .optional() fact fields. Disable strictSchemas to keep
@@ -144,7 +143,8 @@ export async function POST(req: Request) {
         // predicate (every dollar figure traces to a tool result or the
         // user's own prompt), ported to run on every real response instead
         // of only in the offline eval. Non-blocking: this reply already
-        // streamed, so a failure here can only log/annotate, not withhold it.
+        // streamed, so a failure here can only log/annotate, not withhold it
+        // (for a paused program, pausedAnswerStream above has).
         // Promoting it to a blocking repair loop is a Phase-3-era decision
         // (open question §9.2 in docs/answer-architecture.md), not this one.
         onFinish({ text, steps }) {

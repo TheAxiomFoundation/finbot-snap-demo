@@ -13,9 +13,10 @@
  */
 import { getCatalog } from "../src/lib/catalog";
 import { isPaused } from "../src/lib/paused-programs";
+import { RESIDENCE_SLOT } from "../src/lib/snap-household";
 import { ASSISTANT_UNSETTABLE_INPUTS } from "../src/lib/request-builder";
 import { tools } from "../src/lib/tools";
-import { checkpoint, CHECKPOINT_DIR, skipWithoutEngine } from "./snap-scenarios";
+import { answers, checkpoint, CHECKPOINT_DIR, skipWithoutEngine } from "./snap-scenarios";
 
 const PERIOD = "2026-09";
 const EARNED = Math.ceil((15650 / 12) * 3.07);
@@ -60,14 +61,15 @@ async function main() {
   for (const program of getCatalog().programs.filter((p) => p.program_id === "snap")) {
     const names = new Set(Object.values(program.inputs).flat().map((s) => s.name));
     const earnedSlot = names.has("snap_gross_monthly_earned_income") ? "snap_gross_monthly_earned_income" : "snap_countable_earned_income";
-    const base = { household_size: 1, [earnedSlot]: EARNED };
+    const answered = answers(program.slug);
+    const base = { household_size: 1, [earnedSlot]: EARNED, ...answered.facts };
     const member = { member_is_us_citizen: true, member_age: 35 };
     const outcome = (r: any) => {
       const eligible = r.outputs?.find((o: any) => o.name === "snap_eligible")?.value;
       const benefit = r.outputs?.find((o: any) => o.name === "snap_benefit")?.value;
       return { eligible, benefit, awarded: eligible === "holds" || (typeof benefit === "number" && benefit > 0) };
     };
-    const first = await (tools.compute as any).execute({ program: program.slug, period: PERIOD, facts: base, members: [{ facts: member }] }, ctx);
+    const first = await (tools.compute as any).execute({ program: program.slug, period: PERIOD, household_state: answered.household_state, facts: base, members: [{ facts: member }] }, ctx);
     calls++;
     if (isPaused(program.slug)) {
       const refused = first.kind === "program_paused" && first.outputs === undefined;
@@ -81,7 +83,7 @@ async function main() {
       // Its flips all inherit the eligible baseline, so check its blocked inputs directly.
       for (const input of Object.keys(ASSISTANT_UNSETTABLE_INPUTS[program.slug] ?? {})) {
         for (const value of [true, false]) {
-          const r = await (tools.compute as any).execute({ program: program.slug, period: PERIOD, facts: { ...base, [input]: value }, members: [{ facts: member }] }, ctx);
+          const r = await (tools.compute as any).execute({ program: program.slug, period: PERIOD, household_state: answered.household_state, facts: { ...base, [input]: value }, members: [{ facts: member }] }, ctx);
           calls++;
           if (r.kind === "not_settable_input") blockedSeen.add(`${program.slug}:${input}`);
           else { unexpected++; console.log(`FAIL ${program.slug} ${input}=${value}: not blocked`); }
@@ -97,11 +99,12 @@ async function main() {
     }
     for (const [entity, slots] of Object.entries(program.inputs)) {
       for (const slot of slots) {
-        if (slot.aux || slot.dtype !== "bool" || slot.name === "member_is_us_citizen") continue;
+        // The tools set the residence themselves, from household_state.
+        if (slot.aux || slot.dtype !== "bool" || slot.name === "member_is_us_citizen" || slot.name === RESIDENCE_SLOT) continue;
         const flipped = !slot.default;
         const isMember = entity === program.member_entity;
         const args = {
-          program: program.slug, period: PERIOD,
+          program: program.slug, period: PERIOD, household_state: answered.household_state,
           facts: { ...base, ...(isMember ? {} : { [slot.name]: flipped }) },
           members: [{ facts: { ...member, ...(isMember ? { [slot.name]: flipped } : {}) } }],
         };

@@ -7,7 +7,7 @@
  *  so it cannot safely become an automatic default. Kept for
  *  scripts/bbce-regression.ts; not featured in STARTERS (see below). */
 export const BBCE_STARTERS: readonly string[] = [
-  "I'm a single mom in Fresno, California with two kids (8 and 5). I make $3,400 a month before taxes, pay $1,500 rent, and pay about $120 a month for utilities, including heat. Can we get CalFresh, and how much would we get each month?",
+  "I'm a single mom in Fresno, California with two kids (8 and 5). I make $3,400 a month before taxes, pay $1,500 rent, and pay about $120 a month for utilities, including heat. We have no savings, and we're all healthy. Can we get CalFresh, and how much would we get each month?",
 ];
 
 /** Pre-written starter prompts: one TANF question, one federal tax

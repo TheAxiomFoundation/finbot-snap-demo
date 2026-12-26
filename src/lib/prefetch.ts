@@ -16,27 +16,10 @@
  */
 import { getCatalog, type CatalogProgram } from "./catalog";
 import { describeProgramPayload } from "./describe";
-import { isPaused } from "./paused-programs";
+import { isPaused, pausedStatesIn } from "./paused-programs";
+import { STATE_NAMES } from "./state-names";
 
 const MAX_PREFETCH = 2;
-
-/** USPS code → names a user might write. Pure geography, not program data. */
-const STATE_NAMES: Record<string, string[]> = {
-  al: ["alabama"], ak: ["alaska"], az: ["arizona"], ar: ["arkansas"],
-  ca: ["california"], co: ["colorado"], ct: ["connecticut"], de: ["delaware"],
-  fl: ["florida"], ga: ["georgia"], hi: ["hawaii"], id: ["idaho"],
-  il: ["illinois"], in: ["indiana"], ia: ["iowa"], ks: ["kansas"],
-  ky: ["kentucky"], la: ["louisiana"], me: ["maine"], md: ["maryland"],
-  ma: ["massachusetts"], mi: ["michigan"], mn: ["minnesota"], ms: ["mississippi"],
-  mo: ["missouri"], mt: ["montana"], ne: ["nebraska"], nv: ["nevada"],
-  nh: ["new hampshire"], nj: ["new jersey"], nm: ["new mexico"],
-  ny: ["new york", "nyc"], nc: ["north carolina"], nd: ["north dakota"],
-  oh: ["ohio"], ok: ["oklahoma"], or: ["oregon"], pa: ["pennsylvania"],
-  ri: ["rhode island"], sc: ["south carolina"], sd: ["south dakota"],
-  tn: ["tennessee"], tx: ["texas"], ut: ["utah"], vt: ["vermont"],
-  va: ["virginia"], wa: ["washington"], wv: ["west virginia"],
-  wi: ["wisconsin"], wy: ["wyoming"], dc: ["district of columbia", "washington dc"],
-};
 
 /** Program-family vocabularies — national synonym sets keyed off the
  *  display name, so every TANF-family program (TANF/TCA/ATAP/…) shares the
@@ -89,10 +72,15 @@ function programTokens(p: CatalogProgram): string[] {
 /** Slugs of encoded programs the text plausibly asks about. State-scoped
  *  matches (state named + program vocabulary) win over federal ones; empty
  *  when nothing (or too much) matches. A paused program never matches: its
- *  inputs in the prompt would tell the model to go straight to compute. */
+ *  inputs in the prompt would tell the model to go straight to compute. Nor
+ *  does any State's SNAP program once the text names a State whose SNAP is
+ *  paused: "I moved from New York to Georgia" got New York's. */
 export function detectProgramSlugs(text: string): string[] {
   const catalog = getCatalog();
-  const candidates = catalog.programs.filter((p) => !isPaused(p.slug) && mentionsAny(text, programTokens(p)));
+  const pausedState = pausedStatesIn(text).length > 0;
+  const candidates = catalog.programs.filter(
+    (p) => !isPaused(p.slug) && !(pausedState && p.program_id === "snap") && mentionsAny(text, programTokens(p))
+  );
   const stateHits = candidates.filter((p) => {
     const code = p.jurisdiction.startsWith("us-") ? p.jurisdiction.slice(3) : null;
     return code !== null && mentionsAny(text, STATE_NAMES[code] ?? []);

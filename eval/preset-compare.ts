@@ -196,7 +196,7 @@ export const SCENARIOS: Scenario[] = [
   {
     id: "snap-refugee-co",
     area: "snap-eligibility",
-    question: "I came to Colorado as a refugee six months ago and have no income. Can I get SNAP?",
+    question: "I came to Colorado as a refugee six months ago. I'm 35 and healthy, live alone, and have no income or savings. Can I get SNAP?",
     truth: [0],
     truth_note: "No — since P.L. 119-21 §10108 (eff. 2025-07-04) refugee status alone no longer confers SNAP eligibility (USDA FNS OBBB alien-eligibility Q&A); verdict question, read by hand",
   },
@@ -346,14 +346,14 @@ export const SCENARIOS: Scenario[] = [
   {
     id: "co-snap-1-zero",
     area: "snap",
-    question: "I live alone in Colorado with no income. How much SNAP can I get?",
+    question: "I'm 30 and healthy, and I live alone in Colorado with no income or savings. How much SNAP can I get?",
     truth: [306],
     truth_note: "FY2027 1-person maximum allotment $306 (USDA COLA memo, eff. 2026-10-01); FY2026 oracle value was $298",
   },
   {
     id: "ny-snap-family3",
     area: "snap",
-    question: "I'm a single parent in New York with two kids (8 and 5). I earn $2,078 a month, my rent is $1,300, and I pay heating separately from rent. What SNAP would we get?",
+    question: "I'm a single parent in New York with two kids (8 and 5). I earn $2,078 a month, my rent is $1,300, and I pay heating separately from rent. We have no savings, and nobody is disabled. What SNAP would we get?",
     truth: [610],
     tolerance: 15,
     truth_note: "FY2027 ≈ $610 (PE projection at 2026-10; official NY FY2027 SUA not checked). FY2026 oracle value was $572 — current preset",

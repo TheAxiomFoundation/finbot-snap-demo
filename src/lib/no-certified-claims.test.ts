@@ -9,6 +9,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
+import { answers } from "../../scripts/snap-scenarios";
 import { getCatalog } from "./catalog";
 import { INPUT_PLACEHOLDER, PAGE_METADATA, RAW_SYSTEM } from "./copy";
 import { describeProgramPayload } from "./describe";
@@ -69,7 +70,7 @@ describe("no certified claims", () => {
     expect(listed).toContain("published_output");
     expect(listed).not.toMatch(CERTIFIED);
     for (const program of getCatalog().programs) {
-      const looked = JSON.stringify(await run(tools.lookup_value, { program: program.slug, output: program.primary_output }));
+      const looked = JSON.stringify(await run(tools.lookup_value, { program: program.slug, output: program.primary_output, ...answers(program.slug) }));
       expect(looked, program.slug).toContain(isPaused(program.slug) ? pausedReply(program.slug) : "published_output");
       expect(looked, program.slug).not.toMatch(CERTIFIED);
     }

@@ -9,13 +9,15 @@ import { annualUpdateNoticesAt, periodStartDate } from "./annual-updates";
 import { slotDefaultAt, type CatalogProgram } from "./catalog";
 import { programDisclosures } from "./catalog-overlay";
 import { defaultPeriodFor, memberCountSlotNames, synthesizesMembers } from "./request-builder";
+import { requiredSnapFacts, RESIDENCE_SLOT } from "./snap-household";
 
 /** Compact one-token slot description:
  *  `name:dtype`, `=default` when non-zero/false, `{1=joint,2=separate}` for
  *  enum codes (labels reduced to their distinctive tails), `(eq 12)` for
  *  equality-gate values, `(+rule)` for computed allowances the rules add
- *  to the slot, trailing `*` for branch-selector flags. */
-function describeSlot(s: CatalogProgram["inputs"][string][number], periodStart: string): string {
+ *  to the slot, trailing `*` for branch-selector flags, `(required)` in place
+ *  of a default for a fact the user must give. */
+function describeSlot(s: CatalogProgram["inputs"][string][number], periodStart: string, required: boolean): string {
   let out = `${s.name}:${s.dtype}`;
   if (s.enum) {
     const labels = Object.values(s.enum);
@@ -26,7 +28,8 @@ function describeSlot(s: CatalogProgram["inputs"][string][number], periodStart: 
     out += `{${entries}}`;
   }
   const value = slotDefaultAt(s, periodStart);
-  if (!(value === false || value === 0 || value === "")) out += `=${value}`;
+  if (required) out += "(required)";
+  else if (!(value === false || value === 0 || value === "")) out += `=${value}`;
   if (s.eq_hints?.length) out += `(eq ${s.eq_hints.join("|")})`;
   if (s.added_allowances?.length) out += `(+${s.added_allowances.map((a) => a.rule).join("+")})`;
   if (s.variant_switch) out += "*";
@@ -49,20 +52,24 @@ export function describeProgramPayload(program: CatalogProgram, inputsSearch?: s
   const inputs: Record<string, { slots: string[]; omitted: number; aux_hidden?: number }> = {};
   const defaultOverrides: Record<string, boolean | number | string> = {};
   const periodStart = periodStartDate(defaultPeriodFor(program));
+  const required = requiredSnapFacts(program);
+  // The residence input is the tools' to set, from the State the user names.
+  const isRequired = (name: string) => required.some((f) => f.name === name) || (required.length > 0 && name === RESIDENCE_SLOT);
   for (const [entity, slots] of Object.entries(program.inputs)) {
     const matching = slots.filter((s) => !filter || s.name.toLowerCase().includes(filter));
     // Without a search filter, show only slots on the published-output
     // path — the auxiliary majority can't move the headline and would
     // drown the ones that do (and bloat every later model step).
     const relevant = filter ? matching : matching.filter((s) => !s.aux);
-    const shown = relevant.slice(0, INPUT_CAP);
+    const offered = relevant.filter((s) => required.length === 0 || s.name !== RESIDENCE_SLOT);
+    const shown = offered.slice(0, INPUT_CAP);
     inputs[entity] = {
-      slots: shown.map((s) => describeSlot(s, periodStart)),
-      omitted: relevant.length - shown.length,
+      slots: shown.map((s) => describeSlot(s, periodStart, isRequired(s.name))),
+      omitted: offered.length - shown.length,
       ...(filter ? {} : { aux_hidden: matching.length - relevant.length }),
     };
     for (const s of slots) {
-      if (s.default_source === "overlay") defaultOverrides[s.name] = slotDefaultAt(s, periodStart);
+      if (s.default_source === "overlay" && !isRequired(s.name)) defaultOverrides[s.name] = slotDefaultAt(s, periodStart);
     }
   }
   const shortName = (name: string) => name.split("#").pop()!.replace(/^relation\./, "");
@@ -88,6 +95,11 @@ export function describeProgramPayload(program: CatalogProgram, inputsSearch?: s
     ],
     total_outputs: program.outputs.length,
     inputs,
+    ...(required.length > 0 && {
+      required_facts: required.map((f) => `${f.name}: ${f.takes}`),
+      required_facts_note:
+        "The user must give these; they have no default. Until all are in the request, compute and lookup_value return a question to ask instead of a result (a table value by household size needs the State only). Never fill one in yourself.",
+    }),
     ...(Object.keys(defaultOverrides).length > 0 && {
       default_overrides: defaultOverrides,
       default_overrides_note:
