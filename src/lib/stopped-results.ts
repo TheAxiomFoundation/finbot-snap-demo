@@ -3,29 +3,31 @@
  * that a family's answer rests on: a standard, an income limit or a deduction
  * that the law sets and nothing fills in, so that it counts as 0 or "no".
  *
- * One entry per gap, and nothing else in the app names these results. An entry
+ * Nothing else in the app names these results. An entry
  * without `outputs` stops the whole program, as if it stood in PAUSED_PROGRAMS
  * (paused-programs.ts). An entry with `outputs` takes these out of every
  * result (`withoutStopped`), and the sentence stands in their place; the rest
  * of the program stays.
  *
- * To bring a result back, delete its entry once the pinned release fills the
- * gap; no other code needs an edit. A release that fills it no longer takes the
- * `missing` input, and the test of this list then fails with the entry's name.
+ * An entry falls when a pinned release has filled every one of its gaps, those
+ * in `missing` and those in `alsoMissing`; no other code needs an edit then. A
+ * release that fills one no longer waits for its input, and the test of this
+ * list names it, and what the entry still stands for.
  */
 import type { ShapedResult } from "./request-builder";
 
 export interface Stop {
   program: string;
-  /** The program's inputs that hold the gap: nobody is asked for them, and no
-   *  rule fills them in. */
+  /** The program's inputs that hold the gaps, every one: nobody is asked for
+   *  them, and no rule fills them in. */
   missing: readonly string[];
+  /** Gaps that no input holds, in words. The tests pin what each does. */
+  alsoMissing?: readonly string[];
   /** Rule names, published or not: the wrong result and every rule on the way
    *  to it that reads the gap. Absent: the whole program. */
   outputs?: readonly string[];
-  /** Absent: always. Otherwise only where one of the `given` facts is stated,
-   *  and, with `needs`, not a fact from each of its groups. */
-  when?: { given: readonly string[]; needs?: ReadonlyArray<readonly string[]> };
+  /** Absent: always. Otherwise only where one of the `given` facts is stated. */
+  when?: { given: readonly string[] };
   /** The same question may be answered after all once the `given` fact is left
    *  out: a full month beside the first one. For the other entries, leaving it
    *  out would only hide the income. */
@@ -33,14 +35,26 @@ export interface Stop {
   /** What the visitor reads in place of the results, and under the program's
    *  other ones: what is missing, and who can tell. */
   sentence: string;
-  /** Results that carry the sentence also when they are looked up alone. */
+  /** Results that carry the sentence also when they are looked up alone: those
+   *  that somebody could take for the missing one. */
   under?: readonly string[];
   /** For an entry about income: what stands under an amount for which none was
    *  stated, so that nobody takes it for the amount with income. */
   without?: string;
-  /** What to ask when that amount comes out at $0: without income it can't, so
-   *  a fact about the family is missing. */
-  zeroAsks?: string;
+}
+
+/** A program whose amounts are $0 until somebody says who is in the family. */
+export interface Family {
+  program: string;
+  /** The amounts that these facts decide on, published or not. */
+  amounts: readonly string[];
+  /** The facts that say who is in the family. */
+  facts: readonly string[];
+  /** What to ask in place of the $0 while none of the facts was sent: "no" is
+   *  an answer, too. */
+  question: string;
+  /** What stands under a $0 that the answer leaves. */
+  none: string;
 }
 
 const CASH_OFFICE = "Your State's cash assistance office can tell you whether you qualify and for how much.";
@@ -49,6 +63,20 @@ const noStandard = (state: string) =>
 const FIRST_MONTH =
   "Axiom can't calculate the SNAP amount for the first month yet: that month is counted from the day you apply, and this step is missing. " +
   "It can calculate a full month. Your State's SNAP office can tell you the amount for the first one.";
+const FULL_MONTH = ["snap_monthly_allotment", "snap_regular_month_allotment"];
+
+/** The facts about other adjustments that the alternative minimum tax starts
+ *  from. They stand at "no", and nobody is asked for them. */
+const MINIMUM_TAX_CONDITIONS = [
+  "no_other_section_56_adjustment", "no_other_section_59_special_rule_affects_completed_individual_amt",
+  "section_57_a_1_depletion_preference_is_zero", "section_57_a_2_intangible_drilling_cost_preference_is_zero",
+  "section_57_a_5_completed_interest_domain_is_satisfied", "section_57_a_6_pre_1987_depreciation_or_amortization_preference_is_zero",
+  "section_57_a_7_small_business_stock_preference_is_zero", "section_58_a_completed_loss_domain_is_satisfied",
+  "section_58_b_completed_loss_domain_is_satisfied", "section_58_c_1_completed_insolvency_domain_is_satisfied",
+  "section_58_c_2_completed_disposition_domain_is_satisfied", "section_59_a_completed_credit_domain_is_satisfied",
+  "section_59_e_completed_adjustment_domain_is_satisfied", "section_59_g_completed_adjustment_domain_is_satisfied",
+  "section_59_h_completed_adjustment_domain_is_satisfied",
+];
 
 /** The final income tax and the steps to it that read the gap. */
 const FINAL_INCOME_TAX = [
@@ -67,29 +95,38 @@ export const STOPS: Stop[] = [
     missing: ["applicable_budget_standard", "appropriate_eligibility_standard"],
     sentence: `Axiom can't calculate Florida's cash assistance (TCA) yet: its rules don't use the payment standard for the amount, so the result would always be $0. ${CASH_OFFICE}`,
   },
-  { program: "us-az-tanf", missing: ["federal_poverty_level_for_payment_standard_base_year"], sentence: noStandard("Arizona") },
-  { program: "us-ct-tanf", missing: ["federal_poverty_level"], sentence: noStandard("Connecticut") },
+  {
+    program: "us-az-tanf",
+    missing: ["federal_poverty_level_for_payment_standard_base_year", "current_federal_poverty_level_for_caretaker_relative_family_size", "ca_earned_income_deductions"],
+    sentence: noStandard("Arizona"),
+  },
+  { program: "us-ct-tanf", missing: ["federal_poverty_level", "payment_standard_for_family"], sentence: noStandard("Connecticut") },
   { program: "us-de-tanf", missing: ["applicable_tanf_standard_of_need"], sentence: noStandard("Delaware") },
   {
     program: "us-ca-tanf",
-    missing: ["cost_of_living_adjustment_to_monthly_aid_payment_under_section_11453_and_paragraph_2", "maximum_aid_payment_under_section_11450"],
+    missing: [
+      "cost_of_living_adjustment_to_monthly_aid_payment_under_section_11453_and_paragraph_2", "maximum_aid_payment_under_section_11450",
+      "income_reporting_threshold_under_sections_11265_3_and_11265_47", "income_exemption_change_under_section_11451_5_c",
+    ],
     sentence: `Axiom can't calculate CalWORKs for California yet: the increases since 1996 and the current income limits are missing. ${CASH_OFFICE}`,
   },
   {
     program: "us-in-tanf",
     missing: ["federal_income_poverty_level", "monthly_work_expense_disregard_amount"],
+    alsoMissing: ["the table for a parent with children holds only groups of one and six"],
     sentence: `Axiom can't calculate cash assistance for Indiana yet: the income limit and the deduction for work expenses are missing. ${CASH_OFFICE}`,
   },
   {
     program: "us-ks-tanf",
     missing: ["shelter_group_i_applies", "shelter_group_ii_applies", "shelter_group_iii_applies", "shelter_group_iv_applies", "shelter_group_v_applies"],
+    alsoMissing: ["the family's income, which no rule reads"],
     sentence: `Axiom can't calculate cash assistance for Kansas yet: its rules don't count a family's income, and a part for shelter is missing. ${CASH_OFFICE}`,
   },
   {
-    // The rent table holds one county, Albany: a family that pays rent in New
-    // York City got its limit.
+    // A family that pays rent in New York City got Albany's limit.
     program: "us-ny-tanf",
     missing: ["gross_earned_and_unearned_income_is_below_poverty_level"],
+    alsoMissing: ["the rent limit of every county but Albany (rulespec-us#4551)"],
     sentence: `Axiom can't calculate cash assistance for New York yet: its rules use one county's rent limit for the whole State, and the part of the wages that doesn't count is missing. ${CASH_OFFICE}`,
   },
   {
@@ -103,25 +140,29 @@ export const STOPS: Stop[] = [
   // -- Some results of a program, always -------------------------------------
   {
     program: "us-ut-tanf",
-    missing: ["standard_needs_budget_for_household_size"],
+    missing: ["standard_needs_budget_for_household_size", "household_satisfies_other_fep_and_r986_100_eligibility_requirements"],
     outputs: [
       "ut_fep_eligible", "ut_fep_gross_income_eligible", "ut_fep_work_expense_allowance", "ut_fep_204_component_eligible",
       "financial_assistance_gross_countable_income_limit", "financial_assistance_gross_countable_income_eligible",
       "work_expense_allowance_deduction", "ut_fep_or_feptp_204_eligibility_component_met",
     ],
-    under: ["ut_fep_payment_standard_amount", "ut_fep_payment_standard"],
+    under: ["ut_fep_payment_standard_amount", "ut_fep_payment_standard", "ut_fep_resources_eligible_output"],
     sentence: `Axiom can't say yet whether a family in Utah qualifies for cash assistance: the income limit is missing. ${CASH_OFFICE}`,
   },
   {
     program: "us-ak-tanf",
-    missing: ["resources_within_limits_under_7_aac_45_280", "applicable_deductions_and_disregards_from_income_under_7_aac_45_475_to_45_500"],
+    missing: [
+      "resources_within_limits_under_7_aac_45_280", "applicable_deductions_and_disregards_from_income_under_7_aac_45_475_to_45_500",
+      "low_shelter_cost_reduction_under_7_aac_45_527_to_45_530",
+    ],
+    alsoMissing: ["the amount in the State's own table: ak_atap is $924 where it says $923 (rulespec-us#4552)"],
     outputs: [
       "ak_atap", "ak_atap_eligible", "atap_initial_income_screen_met", "ak_atap_gross_income_eligible",
       "ak_atap_countable_income_for_income_eligibility", "countable_income_under_7_aac_45_470_b",
       "atap_payment_calculation_required_after_income_eligibility", "atap_income_excess_requires_denial_suspension_or_termination",
       "atap_income_excess_requires_denial_suspension_or_termination_under_gross_income_rule",
     ],
-    under: ["ak_atap_maximum_payment"],
+    under: ["ak_atap_maximum_payment", "ak_atap_need_standard", "ak_atap_resources_eligible"],
     sentence: `Axiom can give Alaska's maximum cash assistance by family size, but not a family's own amount yet: the deductions from income and the savings test don't reach it. ${CASH_OFFICE}`,
   },
   {
@@ -133,8 +174,9 @@ export const STOPS: Stop[] = [
   },
   {
     program: "us-fiit",
-    missing: ["section_26_b_regular_tax_liability_before_credits"],
+    missing: ["section_26_b_regular_tax_liability_before_credits", ...MINIMUM_TAX_CONDITIONS],
     outputs: FINAL_INCOME_TAX,
+    under: ["regular_tax_before_credits"],
     sentence:
       "Axiom can't put together the final federal income tax yet: a step between the regular tax and the credits is missing. " +
       "The regular tax, the child tax credit and the earned income credit are shown one by one. The IRS or a tax preparer can tell you the final amount.",
@@ -164,7 +206,6 @@ export const STOPS: Stop[] = [
         // The amount doesn't read these, so wages stated here would be lost.
         "earned_income_from_primary_job", "earned_income_from_additional_jobs", "individual_is_employed",
       ],
-      needs: [["allowable_earned_income_deductions"]],
     },
     outputs: [
       "ga_tanf_annual_benefit", "ga_tanf_monthly_benefit", "cash_assistance_benefit_amount_after_financial_eligibility",
@@ -172,7 +213,6 @@ export const STOPS: Stop[] = [
     ],
     sentence: `Axiom can't calculate Georgia's cash assistance for a family with income yet: the deduction from wages is missing, so the amount could be too low. ${CASH_OFFICE}`,
     without: `This is Georgia's amount for a family without income. Axiom can't calculate it with income yet: the deduction from wages is missing. ${CASH_OFFICE}`,
-    zeroAsks: "Is there a child under 18 in your family, or somebody who is pregnant?",
   },
   {
     program: "us-tx-tanf",
@@ -181,7 +221,6 @@ export const STOPS: Stop[] = [
     outputs: ["tx_tanf", "recommended_tanf_grant_amount", "recommended_tanf_grant_amount_for_month", "tanf_first_month_grant_amount"],
     sentence: `Axiom can't calculate Texas's cash assistance for a family with income yet: the deductions from income are missing, so the amount could be wrong. ${CASH_OFFICE}`,
     without: `This is the Texas amount for a family without income. Axiom can't calculate it with income yet: the deductions from income are missing. ${CASH_OFFICE}`,
-    zeroAsks: "Who takes care of the children: one parent, two parents, or neither of them?",
   },
   {
     program: "us-ca-snap",
@@ -191,6 +230,7 @@ export const STOPS: Stop[] = [
       "snap_benefit", "snap_initial_month_issued_allotment", "prorated_allotment_rounded_down_to_whole_dollar",
       "monthly_issuance_after_minimum_prorated_allotment_rule",
     ],
+    under: FULL_MONTH,
     answersWithout: true,
     sentence: FIRST_MONTH,
   },
@@ -199,8 +239,44 @@ export const STOPS: Stop[] = [
     missing: ["snap_initial_month_prorated_allotment"],
     when: { given: ["household_initial_month"] },
     outputs: ["snap_benefit", "snap_initial_month_issued_allotment", "initial_month_benefit_level"],
+    under: FULL_MONTH,
     answersWithout: true,
     sentence: FIRST_MONTH,
+  },
+  {
+    // The rules do have the step (snap_allotment), but the published amount
+    // goes past it, and without the day of application the step gives a full
+    // month, too.
+    program: "us-co-snap",
+    missing: [],
+    alsoMissing: ["the first month in the published amount: snap_benefit is the full month's snap_monthly_allotment"],
+    when: { given: ["initial_application_month", "application_date"] },
+    outputs: [
+      "snap_benefit", "snap_allotment", "snap_initial_month_prorated_allotment", "snap_initial_month_allotment_after_minimum_issuance",
+    ],
+    under: FULL_MONTH,
+    answersWithout: true,
+    sentence: FIRST_MONTH,
+  },
+];
+
+export const FAMILIES: readonly Family[] = [
+  {
+    program: "us-ga-tanf",
+    amounts: ["ga_tanf_annual_benefit", "ga_tanf_monthly_benefit"],
+    facts: ["household_has_minor_or_pregnant_member"],
+    question: "Is there a child under 18 in your family, or somebody who is pregnant?",
+    none: `Georgia's cash assistance is for families with a child under 18 or somebody who is pregnant. ${CASH_OFFICE}`,
+  },
+  {
+    program: "us-tx-tanf",
+    amounts: [
+      "tx_tanf_payment_standard", "maximum_grant_amount_allowed_for_household_size_and_composition",
+      "recommended_tanf_grant_amount", "recommended_tanf_grant_amount_for_month", "tanf_first_month_grant_amount",
+    ],
+    facts: ["tanf_case_is_caretaker_without_second_parent", "tanf_case_is_caretaker_with_second_parent", "tanf_case_is_non_caretaker"],
+    question: "Who takes care of the children: one parent, two parents, or neither of them?",
+    none: `Texas's cash assistance is for families with children. ${CASH_OFFICE}`,
   },
 ];
 
@@ -220,14 +296,17 @@ type Members = ReadonlyArray<{ facts?: Facts }>;
 const stated = (value: unknown) =>
   typeof value === "boolean" ? value : value !== undefined && value !== null && value !== "" && Number(value) !== 0;
 
+/** Whether what was sent for one of these facts, about the family or a member,
+ *  passes the check. */
+const sent = (facts: Facts, members: Members, slots: readonly string[], check: (value: unknown) => boolean) =>
+  [facts, ...members.map((m) => m.facts ?? {})].some((f) => slots.some((slot) => check(f[slot])));
+
 const covers = (stop: Stop, other: Stop) => other.outputs!.every((name) => stop.outputs!.includes(name));
 
 /** The entries that hold for these facts, and those in `earlier`. An entry
  *  whose results another one takes out as well is left to that one. */
 export function activeStops(slug: string, facts: Facts = {}, members: Members = [], earlier: Iterable<Stop> = []): Stop[] {
-  const has = (slot: string) => [facts, ...members.map((m) => m.facts ?? {})].some((f) => stated(f[slot]));
-  const holds = ({ when }: Stop) =>
-    !when || (when.given.some(has) && !when.needs?.every((group) => group.some(has)));
+  const holds = ({ when }: Stop) => !when || sent(facts, members, when.given, stated);
   const before = new Set(earlier);
   const active = partialStops(slug).filter((stop) => before.has(stop) || holds(stop));
   return active.filter((stop) => !active.some((other) => other !== stop && covers(other, stop)));
@@ -251,19 +330,32 @@ export const notCalculated = (program: Published, stops: readonly Stop[], asked:
 /** The entries about income that don't hold here, because none was stated. */
 const withoutIncome = (slug: string, stops: readonly Stop[]) => partialStops(slug).filter((stop) => stop.without && !stops.includes(stop));
 
-/** The sentences that stand under one result, looked up by itself. */
-export const besideLookup = (slug: string, stops: readonly Stop[], name: string): NotCalculated[] => [
-  ...stops.filter((stop) => stop.under?.includes(name)).map((stop) => stop.sentence),
-  ...withoutIncome(slug, stops).filter((stop) => stop.outputs!.includes(name)).map((stop) => stop.without!),
-].map((reason) => ({ outputs: [], reason }));
+type Results = ReadonlyArray<{ name: string; value: unknown }>;
 
-/** The question to ask in place of an amount that comes out at $0 although no
- *  income was stated, or null. A result that `stops` takes out doesn't count:
- *  Texas's grant after the needs test is always $0. */
-export function questionForZero(slug: string, stops: readonly Stop[], results: ReadonlyArray<{ name: string; value: unknown }>): string | null {
+/** The program's entry in FAMILIES where every amount of it that these results
+ *  give is $0, or undefined. */
+function familyAtZero(slug: string, stops: readonly Stop[], results: Results): Family | undefined {
   const stopped = names(stops);
-  const zeros = results.filter(({ name, value }) => value === 0 && !stopped.has(name)).map(({ name }) => name);
-  return withoutIncome(slug, stops).find((stop) => zeros.some((name) => stop.outputs!.includes(name)))?.zeroAsks ?? null;
+  const family = FAMILIES.find((entry) => entry.program === slug);
+  const amounts = results.filter(({ name }) => family?.amounts.includes(name) && !stopped.has(name));
+  return amounts.length > 0 && amounts.every(({ value }) => value === 0) ? family : undefined;
+}
+
+/** The entry whose question stands in place of an amount that is $0 because
+ *  nobody said who is in the family, or null. */
+export function questionForZero(slug: string, stops: readonly Stop[], facts: Facts = {}, members: Members = [], results: Results): Family | null {
+  const family = familyAtZero(slug, stops, results);
+  return family && !sent(facts, members, family.facts, (value) => value !== undefined && value !== null) ? family : null;
+}
+
+/** The sentences that stand under one result, looked up by itself. */
+export function besideLookup(slug: string, stops: readonly Stop[], result: Results[number]): NotCalculated[] {
+  const family = familyAtZero(slug, stops, [result]);
+  const reasons = family ? [family.none] : [
+    ...partialStops(slug).filter((stop) => (!stop.when || stops.includes(stop)) && stop.under?.includes(result.name)).map((stop) => stop.sentence),
+    ...withoutIncome(slug, stops).filter((stop) => stop.outputs!.includes(result.name)).map((stop) => stop.without!),
+  ];
+  return reasons.map((reason) => ({ outputs: [], reason }));
 }
 
 /** What a program publishes without the results it never gives: for the
@@ -282,12 +374,15 @@ export type GivenResult = Omit<ShapedResult, "primary_output"> & { primary_outpu
 
 /** The one place where a result loses what `stops` names, before it leaves the
  *  server: the outputs, and every note or check that speaks of them. It says
- *  what is missing, and under an amount without income that it is one. */
+ *  what is missing, under an amount without income that it is one, and under a
+ *  $0 for want of a child who the program is for. */
 export function withoutStopped(program: Published, result: ShapedResult, stops: readonly Stop[]): GivenResult {
   const amounts = withoutIncome(program.slug, stops);
-  const labels = amounts
+  const none = familyAtZero(program.slug, stops, result.outputs)?.none;
+  const labels = (none ? [none] : amounts
     .filter((stop) => !stops.some((other) => covers(stop, other)) && result.outputs.some(({ name, value }) => value !== null && stop.outputs!.includes(name)))
-    .map((stop) => ({ outputs: [], reason: stop.without! }));
+    .map((stop) => stop.without!)
+  ).map((reason) => ({ outputs: [] as string[], reason }));
   if (stops.length === 0) return labels.length > 0 ? { ...result, not_calculated: labels } : result;
   const stopped = names(stops);
   const kept = <T extends { name: string }>(list: T[]) => list.filter((item) => !stopped.has(item.name));
@@ -306,16 +401,15 @@ export function withoutStopped(program: Published, result: ShapedResult, stops: 
     if (!word.test(note)) return [note];
     return next?.value === 0 && note.startsWith(`WARNING: ${result.primary_output} is $0,`) ? [note.replace(result.primary_output, next.name)] : [];
   });
+  const missing = notCalculated(program, stops, result.outputs.map((output) => output.name)).map((entry, i) => {
+    const amount = amounts.find((stop) => covers(stop, stops[i]));
+    return amount ? { ...entry, reason: none ?? amount.without! } : entry;
+  });
   return {
     ...result,
     primary_output: stopped.has(result.primary_output) ? null : result.primary_output,
     outputs,
-    not_calculated: [
-      ...notCalculated(program, stops, result.outputs.map((output) => output.name)).map((entry, i) => ({
-        ...entry, reason: amounts.find((stop) => covers(stop, stops[i]))?.without ?? entry.reason,
-      })),
-      ...labels,
-    ],
+    not_calculated: [...missing, ...labels.filter(({ reason }) => !missing.some((entry) => entry.reason === reason))],
     ...(result.member_checks && {
       member_checks: result.member_checks.map((member) => ({ ...member, ...(member.checks && { checks: kept(member.checks) }) })),
     }),

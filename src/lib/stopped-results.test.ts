@@ -26,7 +26,7 @@ import { detectProgramSlugs } from "./prefetch";
 import { buildSystemPrompt } from "./prompts";
 import { queryKey, type Facts } from "./request-builder";
 import type { ChatTurn } from "./snap-household";
-import { activeStops, partialStops, publishedResults, STOPS, withoutStopped, type Stop } from "./stopped-results";
+import { activeStops, FAMILIES, partialStops, publishedResults, questionForZero, STOPS, withoutStopped, type Stop } from "./stopped-results";
 import { createTools } from "./tools";
 
 vi.mock("./engine", async (importOriginal) => ({
@@ -68,7 +68,10 @@ async function call(tool: { execute?: unknown }, args: object): Promise<Result> 
 
 const slotsOf = (slug: string) => new Map(Object.values(getProgram(slug)!.inputs).flat().map((slot) => [slot.name, slot] as const));
 /** A value that isn't the default. */
-const state = (slug: string, slot: string): Facts => ({ [slot]: slotsOf(slug).get(slot)!.dtype === "bool" ? true : 500 });
+const state = (slug: string, slot: string): Facts => {
+  const { dtype } = slotsOf(slug).get(slot)!;
+  return { [slot]: dtype === "bool" ? true : dtype === "date" ? "2026-01-20" : 500 };
+};
 const whole = STOPS.filter((stop) => !stop.outputs);
 const partial = STOPS.filter((stop) => stop.outputs);
 /** The facts under which an entry holds: one set for each fact that triggers it. */
@@ -79,7 +82,22 @@ function cases({ program, when }: Stop): Facts[] {
 /** A result without the entry that names what is missing from it. */
 const text = ({ not_calculated, ...rest }: Result) => JSON.stringify(rest);
 const names = (list: readonly string[], json: string) => list.filter((name) => new RegExp(`\\b${name}\\b`).test(json));
-/** Runs `check` with the entry gone, as after a release that fills its gap. */
+/** Whether nothing fills this input: it still starts at 0 or "no". */
+const waits = (slug: string) => (name: string) => {
+  const slot = slotsOf(slug).get(name);
+  return Boolean(slot) && !slot!.aux && (slot!.default === 0 || slot!.default === false);
+};
+/** What to change once a release fills one of an entry's gaps, or null. The
+ *  entry falls only with the last one. */
+function gapNote({ program, missing, alsoMissing = [] }: Stop, waiting: (name: string) => boolean): string | null {
+  const filled = missing.filter((name) => !waiting(name));
+  if (filled.length === 0) return null;
+  const open = [...missing.filter(waiting), ...alsoMissing];
+  return `${program} no longer waits for ${filled.join(", ")}. If the release fills it in, ${
+    open.length > 0 ? `take it out of the entry's list in stopped-results.ts. The entry stays, for ${open.join("; ")}.` : "delete that entry in stopped-results.ts."
+  }`;
+}
+/** Runs `check` with the entry gone, as after a release that fills its gaps. */
 async function without<T>(stop: Stop, check: () => T | Promise<T>): Promise<T> {
   const at = STOPS.indexOf(stop);
   STOPS.splice(at, 1);
@@ -108,38 +126,72 @@ describe("the list", () => {
       "us-tx-tanf: some results, with household_adjusted_gross_income",
       "us-ca-snap: some results, with household_initial_month",
       "us-ny-snap: some results, with household_initial_month",
+      "us-co-snap: some results, with initial_application_month",
     ]);
+    expect(FAMILIES.map(({ program }) => program)).toEqual(["us-ga-tanf", "us-tx-tanf"]);
   });
 
-  it("still names a gap, in the words of the pinned release", () => {
+  it("still names its gaps, in the words of the pinned release", () => {
     const wrong: string[] = [];
-    for (const { program, missing, outputs, when } of STOPS) {
+    for (const stop of STOPS) {
+      const { program, missing, alsoMissing = [], outputs, under = [], when } = stop;
       const catalogued = getProgram(program);
       if (!catalogued) {
         wrong.push(`${program} isn't in the release: delete its entries in stopped-results.ts`);
         continue;
       }
       const slots = slotsOf(program);
-      for (const name of missing) {
-        const slot = slots.get(name);
-        if (!slot || slot.aux || (slot.default !== 0 && slot.default !== false)) {
-          wrong.push(`${program} no longer waits for ${name}: if the release fills it in, delete that entry in stopped-results.ts`);
-        }
-      }
-      for (const name of [...(when?.given ?? []), ...(when?.needs ?? []).flat()]) if (!slots.has(name)) wrong.push(`${program} has no fact ${name}`);
+      const note = gapNote(stop, waits(program));
+      if (note) wrong.push(note);
+      if (missing.length + alsoMissing.length === 0) wrong.push(`${program}: an entry names no gap`);
+      for (const name of when?.given ?? []) if (!slots.has(name)) wrong.push(`${program} has no fact ${name}`);
       const results = new Set(catalogued.outputs.map((o) => o.name));
-      for (const name of outputs ?? []) if (!results.has(name)) wrong.push(`${program} has no result ${name}`);
+      for (const name of [...(outputs ?? []), ...under]) if (!results.has(name)) wrong.push(`${program} has no result ${name}`);
       if (outputs && !catalogued.certified_outputs.some((name) => outputs.includes(name))) wrong.push(`${program}: an entry names no published result`);
+    }
+    for (const { program, amounts, facts } of FAMILIES) {
+      const results = new Set(getProgram(program)!.outputs.map((o) => o.name));
+      for (const name of amounts) if (!results.has(name)) wrong.push(`${program} has no result ${name}`);
+      for (const name of facts) if (!slotsOf(program).has(name)) wrong.push(`${program} has no fact ${name}`);
     }
     expect(wrong).toEqual([]);
   });
 
+  it("tells to delete an entry only when the last of its gaps is filled", () => {
+    const seconds: Record<string, string> = {
+      "us-az-tanf": "current_federal_poverty_level_for_caretaker_relative_family_size", "us-ct-tanf": "payment_standard_for_family",
+      "us-ca-tanf": "income_reporting_threshold_under_sections_11265_3_and_11265_47", "us-ks-tanf": "the family's income, which no rule reads",
+      "us-ny-tanf": "the rent limit of every county but Albany (rulespec-us#4551)",
+      "us-ak-tanf": "the amount in the State's own table: ak_atap is $924 where it says $923 (rulespec-us#4552)",
+    };
+    for (const [program, second] of Object.entries(seconds)) {
+      const stop = STOPS.find((entry) => entry.program === program)!;
+      const note = gapNote(stop, (name) => name !== stop.missing[0])!;
+      expect(note, program).toContain(`no longer waits for ${stop.missing[0]}. `);
+      expect(note, program).toMatch(/The entry stays, for /);
+      expect(note.slice(note.indexOf("The entry stays")), program).toContain(second);
+      expect(note, program).not.toContain("delete");
+    }
+    for (const stop of STOPS.filter(({ missing }) => missing.length > 0)) {
+      const note = gapNote(stop, () => false)!;
+      if (stop.alsoMissing) expect(note, stop.program).toContain(`The entry stays, for ${stop.alsoMissing.join("; ")}.`);
+      else expect(note, stop.program).toMatch(/delete that entry in stopped-results\.ts\.$/);
+    }
+    // No input holds Kansas's income. With one, that gap may be filled.
+    expect([...slotsOf("us-ks-tanf").keys()].filter((name) => /income|earn|wage/.test(name))).toEqual([]);
+  });
+
   it("says for each in plain words what is missing and who can tell, with no name from the rules", () => {
-    for (const { program, sentence, without: label = sentence, zeroAsks = "Is it?" } of STOPS) {
+    const technical = /[_`]|\bus-|encod|engine|input|slug|spec\b|release|artifact|issue|github|rulespec|review/i;
+    for (const { program, sentence, without: label = sentence } of STOPS) {
       expect(sentence, program).toMatch(/^Axiom can('t| give) .* can tell you .*\.$/);
       expect(label, program).toMatch(/^(This is .* without income\. )?Axiom can('t| give) .* can tell you .*\.$/);
-      expect(zeroAsks, program).toMatch(/\?$/);
-      expect(sentence + label + zeroAsks, program).not.toMatch(/[_`]|\bus-|encod|engine|input|slug|spec\b|release|artifact|issue|github|rulespec|review/i);
+      expect(sentence + label, program).not.toMatch(technical);
+    }
+    for (const { program, question, none } of FAMILIES) {
+      expect(question, program).toMatch(/^[A-Z][^.]*\?$/);
+      expect(none, program).toMatch(/ is for families with .* can tell you .*\.$/);
+      expect(none + question, program).not.toMatch(technical);
     }
   });
 });
@@ -250,7 +302,7 @@ describe("some results of a program", () => {
     }
   });
 
-  it("stay where the entry's fact isn't stated, or the missing one is", async () => {
+  it("stay where the entry's fact isn't stated", async () => {
     for (const stop of partial.filter((s) => s.when)) {
       const always = partialStops(stop.program).filter((s) => !s.when);
       const base = answers(stop.program).facts;
@@ -259,14 +311,21 @@ describe("some results of a program", () => {
         const zero: Facts = { [slot]: slotsOf(stop.program).get(slot)!.dtype === "bool" ? false : 0 };
         expect(activeStops(stop.program, { ...base, ...zero }), slot).toEqual(always);
         expect(activeStops(stop.program, base, [{ facts: state(stop.program, slot) }]), slot).toEqual([stop]);
-        const groups = stop.when!.needs;
-        if (!groups) continue;
-        const deduction = Object.assign({}, ...groups.map((group) => state(stop.program, group[0])));
-        expect(activeStops(stop.program, { ...base, ...state(stop.program, slot), ...deduction }), slot).toEqual(always);
-        // $0 isn't a deduction.
-        for (const group of groups) expect(activeStops(stop.program, { ...base, ...state(stop.program, slot), ...deduction, [group[0]]: 0 }), slot).toEqual([stop]);
       }
     }
+  });
+
+  it("an amount with income stays out, whatever other fact comes with it", async () => {
+    for (const { program, when, without: label } of partial.filter((stop) => stop.without)) {
+      for (const slot of slotsOf(program).values()) {
+        const facts = { ...state(program, slot.name), ...state(program, when!.given[0]) };
+        expect(activeStops(program, facts), slot.name).toEqual([expect.objectContaining({ when })]);
+        expect(JSON.stringify(await call(tools.compute, { program, facts })), slot.name).not.toContain(label);
+      }
+    }
+    // A deduction that the model finds in the rules doesn't bring it back.
+    const facts = { household_has_minor_or_pregnant_member: true, assistance_unit_member_count: 3, assistance_unit_included_income: 600, allowable_earned_income_deductions: 250 };
+    expect(await call(tools.compute, { program: "us-ga-tanf", facts })).toMatchObject({ kind: "result_stopped", error: partialStops("us-ga-tanf")[0].sentence });
   });
 
   it("a credit denied before is the only fact of the income tax that takes the credits out", async () => {
@@ -296,29 +355,77 @@ describe("some results of a program", () => {
     }
   });
 
-  it("$0 without income is a question about the family, not an amount", async () => {
+  it("$0 is a question about the family while nobody said who is in it", async () => {
     amount = "0";
-    for (const { program, outputs, zeroAsks, when } of partial.filter((stop) => stop.zeroAsks)) {
-      const question = { error: zeroAsks, kind: "family_facts_missing", program, hint: expect.any(String) };
-      expect(await call(tools.compute, { program }), program).toEqual(question);
-      const output = outputs!.find((name) => !partialStops(program).some((stop) => !stop.when && stop.outputs!.includes(name)))!;
-      expect(await call(tools.lookup_value, { program, output }), program).toEqual(question);
-      expect(await call(tools.lookup_value, { program, output, facts: state(program, when!.given[0]) }), program).toMatchObject({ kind: "result_stopped" });
+    for (const { program, amounts, facts: family, question } of FAMILIES) {
+      const asked = { error: question, kind: "family_facts_missing", program, hint: expect.stringContaining(family.join(", ")) };
+      expect(await call(tools.compute, { program }), program).toEqual(asked);
+      for (const output of amounts) expect(await call(tools.lookup_value, { program, output }), output).toEqual(asked);
+      const income = partial.find((stop) => stop.program === program && stop.without)!;
+      const facts = state(program, income.when!.given[0]);
+      for (const output of amounts.filter((name) => income.outputs!.includes(name))) {
+        expect(await call(tools.lookup_value, { program, output, facts }), output).toMatchObject({ kind: "result_stopped" });
+      }
     }
-    expect(partial.filter((stop) => stop.without && !stop.zeroAsks)).toEqual([]);
+    expect(partial.filter((stop) => stop.without).map((stop) => stop.program)).toEqual(FAMILIES.map((family) => family.program));
+    // Texas's payment standard stays with income, and is $0 for the same reason.
+    const wages = { household_adjusted_gross_income: 200 };
+    const texas = { error: FAMILIES[1].question, kind: "family_facts_missing" };
+    expect(await call(tools.compute, { program: "us-tx-tanf", facts: wages })).toMatchObject(texas);
+    expect(await call(tools.lookup_value, { program: "us-tx-tanf", output: "tx_tanf_payment_standard", facts: wages })).toMatchObject(texas);
+    // Without income, Georgia's countable income is rightly $0.
+    for (const output of ["net_countable_income", "gross_countable_income"]) {
+      expect(await call(tools.lookup_value, { program: "us-ga-tanf", output })).toMatchObject({ name: output, value: 0 });
+    }
+    amount = "280";
+    zero = "net_countable_income";
+    expect(await call(tools.compute, { program: "us-ga-tanf", extra_outputs: [zero] })).toMatchObject({ primary_output: "ga_tanf_annual_benefit" });
     // Texas's grant after the needs test is always $0, and taken out anyway.
     amount = "382";
     zero = "tx_tanf";
     expect(await call(tools.compute, { program: "us-tx-tanf" })).toMatchObject({ primary_output: "tanf_first_month_grant_amount", not_calculated: [{ outputs: ["tx_tanf"] }] });
   });
 
-  it("the largest amount by family size says that nothing is said on whether a family qualifies", async () => {
-    for (const [program, output] of [["us-ut-tanf", "ut_fep_payment_standard_amount"], ["us-ak-tanf", "ak_atap_maximum_payment"], ["us-tx-tanf", "tx_tanf_payment_standard"]]) {
-      const [always] = partialStops(program);
-      const looked = await call(tools.lookup_value, { program, output });
-      expect(looked, program).toMatchObject({ name: output, value: 5, not_calculated: [{ outputs: [], reason: always.sentence }] });
+  it("\"no\" is an answer: the $0 stays, and says who the program is for", async () => {
+    amount = "0";
+    for (const { program, amounts, facts: family, none } of FAMILIES) {
+      const no: Facts = Object.fromEntries(family.map((fact) => [fact, false]));
+      // One of the facts is enough, and one stated for a member counts.
+      const said = [{ facts: no }, ...family.map((fact) => ({ facts: { [fact]: false } }))];
+      for (const args of said) {
+        const label = `${program} ${JSON.stringify(args)}`;
+        const result = await call(tools.compute, { program, ...args });
+        expect(result.outputs!.length, label).toBeGreaterThan(0);
+        expect(result.not_calculated!.map((entry) => entry.reason), label).toEqual([none]);
+        for (const output of amounts) {
+          expect(await call(tools.lookup_value, { program, output, ...args }), output).toMatchObject({ value: 0, not_calculated: [{ outputs: [], reason: none }] });
+        }
+      }
+      const zeros = amounts.map((name) => ({ name, value: 0 }));
+      expect(questionForZero(program, [], {}, [{ facts: no }], zeros), program).toBeNull();
+      expect(questionForZero(program, [], {}, [{}], zeros)?.program, program).toBe(program);
     }
+    // With income the payment standard is still $0 for the same reason.
+    const texas = await call(tools.compute, { program: "us-tx-tanf", facts: { tanf_case_is_non_caretaker: false, household_adjusted_gross_income: 200 } });
+    expect(texas.outputs).toMatchObject([{ name: "tx_tanf_payment_standard" }]);
+    expect(texas.not_calculated!.map((entry) => entry.reason)).toEqual([expect.stringContaining("with income yet"), FAMILIES[1].none]);
+  });
+
+  it("a result that could pass for the missing one carries the sentence when it is looked up alone", async () => {
+    for (const { program, under = [], when, sentence } of partial) {
+      const facts = when ? state(program, when.given[0]) : {};
+      for (const output of under) {
+        const looked = await call(tools.lookup_value, { program, output, facts: { ...answers(program).facts, ...facts } });
+        expect(looked, output).toMatchObject({ name: output, not_calculated: [{ outputs: [], reason: sentence }] });
+      }
+    }
+    const carried = partial.flatMap((stop) => stop.under ?? []);
+    expect(carried).toEqual(expect.arrayContaining(["regular_tax_before_credits", "ut_fep_payment_standard_amount", "ak_atap_maximum_payment", "tx_tanf_payment_standard", "snap_monthly_allotment"]));
+    // Also where another entry holds: the regular tax of somebody whose credit was denied.
+    const denied = { prior_deficiency_denial_without_required_eligibility_information: true };
+    expect(await call(tools.lookup_value, { program: "us-fiit", output: "regular_tax_before_credits", facts: denied })).toMatchObject({ not_calculated: [{ reason: partialStops("us-fiit")[0].sentence }] });
     expect(await call(tools.lookup_value, { program: "us-fiit", output: "eitc" })).not.toHaveProperty("not_calculated");
+    expect(await call(tools.lookup_value, { program: "us-co-snap", output: "snap_monthly_allotment", facts: answers("us-co-snap").facts })).not.toHaveProperty("not_calculated");
   });
 
   it("keep the warning that income is missing, about the result that is left", async () => {
@@ -378,13 +485,18 @@ describe("in one answer", () => {
   });
 
   it("a full month of SNAP is still calculated beside the first one", async () => {
-    const said = "No savings, nobody is disabled. SNAP in California?";
-    const chat = createTools(undefined, [{ role: "user", text: said }]);
-    const facts = answers("us-ca-snap").facts;
-    const first = await call(chat.compute, { program: "us-ca-snap", facts: { ...facts, household_initial_month: true } });
-    expect(first.outputs!.map((o) => o.name)).toEqual(["snap_eligible"]);
-    expect(first.taken_as_given).toMatchObject({ result: "Snap eligible (yes)" });
-    expect((await call(chat.compute, { program: "us-ca-snap", facts })).outputs!.map((o) => o.name)).toContain("snap_benefit");
+    for (const [program, name, month] of [
+      ["us-ca-snap", "California", { household_initial_month: true }], ["us-co-snap", "Colorado", { initial_application_month: true }],
+      ["us-co-snap", "Colorado", { application_date: "2026-01-20" }],
+    ] as Array<[string, string, Facts]>) {
+      const chat = createTools(undefined, [{ role: "user", text: `No savings, nobody is disabled. SNAP in ${name}?` }]);
+      const facts = answers(program).facts;
+      const first = await call(chat.compute, { program, facts: { ...facts, ...month } });
+      expect(first.outputs!.map((o) => o.name), name).toEqual(["snap_eligible"]);
+      expect(first.not_calculated, name).toEqual([{ outputs: ["snap_benefit"], reason: expect.stringContaining("the first month yet") }]);
+      expect(first.taken_as_given, name).toMatchObject({ result: "Snap eligible (yes)" });
+      expect((await call(chat.compute, { program, facts })).outputs!.map((o) => o.name), name).toContain("snap_benefit");
+    }
   });
 
   const outcome = (program: string, result: object, args: object = {}, toolName = "compute"): ToolOutcome => ({ toolName, args: { program, ...args }, result });
@@ -411,10 +523,13 @@ describe("in one answer", () => {
   });
 
   it("the question for a $0 is the whole reply, unless the next call gave the amount", async () => {
-    const { zeroAsks, without: label } = partial.find((stop) => stop.program === "us-ga-tanf")!;
+    const { without: label } = partial.find((stop) => stop.program === "us-ga-tanf")!;
+    const { question, none } = FAMILIES.find((family) => family.program === "us-ga-tanf")!;
     amount = "0";
     const asked = outcome("us-ga-tanf", await call(tools.compute, { program: "us-ga-tanf" }));
-    expect(await shown([asked], "Your amount is $0.")).toBe(zeroAsks);
+    expect(await shown([asked], "Your amount is $0.")).toBe(question);
+    const no = outcome("us-ga-tanf", await call(tools.compute, { program: "us-ga-tanf", facts: { household_has_minor_or_pregnant_member: false } }));
+    for (const calls of [[no], [asked, no]]) expect(await shown(calls, "**$0 a month.**")).toBe(`**$0 a month.**\n\n${none}`);
     amount = "3360";
     const given = outcome("us-ga-tanf", await call(tools.compute, { program: "us-ga-tanf" }));
     expect(await shown([asked, given], "**$280 a month.**")).toBe(`**$280 a month.**\n\n${label}`);

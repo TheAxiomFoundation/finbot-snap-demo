@@ -1,13 +1,14 @@
 /** The stopped results on the real engine: the gaps are still in the pinned
  *  release, for each program where a few facts show it, and nothing but the
  *  stopped results is missing. When a release fills one, the test with the
- *  program's name fails; delete its entry in stopped-results.ts then. */
+ *  program's name fails. Take that gap out of the entry in stopped-results.ts
+ *  then, and the entry with the last one. */
 import { describe, expect, it } from "vitest";
 
 import { engineAvailable } from "../../scripts/snap-scenarios";
 import { getProgram } from "./catalog";
 import { computeProgram, type Facts } from "./request-builder";
-import { partialStops } from "./stopped-results";
+import { FAMILIES, partialStops } from "./stopped-results";
 import { tools } from "./tools";
 
 const hasEngine = engineAvailable();
@@ -19,6 +20,8 @@ const unfiltered = async (slug: string, facts: Facts = {}, at = period) =>
   Object.fromEntries((await computeProgram({ program: getProgram(slug)!, period: at, facts })).outputs.map((o) => [o.name, o.value]));
 const given = async (program: string, facts: Facts = {}, at = period) =>
   (await tools.compute.execute!({ program, period: at, facts }, { toolCallId: "t", messages: [] })) as Record<string, any>;
+const looked = async (program: string, output: string, facts: Facts = {}, at = period) =>
+  (await tools.lookup_value.execute!({ program, output, period: at, facts }, { toolCallId: "t", messages: [] })) as Record<string, any>;
 const values = (result: Record<string, any>) => Object.fromEntries(result.outputs.map((o: { name: string; value: unknown }) => [o.name, o.value]));
 
 describe.skipIf(!hasEngine)("the gaps in the pinned release", () => {
@@ -36,6 +39,17 @@ describe.skipIf(!hasEngine)("the gaps in the pinned release", () => {
     ["us-ny-tanf", { family_size: 3, number_of_persons_in_household: 3, household_has_verified_rental_obligation: true, monthly_rent_amount_actually_paid: 1000 }, { ny_tanf: 698 }],
   ])("%s", async (slug, facts, wrong) => {
     expect(await unfiltered(slug, facts)).toMatchObject(wrong);
+  });
+
+  it("us-co-snap: the published amount for a first month is the full month's", async () => {
+    const alone = { household_size: 1, initial_application_month: true, application_date: "2026-01-16" };
+    const { outputs } = await computeProgram({
+      program: getProgram("us-co-snap")!, period, facts: alone, extraOutputs: ["snap_monthly_allotment", "snap_allotment"],
+    });
+    const value = Object.fromEntries(outputs.map((o) => [o.name, o.value]));
+    expect(value).toMatchObject({ snap_benefit: 298, snap_monthly_allotment: 298 });
+    // Half a month's, by the rule for the day of application.
+    expect(value.snap_allotment).toBe(153);
   });
 
   it("us-fiit: the final tax is $0 beside a regular tax", async () => {
@@ -72,7 +86,33 @@ describe.skipIf(!hasEngine)("what the tools give", () => {
   it("Texas's amount without income, and a question where nobody said who takes care of the children", async () => {
     const texas = { tanf_family_size: 3 };
     expect(values(await given("us-tx-tanf", { ...texas, tanf_case_is_caretaker_without_second_parent: true }))).toMatchObject({ tanf_first_month_grant_amount: 382 });
-    expect(await given("us-tx-tanf", texas)).toMatchObject({ kind: "family_facts_missing" });
+    // Two parents whose family size is left open: two people are assumed.
+    expect(values(await given("us-tx-tanf", { tanf_case_is_caretaker_with_second_parent: true }))).toMatchObject({ tanf_first_month_grant_amount: 253 });
+    for (const facts of [texas, { ...texas, household_adjusted_gross_income: 200 }]) {
+      expect(await given("us-tx-tanf", facts)).toMatchObject({ kind: "family_facts_missing" });
+      expect(await looked("us-tx-tanf", "tx_tanf_payment_standard", facts)).toMatchObject({ kind: "family_facts_missing" });
+    }
+  }, 60_000);
+
+  it("$0 for an adult without children, with who the program is for", async () => {
+    for (const { program, facts, none } of FAMILIES) {
+      const no = Object.fromEntries(facts.map((fact) => [fact, false]));
+      const result = await given(program, no);
+      expect(new Set(Object.values(values(result))), program).toEqual(new Set([0]));
+      expect(result.not_calculated.map((entry: { reason: string }) => entry.reason), program).toEqual([none]);
+    }
+    expect(await looked("us-tx-tanf", "tx_tanf_payment_standard", { tanf_case_is_non_caretaker: false })).toMatchObject({ value: 0, not_calculated: [{ reason: FAMILIES[1].none }] });
+  }, 60_000);
+
+  it("Colorado's SNAP for a full month, and none for the first", async () => {
+    const alone = { household_size: 1 };
+    expect(values(await given("us-co-snap", alone))).toEqual({ snap_eligible: "holds", snap_benefit: 298 });
+    for (const month of [{ initial_application_month: true }, { application_date: "2026-01-16" }]) {
+      const first = await given("us-co-snap", { ...alone, ...month } as Facts);
+      expect(values(first)).toEqual({ snap_eligible: "holds" });
+      expect(first.not_calculated).toEqual([{ outputs: ["snap_benefit"], reason: partialStops("us-co-snap")[0].sentence }]);
+      expect(await looked("us-co-snap", "snap_allotment", { ...alone, ...month } as Facts)).toMatchObject({ kind: "result_stopped" });
+    }
   }, 60_000);
 
   it("Georgia's amount without income, and none with it", async () => {
@@ -81,6 +121,7 @@ describe.skipIf(!hasEngine)("what the tools give", () => {
     expect(await given("us-ga-tanf", { assistance_unit_member_count: 3 })).toMatchObject({ kind: "family_facts_missing" });
     const [georgia] = partialStops("us-ga-tanf");
     expect(await given("us-ga-tanf", { ...family, assistance_unit_included_income: 300 })).toMatchObject({ kind: "result_stopped", error: georgia.sentence });
-    expect(values(await given("us-ga-tanf", { ...family, assistance_unit_included_income: 300, allowable_earned_income_deductions: 250 }))).toHaveProperty("ga_tanf_annual_benefit");
+    // $74 a month went out as the amount "without income".
+    expect(await given("us-ga-tanf", { ...family, assistance_unit_included_income: 600, allowable_earned_income_deductions: 250 })).toMatchObject({ kind: "result_stopped", error: georgia.sentence });
   }, 60_000);
 });
