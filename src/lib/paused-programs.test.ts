@@ -155,8 +155,15 @@ describe("another program or another State's program", () => {
   const lookup = (args: object) => call(tools.lookup_value, args);
 
   // Florida's cash program is stopped as a whole today. Its food stamp rules
-  // must stay refused once its entry goes.
+  // are refused as SNAP, now and once its entry goes.
   it("gives no Florida food stamp value under the cash program", async () => {
+    const tca = catalog.getProgram("us-fl-tca")!;
+    for (const { name, id } of tca.outputs.filter((o) => pausedSnapOf(tca, o))) {
+      for (const output of [name, id!]) {
+        expect(await lookup({ program: "us-fl-tca", output }), output).toMatchObject({ kind: "program_paused", program: "us-fl-snap", error: pausedReply("us-fl-snap") });
+      }
+    }
+    expect(await lookup({ program: "us-fl-tca", output: "tca_cash_benefit_to_issue" })).toMatchObject({ kind: "program_paused", program: "us-fl-tca" });
     const at = STOPS.findIndex((stop) => stop.program === "us-fl-tca");
     const [entry] = STOPS.splice(at, 1);
     try {
