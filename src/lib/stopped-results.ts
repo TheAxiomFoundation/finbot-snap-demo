@@ -129,7 +129,11 @@ export const STOPS: Stop[] = [
     program: "us-ga-tanf",
     missing: ["allowable_earned_income_deductions"],
     when: {
-      given: ["assistance_unit_included_income", "income_deemed_from_non_assistance_unit_members", "assistance_unit_has_employed_individual"],
+      given: [
+        "assistance_unit_included_income", "income_deemed_from_non_assistance_unit_members", "assistance_unit_has_employed_individual",
+        // The amount doesn't read these, so wages stated here would be lost.
+        "earned_income_from_primary_job", "earned_income_from_additional_jobs", "individual_is_employed",
+      ],
       needs: [["allowable_earned_income_deductions"]],
     },
     outputs: [
@@ -162,7 +166,8 @@ export const STOPS: Stop[] = [
     program: "us-ny-tanf",
     missing: ["gross_earned_and_unearned_income_is_below_poverty_level"],
     when: {
-      given: ["earned_income"],
+      // The amount doesn't read the second one, so wages stated there would be lost.
+      given: ["earned_income", "member_weekly_wages"],
       needs: [
         ["gross_earned_and_unearned_income_is_below_poverty_level"],
         ["working_applicant_received_public_assistance_in_one_of_previous_four_months", "working_applicant_eligible_for_public_assistance_without_earned_income_disregard"],

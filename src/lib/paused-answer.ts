@@ -6,14 +6,13 @@
  *   tools' question, stands in the answer whatever the model writes.
  * - Under every SNAP result it prints what the calculation took as given
  *   (snap-given.ts).
- * - In an answer in which a tool refused a paused State's SNAP, a line with a
- *   SNAP word and a dollar amount is taken out. No other answer's text is
- *   changed.
  * - The sentence for a result that stopped-results.ts takes out stands in the
- *   answer: in place of it where the tools refused the call, under it where
- *   they gave the program's other results.
- * - In an answer in which a tool refused another paused program and nothing
- *   was calculated, every line with a dollar amount is taken out.
+ *   answer: alone where the tools refused the call and nothing else was
+ *   calculated, and under the program's other results where they gave these.
+ * - In an answer in which a tool refused a paused State's SNAP, a line with a
+ *   SNAP word and a dollar amount is taken out. Where it refused another
+ *   paused program and nothing was calculated, every line with a dollar amount
+ *   is. No other answer's text is changed.
  * - Earlier results for a paused program, and those stopped-results.ts takes
  *   out, leave the history of an open chat before the model reads it
  *   (withoutPausedResults).
@@ -115,7 +114,7 @@ function withheldFrom(outcome: ToolOutcome): string[] {
 
 /** The history without the results that are no longer given, and the tool calls
  *  that remain in it. A turn that carries one is replaced whole by the
- *  reply, its tool results included: "what was my amount again?" needs no tool,
+ *  reply, tool results included: "what was my amount again?" needs no tool,
  *  so the refusal there wouldn't stop it. Later turns that state an amount
  *  without a calculation of their own repeat it, and go too. */
 export function withoutPausedResults<M extends ChatMessage>(messages: readonly M[]): { messages: M[]; outcomes: ToolOutcome[] } {

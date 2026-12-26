@@ -267,6 +267,13 @@ describe("the routes", () => {
     expect(await answer([refused, []], "How much SNAP would I get in Atlanta?")).toBe(GEORGIA);
   });
 
+  it("give one sentence for a family with wages, also when the next call leaves the wages out", async () => {
+    const wages = callTool("compute", { program: "us-ga-tanf", facts: { assistance_unit_included_income: 500 } });
+    const { sentence } = STOPS.find((stop) => stop.program === "us-ga-tanf")!;
+    expect(await answer([wages, callTool("compute", { program: "us-ga-tanf" }), say("About $280 a month.")], "Cash assistance in Georgia? I earn $500.")).toBe(sentence);
+    expect(runCompiled).toHaveBeenCalled();
+  });
+
   it("put the question as the whole reply, once, then calculate and print what was taken as given", async () => {
     const question = "How much SNAP would I get in Colorado?";
     const madeUp = callTool("compute", { program: "us-co-snap", ...answers("us-co-snap") });
