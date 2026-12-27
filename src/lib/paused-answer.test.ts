@@ -135,14 +135,27 @@ describe("an answer to somebody who has just applied", () => {
 
   it("also where only a full month was calculated, and keeps the name in the rest of the chat", async () => {
     expect(await shown([...ca(full), text("**$298**"), ...END], [APPLIED])).toBe(`**$298**\n\n${SENTENCE}\n\n${LABELLED}`);
-    expect(await shown([...ca(full), text("**$298**"), ...END], [APPLIED, "$298", "And with two people?"])).toBe(`**$298**\n\n${LABELLED}`);
     expect(await shown([...ca(full), text("**$298**"), ...END], [PLAIN], [{ toolName: "compute", args: { program: "us-ca-snap" }, result: none(flagged) }])).toBe(`**$298**\n\n${LABELLED}`);
+  });
+
+  it("also when the tools' question stood in between, however the visitor puts it, and once in a chat", async () => {
+    const answers = "No savings, nobody is disabled, I'm 40.";
+    for (const first of [
+      APPLIED, "I just applied for CalFresh in California. How much do I get this month?", "If I apply for CalFresh today, how much do I get this month?",
+      "I'm applying for CalFresh in California on December 16.", "I submitted my CalFresh application yesterday.", "My mother applied for SNAP yesterday.",
+      "I'm a new applicant in California. How much CalFresh?", "What's my first-month CalFresh?",
+    ]) {
+      expect(await shown([...ca(full), text("**$298**"), ...END], [first, QUESTION, answers]), first).toBe(`**$298**\n\n${SENTENCE}\n\n${LABELLED}`);
+      expect(await shown([...ca(full), text("**$298**"), ...END], [first, QUESTION, answers, `**$298**\n\n${SENTENCE}\n\n${LABELLED}`, "And with two people?"]), first).toBe(`**$298**\n\n${LABELLED}`);
+    }
   });
 
   it("nothing of it for anybody else, for a household without an amount, or in Colorado", async () => {
     const line = `This takes as given: ${plain}. If one of these is wrong, tell me.`;
     expect(await shown([...ca(full), text("**$298**"), ...END], [PLAIN])).toBe(`**$298**\n\n${line}`);
-    expect(await shown([...ca(full), text("**$298**"), ...END], ["How is the shelter deduction applied in California's SNAP?"])).toBe(`**$298**\n\n${line}`);
+    for (const other of ["How is the shelter deduction applied in California's SNAP?", "Is the 20% deduction just applied to wages?", "Does the work rule apply to me?", "I paid the first month's rent. CalFresh?"]) {
+      expect(await shown([...ca(full), text("**$298**"), ...END], [other]), other).toBe(`**$298**\n\n${line}`);
+    }
     expect(await shown([...ca({ taken_as_given: { result: "$0", facts: plain } }), text("No."), ...END], [APPLIED])).toBe(`No.\n\n${line}`);
     expect(await shown([...result("us-co-snap", full), text("**$298**"), ...END], [APPLIED])).toBe(`**$298**\n\n${LABELLED}`);
     // The first month's own amount, with the share stated.
@@ -549,6 +562,7 @@ describe("the routes", () => {
     ]) expect(pausedComparison(chat(...texts)), texts.at(-1)).toBeNull();
     for (const [question, ...slugs] of [
       ["What's the maximum TANF benefit for a family of 3 in Maryland?", "us-md-tca"], ["CalWORKs in California for three?", "us-ca-tanf"],
+      ["How much CalWORKs would a family of three get?", "us-ca-tanf"], ["CalWORKs in Los Angeles?", "us-ca-tanf"],
       ["How much cash aid in NYC?", "us-ny-tanf"], ["Colorado Works for three?", "us-co-tanf"], ["SNAP and cash assistance in California?", "us-ca-tanf"],
       ["SNAP and TANF in Georgia?", "us-ga-snap", "us-ga-tanf"], ["TANF in Georgia?", "us-ga-tanf"], ["SNAP in Georgia?", "us-ga-snap"],
     ]) expect(pausedComparison(chat(question)), question).toBe(slugs.map(pausedReply).join("\n\n"));

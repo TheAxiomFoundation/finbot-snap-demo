@@ -28,8 +28,16 @@ import { STATE_NAMES } from "./state-names";
 const SNAP = /\b(snap|food[- ]?stamps?|food (assistance|benefits?)|nutrition assistance|calfresh|ebt)\b/i;
 /** Cash assistance, also by the names of the States' programs. */
 const CASH = /\b(tanf|tca|atap|tfa|fep|calworks|colorado works|cash (assistance|aid)|temporary family assistance|welfare)\b/i;
-/** The visitor speaks of an own application, or of its first month. */
-const APPLIED = /\b(I|we|he|she|they|just)\b[^.?!]{0,20}\bapplied\b|\bfirst[- ]month\b/i;
+/** The visitor speaks of an application, or of its first month. Too many are
+ *  better than too few: what the app then says is true for everybody. */
+const APPLIED = new RegExp([
+  "\\bappl(y|ies|ying) for\\b",
+  "\\b(I|we|he|she|they)\\b[^.?!]{0,20}\\bappl(y|ying)\\b(?! to\\b)",
+  // Not a deduction that is applied, or one applied to wages.
+  "(?<!\\b(is|are|was|were|be|been|being)\\b[^.?!]{0,40})\\bapplied\\b(?! to\\b)",
+  "\\bappli(cation|cant)s?\\b",
+  "\\bfirst[- ]month\\b(?!.s rent)",
+].join("|"), "i");
 const DOLLARS = /\$\s?\d|\b\d[\d,.]*\s?(dollars|usd|bucks)\b/i;
 
 /** One tool call with its result, from the history or the running answer. */
@@ -165,7 +173,9 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
     /** Whether this answer needs the sentence on the first month, and whether
      *  this chat has spoken of one: then a full month's amount says what it is. */
     let firstMonth = false;
-    let applied = chat.some((turn) => turn.role === "user" && APPLIED.test(turn.text)) || history.some(({ result }) => fields(result).not_calculated);
+    const spokenOf = chat.some((turn) => turn.role === "user" && APPLIED.test(turn.text));
+    const said = chat.some((turn) => turn.role === "assistant" && turn.text.includes(FIRST_MONTH_REASON));
+    let applied = spokenOf || history.some(({ result }) => fields(result).not_calculated);
     let held = "";
     let sent = "";
     const note = (outcome: ToolOutcome) => {
@@ -179,7 +189,8 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
       const slug = snapResultFor(outcome);
       if (slug) calculated.add(slug);
       if (taken_as_given) given.push(taken_as_given as Given);
-      const asked = APPLIED.test(lastQuestion(chat)) && firstMonthOpen(String(slug)) && taken_as_given && isFullMonth(taken_as_given as Given);
+      // Once in a chat: the tools' own question often stands between the two.
+      const asked = spokenOf && !said && firstMonthOpen(String(slug)) && taken_as_given && isFullMonth(taken_as_given as Given);
       if (fields(outcome.result).not_calculated || asked) firstMonth = applied = true;
     };
     /** The refusals to show. Once the chat has a result for a program, only a
@@ -246,14 +257,14 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
 
 // -- The compare column ------------------------------------------------------
 
-const lastQuestion = (chat: readonly ChatTurn[]) => chat.findLast((turn) => turn.role === "user")?.text ?? "";
-
 /** The reply for the column without tools, when the visitor's last message
  *  names one State, in full, and asks for a program that is paused there: SNAP,
  *  cash assistance or both. Null otherwise. */
 export function pausedComparison(chat: readonly ChatTurn[]): string | null {
-  const last = lastQuestion(chat);
+  const last = chat.findLast((turn) => turn.role === "user")?.text ?? "";
   const named = Object.keys(STATE_NAMES).filter((state) => STATE_NAMES[state].some((name) => new RegExp(`\\b${name}\\b`, "i").test(last)));
+  // Only California's program has this name.
+  if (named.length === 0 && /\bcalworks\b/i.test(last)) named.push("ca");
   if (named.length !== 1) return null;
   const paused = Object.keys(PAUSED_PROGRAMS).filter((slug) => slug.startsWith(`us-${named[0]}-`) && (isSnapSlug(slug) ? SNAP : CASH).test(last));
   return paused.map(pausedReply).join("\n\n") || null;
