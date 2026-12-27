@@ -26,11 +26,7 @@ import { SNAP_TABLE_VALUES, type ChatTurn } from "./snap-household";
 import { STATE_NAMES } from "./state-names";
 
 const SNAP = /\b(snap|food[- ]?stamps?|food (assistance|benefits?)|nutrition assistance|calfresh|ebt)\b/i;
-/** Cash assistance in a question, by the names that mean nothing else. */
-const CASH = /\b(tanf|calworks|cash (assistance|aid))\b/i;
-/** With one of these the question is on a tax too, or on nothing else. */
-const TAX = /\b(tax(es|able|ed)?|eitc|eic|credits?|deductions?)\b/i;
-/** Cash assistance in an earlier answer, also by the names of the States' programs. */
+/** Cash assistance in an earlier answer, by the names of the States' programs. */
 const CASH_NAMES = /\b(tanf|calworks|cash (assistance|aid)|temporary family assistance|colorado works|tca|atap|tfa|fep)\b/i;
 /** A result for a first month: by its name, or by the facts it took as given. */
 const FIRST_MONTH_RESULT = /(initial_month|first_month|prorated).*(allotment|benefit_level)/;
@@ -295,17 +291,12 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
 
 // -- The compare column ------------------------------------------------------
 
-/** The reply for the column without tools, when the visitor's last message
- *  names one State, in full, and no other: for SNAP where it's paused there, and
- *  for cash assistance if the question is on nothing else. Null otherwise. */
+/** The paused State's reply for the column without tools, when the visitor's
+ *  last message asks for SNAP and names that State, in full, and no other;
+ *  null otherwise. */
 export function pausedComparison(chat: readonly ChatTurn[]): string | null {
   const last = chat.findLast((turn) => turn.role === "user")?.text ?? "";
-  const named = Object.keys(STATE_NAMES).filter((state) => STATE_NAMES[state].some((name) => new RegExp(`\\b${name}\\b`, "i").test(last)));
   const paused = pausedStatesIn(last);
-  const snap = SNAP.test(last) && paused.length === 1 && named.length === 1 ? paused : [];
-  // CalWORKs is California's, whatever other State is named.
-  const states = new Set(/\bcalworks\b/i.test(last) ? [...named, "ca"] : named);
-  const [state] = states;
-  const cash = CASH.test(last) && !SNAP.test(last) && !TAX.test(last) && states.size === 1 ? Object.keys(PAUSED_PROGRAMS).filter((slug) => !isSnapSlug(slug) && slug.startsWith(`us-${state}-`)) : [];
-  return [...snap, ...cash].map(pausedReply).join("\n\n") || null;
+  const named = Object.values(STATE_NAMES).filter((names) => names.some((name) => new RegExp(`\\b${name}\\b`, "i").test(last)));
+  return SNAP.test(last) && paused.length === 1 && named.length === 1 ? pausedReply(paused[0]) : null;
 }

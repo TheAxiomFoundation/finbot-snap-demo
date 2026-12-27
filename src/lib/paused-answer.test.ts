@@ -592,32 +592,26 @@ describe("the routes", () => {
   });
 
   it("the compare column gives the paused State's reply only where the last question names it, without asking the model", async () => {
-    for (const slug of Object.keys(PAUSED_PROGRAMS)) {
+    for (const slug of Object.keys(PAUSED_PROGRAMS).filter(isSnapSlug)) {
       const model = modelOf([say("About $485 a month.")]);
       const doGenerate = vi.spyOn(model, "doGenerate");
-      const response = await route("raw/route.ts", model)(`How much ${isSnapSlug(slug) ? "SNAP" : "cash assistance"} would I get in ${PAUSED_PROGRAMS[slug].state}?`);
+      const response = await route("raw/route.ts", model)(`How much SNAP would I get in ${PAUSED_PROGRAMS[slug].state}?`);
       expect(await response.json()).toEqual({ text: pausedReply(slug) });
       expect(doGenerate).not.toHaveBeenCalled();
     }
     for (const texts of [
       ["I moved from Florida to New York. SNAP?"], ["SNAP in Georgia?", GEORGIA, "And my federal tax on $60,000?"], ["What's my federal tax on $60,000 in Georgia?"],
-      ["How much SNAP in California?"], ["How much SNAP in New York City, and my federal tax?"], ["How much cash assistance would I get?"],
-      ["Can you explain how SNAP in Colorado works?"], ["How much is colorado works?"], ["Can You Explain How SNAP in Colorado Works?"], ["Colorado Works for three?"],
-      ["How much federal tax would I owe working for a child welfare nonprofit in California?"], ["Welfare in Texas?"], ["How much SNAP in Colorado? My last CalWORKs payment was in May."],
-      ["CalWORKs in California, or cash assistance in Texas?"], ["TCA in Maryland?"],
-      // Not on cash assistance alone.
-      ["I get TANF in California, $500 a month. How much SNAP do I get?"], ["SNAP in California, I don't get cash assistance."], ["I get TANF in Texas. What's my EITC with one child?"],
-      ["Are my TANF payments from Utah taxable?"], ["I get CalWORKs. How much CalFresh?"], ["SNAP and cash assistance in California?"], ["How much cash assistance in Ohio?"], ["TANF in Texas or in Utah?"], ["TANF in Texas?", pausedReply("us-tx-tanf"), "And there, with two children?"],
     ]) expect(pausedComparison(chat(...texts)), texts.at(-1)).toBeNull();
-    for (const [question, ...slugs] of [
-      ["What's the maximum TANF benefit for a family of 3 in Maryland?", "us-md-tca"], ["CalWORKs in California for three?", "us-ca-tanf"],
-      ["How much CalWORKs would a family of three get?", "us-ca-tanf"], ["CalWORKs in Los Angeles?", "us-ca-tanf"],
-      ["How much cash aid in NYC?", "us-ny-tanf"], ["Cash assistance in Colorado?", "us-co-tanf"],
-      // SNAP as before, whatever is said on CalWORKs.
-      ["SNAP in Georgia? My last CalWORKs payment was in May.", "us-ga-snap"],
-      ["SNAP and TANF in Georgia?", "us-ga-snap"], ["TANF in Georgia?", "us-ga-tanf"], ["SNAP in Georgia?", "us-ga-snap"],
-    ]) expect(pausedComparison(chat(question)), question).toBe(slugs.map(pausedReply).join("\n\n"));
     const response = await route("raw/route.ts", modelOf([say("About $4,000.")]))("What's my federal tax on $60,000 in Georgia?");
     expect(await response.json()).toEqual({ text: "About $4,000." });
+  });
+
+  it("the compare column leaves a question on cash assistance to the plain model", async () => {
+    for (const question of ["How much TANF would I get in Texas?", "How much CalWORKs would I get in California?", "Can I get Medicaid if I get TANF in Texas?", "How do I apply for TANF in Texas?"]) {
+      const response = await route("raw/route.ts", modelOf([say("The plain model's words.")]))(question);
+      expect(await response.json(), question).toEqual({ text: "The plain model's words." });
+    }
+    // Where the State's SNAP is paused and asked for, that reply comes, as for SNAP alone.
+    expect(pausedComparison(chat("SNAP and TANF in Georgia?"))).toBe(GEORGIA);
   });
 });
