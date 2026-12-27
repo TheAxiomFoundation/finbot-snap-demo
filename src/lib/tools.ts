@@ -39,7 +39,6 @@ import {
   type RuleProvenance,
   type Stamps,
 } from "./request-builder";
-import { logFailure } from "./server-log";
 import { resultOf, takenAsGiven, type Given } from "./snap-given";
 import { ageContradiction, questionBefore, SNAP_TABLE_VALUES, type ChatTurn, type HouseholdQuestion } from "./snap-household";
 import { memberRefusal, memberRules, type MemberRefusal } from "./snap-members";
@@ -255,7 +254,6 @@ function asToolError(err: unknown, program: CatalogProgram, requestedPeriod?: st
  *  a throw inside a tool executor ends the chat stream, and the user gets an
  *  empty reply instead of an explanation or a retry. */
 function engineFailure(err: unknown): { error: string; hint: string } {
-  logFailure(err instanceof EngineError ? "engine" : "calculation");
   const message = (err instanceof Error ? err.message : String(err)).slice(0, 600);
   const missing = /missing input `([^`]+)`/.exec(message)?.[1];
   return {

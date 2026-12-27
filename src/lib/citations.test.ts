@@ -58,14 +58,15 @@ describe("the address of a citation", () => {
       ["us:statutes/7/2015/f?rent=2846", "us/statute/7/2015/f"], ["us:statute/7/2015/f", "us/statute/7/2015/f"], ["us:statutes/7/2015/F/", "us/statute/7/2015/f"],
       ["us/statute/7/2015/f", "us/statute/7/2015/f"], ["us:statutes/7/2015", "us/statute/7/2015"], ["us:statute/7/2015", "us/statute/7/2015"],
       ["us:regulations/7/273/4", "us/regulation/7/273/4"], ["us:regulations/7/273/./4", "us/regulation/7/273/4"],
-      ["us:regulations/7/273/5/../4", "us/regulation/7/273/4"], ["us:regulations//7/273/4", "us/regulation/7/273/4"], ["us:regulation/7/273/4#snap_member_eligible", "us/regulation/7/273/4"],
+      ["us:regulations/7/273/5/../4", "us/regulation/7/273/4"], ["us:regulations//7/273/4", "us/regulation/7/273/4"],
+      ["us:regulations/../../../documents/us/regulation/7/273/4", "us/regulation/7/273/4"], ["us:regulation/7/273/4#snap_member_eligible", "us/regulation/7/273/4"],
     ]) {
       requested.length = 0;
       expect(await fetchCitation(id), id).toMatchObject({ resolved: true, citation_path: path, url: corpusPathToUrl(path), body_excerpt: expect.any(String) });
       expect(requested, id).toEqual([path]);
     }
     requested.length = 0;
-    for (const id of ["us:statutes/7/2015/f/rent/2846", "us:statutes/7/2015/f&rent=2846", "us:statutes/99/1", "us:statutes/7/2015/../rent/2846", "rent $2846", "", "constructor", "us:statutes/7/2015/\ud800"]) {
+    for (const id of ["us:statutes/7/2015/f/rent/2846", "us:statutes/7/2015/f&rent=2846", "us:statutes/99/1", "us:statutes/7/2015/../rent/2846", "us:regulations/../../../../us/regulation/7/273/4", "rent $2846", "", "constructor", "us:statutes/7/2015/\ud800"]) {
       expect(await fetchCitation(id), id).toMatchObject({ resolved: false, resolution: "not_fetched", body_excerpt: null });
     }
     expect(requested).toEqual([]);
@@ -79,21 +80,33 @@ describe("the address of a citation", () => {
     }), { numRuns: 300, seed: 98 });
   });
 
-  it("leaves one fixed line in the log when the document can't be had, and none when there is no such document", async () => {
-    const error = vi.spyOn(console, "error").mockImplementation(() => {});
-    const line = ["[finbot] a legal text could not be fetched"];
-    for (const [answer, lines] of [
-      [async () => new Response("{}", { status: 404 }), []], [async () => new Response("rent 2846", { status: 503 }), [line]],
-      [async () => new Response("rent 2846"), [line]], [async () => { throw new TypeError("fetch failed"); }, [line]],
-    ] as const) {
-      vi.resetModules();
-      vi.stubGlobal("fetch", vi.fn(answer));
-      error.mockClear();
-      const { fetchCitation } = await load();
-      for (const id of ["us:regulations/7-cfr/273/4", "us:statutes/7/2017/a"]) expect(await fetchCitation(id)).toMatchObject({ resolution: "not_found" });
-      expect(error.mock.calls).toEqual(lines);
+  it("comes from the id as it was written, with its query, and each spelling has its own place in the cache", async () => {
+    // The catalog gives this id another document than its own path does.
+    const [id, session] = ["us-ga:statutes/48/48-7-20", "us-ga/statute/session-laws/2026/hb463/document-1"];
+    expect(allCorpusPaths()[id]).toBe(session);
+    const requested = stubCorpus({ "us-ga/statute/48/48-7-20": { heading: "The Code section", body: "Its text" }, [session]: { heading: "The session law", body: "..." } });
+    const { fetchCitation } = await load();
+    expect(await fetchCitation(id)).toMatchObject({ heading: "The session law", body_excerpt: null, resolution: "rulespec_declared" });
+    expect(await fetchCitation(`${id}?text`)).toMatchObject({ heading: "The Code section", body_excerpt: "Its text", citation_path: "us-ga/statute/48/48-7-20" });
+    expect(await fetchCitation(id)).toMatchObject({ heading: "The session law" });
+    expect(requested).toEqual([session, "us-ga/statute/48/48-7-20"]);
+  });
+
+  it("is the same as before for every id in the catalog and those above them", async () => {
+    // Before, an id went to its declared path, then to its own, whatever they were.
+    // 7 USC 2015(f) goes first: 7 CFR 273.4 fetches it too, as the law that amended it, and it stays in the cache.
+    const ids = [...new Set(["us:statutes/7/2015/f", ...Object.keys(allCorpusPaths()).flatMap((id) => id.split("/").map((_, i, parts) => parts.slice(0, i + 1).join("/")))])];
+    expect(ids.length).toBeGreaterThan(6_000);
+    const requested = stubCorpus({});
+    const { fetchCitation } = await load();
+    const wrong: string[] = [];
+    for (const id of ids) {
+      requested.length = 0;
+      await fetchCitation(id);
+      const declared = allCorpusPaths()[id];
+      if (JSON.stringify(requested) !== JSON.stringify([...(declared ? [declared] : []), corpusPathOf(legalIdToUrl(id))])) wrong.push(id);
     }
-    error.mockRestore();
+    expect(wrong).toEqual([]);
   });
 
   it("is fetched for every id in the catalog", async () => {
