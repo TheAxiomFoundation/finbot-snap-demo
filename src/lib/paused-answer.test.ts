@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { runInNewContext } from "node:vm";
 import * as ai from "ai";
@@ -7,7 +7,7 @@ import ts from "typescript";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { mockRun, passing } from "../../scripts/mock-engine";
-import { answers, engineAvailable } from "../../scripts/snap-scenarios";
+import { answers } from "../../scripts/snap-scenarios";
 import * as answeringRoutes from "./answering";
 import { getProgram } from "./catalog";
 import * as copy from "./copy";
@@ -130,15 +130,24 @@ describe("an answer with a SNAP result for California", () => {
       expect(count(answer)).toBe(1);
       expect(answer.endsWith(`tell me.\n\n${SMALLER_ALLOWANCE}`), answer).toBe(true);
     }
-    // Also when the model writes it in its own formatting.
-    for (const words of [SMALLER_ALLOWANCE, SMALLER_ALLOWANCE.replaceAll("'", "\u2019"), SMALLER_ALLOWANCE.replace("cooling. If", "cooling.\n\nIf").replace("a phone", "**a phone**"), `- _${SMALLER_ALLOWANCE}_`]) {
-      const answer = await shown([...without, text(`**Done.** ${words}`), ...END], ["CalFresh?"]);
-      expect(answer.match(/county CalFresh office/g), answer).toHaveLength(1);
-    }
+    // What the assistant wrote stays as it is, also the sentence itself.
+    expect((await shown([...without, text(`**Done.** ${SMALLER_ALLOWANCE}`), ...END], ["CalFresh?"])).startsWith(`**Done.** ${SMALLER_ALLOWANCE}\n\nThis takes as given: `)).toBe(true);
     for (const parts of [heated, ny, await calculated("us-co-snap", {})]) expect(count(await shown([...parts, text("**Done.**"), ...END], ["SNAP?"]))).toBe(0);
-    // Without a word from the model there's no line with the facts, and no sentence, also beside a refusal.
+    // An answer without a word from the assistant gets nothing more than before.
     const credit = result("us-fiit", { error: "No.", kind: "result_withheld", reason: Object.keys(REASONS)[0] });
-    for (const parts of [without, [...without, ...credit]]) expect(count(await shown([...parts, ...END], ["CalFresh, and my tax credit?"]))).toBe(0);
+    const cash = result("us-ca-tanf", { error: pausedReply("us-ca-tanf"), kind: "program_paused", program: "us-ca-tanf" });
+    for (const parts of [without, [...without, ...credit], [...without, ...cash]]) expect(count(await shown([...parts, text(" "), ...END], ["CalFresh, cash aid and my tax credit?"]))).toBe(0);
+  });
+
+  it("leaves an amount in two pieces, and the replies on withheld results, as they were", async () => {
+    const zero = result("us-ca-snap", { name: "snap_standard_utility_allowance_state_option", value: 0, applied: { facts_applied: {} } }, "lookup_value");
+    expect(await shown([text("Your utility allowance is"), ...zero, text(" 0. Ask your county for details."), ...END], ["What's my utility allowance?"]))
+      .toBe(`Your utility allowance is 0. Ask your county for details.\n\n${SMALLER_ALLOWANCE}`);
+    for (const [reason, { answer, reply }] of Object.entries(REASONS)) {
+      const refused = result("us-fiit", { error: reply, kind: "result_withheld", reason });
+      const asked = `You asked: "${answer.replaceAll(".", "?")}"`;
+      expect(await shown([...refused, text(asked), ...END], ["And that?"]), reason).toBe(`${asked}\n\n${answer}`);
+    }
   });
 
   const LOOKED_UP = [
@@ -151,22 +160,18 @@ describe("an answer with a SNAP result for California", () => {
   const ALLOWANCES = ["snap_standard_utility_allowance_state_option", "snap_limited_utility_allowance_state_option", "snap_individual_utility_allowance_state_option"];
 
   it("has it for each looked-up result that heating costs change, and for no other", async () => {
-    const facts = "you live in California, 1 person, no heating or cooling paid separately";
-    const looked = (name: string, more: object = { value: "holds", taken_as_given: { result: "yes", facts } }) => result("us-ca-snap", { name, ...more }, "lookup_value");
+    const looked = (name: string, facts_applied: object = {}) => result("us-ca-snap", { name, value: 0, applied: { facts_applied } }, "lookup_value");
     const has = async (parts: object[]) => count(await shown([...parts, text("**Done.**"), ...END], ["CalFresh?"])) === 1;
-    for (const { name } of getProgram("us-ca-snap")!.outputs) if (!ALLOWANCES.includes(name)) expect(await has(looked(name)), name).toBe(LOOKED_UP.includes(name));
-    for (const name of LOOKED_UP) expect(await has(looked(name, { value: 663, taken_as_given: { result: "$663", facts: facts.replace("no heating", "heating") } })), name).toBe(false);
-    // The allowances come without the facts: $0 says that nothing was counted.
-    for (const name of ALLOWANCES) expect([await has(looked(name, { value: 0 })), await has(looked(name, { value: 663 }))], name).toEqual([true, false]);
-    expect(await has(looked("snap_maximum_allotment", { value: 0 }))).toBe(false);
+    for (const { name } of getProgram("us-ca-snap")!.outputs) expect(await has(looked(name)), name).toBe([...LOOKED_UP, ...ALLOWANCES].includes(name));
+    for (const name of [...LOOKED_UP, ...ALLOWANCES]) expect([await has(looked(name, { [HEATING]: false })), await has(looked(name, { [HEATING]: true }))], name).toEqual([true, false]);
     expect(await has(result("us-ca-snap", { error: MEMBER_CANNOT_GET_SNAP, kind: "member_cannot_get_snap", program: "us-ca-snap" }))).toBe(false);
     // A first month without an amount.
-    expect(await has(result("us-ca-snap", { outputs: [], not_calculated: { outputs: ["snap_benefit"] }, taken_as_given: { result: "The first month", facts } }))).toBe(true);
+    expect(await has(result("us-ca-snap", { outputs: [], not_calculated: { outputs: ["snap_benefit"] }, applied: { facts_applied: {} } }))).toBe(true);
   });
 
-  it.skipIf(!engineAvailable())("names all of them, as the rules have them", () => {
-    const file = path.join(process.env.AXIOM_ARTIFACTS_DIR ?? path.resolve("engine/artifacts"), "us-ca-snap.compiled.json");
-    const rules = (JSON.parse(readFileSync(file, "utf8")) as { program: { derived: Array<{ name: string }> } }).program.derived;
+  const RULES = path.join(process.env.AXIOM_ARTIFACTS_DIR ?? path.resolve("engine/artifacts"), "us-ca-snap.compiled.json");
+  it.skipIf(!existsSync(RULES))("names all of them, as the rules have them", () => {
+    const rules = (JSON.parse(readFileSync(RULES, "utf8")) as { program: { derived: Array<{ name: string }> } }).program.derived;
     const resting = new Set([HEATING]);
     for (let before = 0; before < resting.size; ) {
       before = resting.size;
