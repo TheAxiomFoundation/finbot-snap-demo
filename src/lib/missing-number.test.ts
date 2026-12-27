@@ -1,18 +1,19 @@
-/** Cash assistance whose standards need numbers that the release doesn't have:
- *  no value for what rests on them, and everything else of the same call as it
- *  is. The mixed questions are tested through the chat's own route
- *  (paused-answer.test.ts).
+/** Results that rest on a number which the release doesn't have: no value for
+ *  them, and everything else of the same call as it is. The mixed questions are
+ *  tested through the chat's own route (paused-answer.test.ts).
  *
- *  When a number is in the release: `bun run missing-numbers`, delete the empty
- *  list with its entry in missing-number.ts, and here the State's cases. */
+ *  When a number for cash assistance is in the release: `bun run
+ *  missing-numbers`, delete the empty list with its entry in missing-number.ts,
+ *  and here the State's cases. */
 import { describe, expect, it } from "vitest";
 
 import { compiledRules, restingOn } from "../../scripts/missing-numbers";
-import { engineAvailable } from "../../scripts/snap-scenarios";
+import { answers, engineAvailable } from "../../scripts/snap-scenarios";
 import { getProgram } from "./catalog";
 import lists from "./missing-number-outputs.json";
 import { computeProgram as calculate, type Facts, type ShapedOutput } from "./request-builder";
 import { createTools, type ProvenanceAnnotation } from "./tools";
+import { takenAsGiven } from "./snap-given";
 
 const hasEngine = engineAvailable();
 if (process.env.REQUIRE_ENGINE === "1" && !hasEngine) {
@@ -56,7 +57,7 @@ it("names inputs that the rules have and that stand at 0", () => {
   }
 });
 
-describe.skipIf(!hasEngine)("on the compiled rules", () => {
+describe.skipIf(!hasEngine)("cash assistance, on the compiled rules", () => {
   it("lists exactly the outputs that rest on each number", () => {
     for (const [slug, inputs] of Object.entries(lists)) {
       for (const [input, outputs] of Object.entries(inputs)) expect(outputs, `${slug} ${input}`).toEqual(restingOn(compiledRules(slug), input));
@@ -170,5 +171,86 @@ describe.skipIf(!hasEngine)("on the compiled rules", () => {
     expect(await compute(CT, { family_asets: 100 })).toHaveProperty("suggestions");
     const tanf = await compute("us-ut-tanf", { household_size: 3 });
     expect(tanf).not.toHaveProperty("not_calculated");
+  });
+});
+
+describe.skipIf(!hasEngine)("SNAP for the first month, on the compiled rules", () => {
+  const FLAG = { household_initial_month: true };
+  const SHARE = "snap_initial_month_prorated_allotment";
+  const REASON = "The first month counts from the day of the application, and Axiom can't calculate that part yet.";
+  const STATES = ["us-ca-snap", "us-ny-snap"];
+  type Members = Array<{ facts: Facts }>;
+  /** What the tools gave before: the request builder's own result. */
+  async function before(slug: string, facts: Facts, members?: Members, extraOutputs: string[] = []) {
+    const options = { program: getProgram(slug)!, period, facts, members, extraOutputs };
+    const { provenance: _provenance, stamps: _stamps, ...result } = await calculate(options);
+    const amount = result.outputs.find((o) => o.name === "snap_benefit")!.value as number;
+    return { ...result, taken_as_given: { result: `$${amount}`, facts: takenAsGiven(options) } };
+  }
+  const withheld = (result: Awaited<ReturnType<typeof before>>) => ({
+    ...result,
+    outputs: result.outputs.map((o) => (o.name === "snap_benefit" ? { ...o, value: null } : o)),
+    applied: {
+      ...result.applied, disclosures: [...result.applied.disclosures, REASON],
+      // The warning on a $0 headline.
+      notes: result.applied.notes.filter((note) => !note.startsWith("WARNING: snap_benefit is $0")),
+    },
+    not_calculated: { outputs: ["snap_benefit"], missing_inputs: [SHARE], hint: expect.stringContaining("For a full month's amount, calculate again without household_initial_month") },
+    taken_as_given: { ...result.taken_as_given, result: "The first month" },
+  });
+  const snap = async (program: string, facts: Facts, members?: Members, extra_outputs?: string[]) => (await run("compute", { program, facts, members, extra_outputs })).result;
+
+  it.each(STATES)("%s: takes away the $0 of a household that is eligible, and nothing else", async (slug) => {
+    for (const income of [0, 900, 1_600]) {
+      const facts = { ...answers(slug).facts, ...FLAG, snap_gross_monthly_earned_income: income };
+      const live = await before(slug, facts, undefined, ["snap_maximum_allotment"]);
+      expect(live.outputs.map((o) => [o.name, o.value]), String(income)).toEqual([["snap_eligible", "holds"], ["snap_benefit", 0], ["snap_maximum_allotment", 298]]);
+      expect(await snap(slug, facts, undefined, ["snap_maximum_allotment"]), String(income)).toEqual(withheld(live));
+      const { result: looked, provenance } = await run("lookup_value", { program: slug, output: "snap_benefit", facts });
+      expect(looked).toMatchObject({ value: null, not_calculated: { outputs: ["snap_benefit"] }, taken_as_given: { result: "The first month" } });
+      expect(looked.applied.disclosures).toContain(REASON);
+      expect(provenance).toEqual({});
+      // The next call is an ordinary one.
+      const { household_initial_month: _, ...month } = facts;
+      const full = await snap(slug, month);
+      expect(full).toEqual(await before(slug, month));
+      expect(outputOf(full, "snap_benefit")?.value, String(income)).toBeGreaterThan(0);
+    }
+  }, 60_000);
+
+  it.each(STATES)("%s: keeps the $0 of one that isn't eligible, and a stated share, $0 too", async (slug) => {
+    const facts = { ...answers(slug).facts, ...FLAG };
+    for (const [more, value] of [
+      [{ snap_gross_monthly_earned_income: 9_000 }, 0], [{ household_lives_in_application_state: false }, 0], [{ [SHARE]: 0 }, 0], [{ [SHARE]: 153 }, 153],
+    ] as const) {
+      const live = await before(slug, { ...facts, ...more });
+      expect(live.outputs.find((o) => o.name === "snap_benefit")!.value, JSON.stringify(more)).toBe(value);
+      expect(await snap(slug, { ...facts, ...more }), JSON.stringify(more)).toEqual(live);
+      const looked = await look(slug, "snap_benefit", { ...facts, ...more });
+      expect(looked.value, JSON.stringify(more)).toBe(value);
+      expect(looked, JSON.stringify(more)).not.toHaveProperty("not_calculated");
+    }
+    for (const [output, value] of [["snap_eligible", "holds"], ["snap_maximum_allotment", 298]] as const) {
+      const looked = await look(slug, output, facts);
+      expect(looked.value, output).toBe(value);
+      expect(looked.applied.disclosures, output).not.toContain(REASON);
+    }
+  }, 60_000);
+
+  it.each(STATES)("%s: keeps the notes on an age that nobody stated, and names a mistake in the call", async (slug) => {
+    // With four countable months the result hangs on the age.
+    const members = [{ facts: { snap_abawd_countable_months_in_three_year_period: 4 } }];
+    const facts = { ...answers(slug).facts, ...FLAG };
+    expect(await snap(slug, facts, members)).toEqual(withheld(await before(slug, facts, members)));
+    expect(await snap(slug, facts, [{ facts: { household_initial_month: false } }])).toHaveProperty("kind", "not_member_input");
+    expect(await snap(slug, { ...facts, household_initial_month: "yes" })).toHaveProperty("kind", "not_boolean_input");
+  });
+
+  it("changes nothing in Colorado", async () => {
+    const slug = "us-co-snap";
+    for (const [day, income] of [["2026-01-16", 0], ["2026-01-01", 1_139], ["2025-12-16", 0]] as const) {
+      const facts = { ...answers(slug).facts, initial_application_month: true, application_date: day, other_gain_or_benefit_payments: income };
+      expect(await snap(slug, facts, undefined, ["snap_allotment"]), day).toEqual(await before(slug, facts, undefined, ["snap_allotment"]));
+    }
   });
 });

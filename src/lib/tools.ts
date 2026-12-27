@@ -314,8 +314,8 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
     if (chat && refusal.kind === "member_cannot_get_snap") barredHere.set(refusal.program, refusal);
   };
   /** What a SNAP result took as given, for the line under the answer. */
-  const given = (options: BuildOptions, name: string, value: unknown): { taken_as_given?: Given } =>
-    options.program.program_id === "snap" ? { taken_as_given: { result: resultOf(name, value), facts: takenAsGiven(options) } } : {};
+  const given = (options: BuildOptions, name: string, value: unknown, firstMonth = false): { taken_as_given?: Given } =>
+    options.program.program_id === "snap" ? { taken_as_given: { result: firstMonth ? "The first month" : resultOf(name, value), facts: takenAsGiven(options) } } : {};
   return {
     list_programs: tool({
       description:
@@ -430,7 +430,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           if (withheld) return withheld;
           const { provenance, stamps, ...rest } = full;
           const headline = rest.outputs.find((o) => o.name === program.primary_output);
-          const result = { ...rest, ...given(options, program.primary_output, headline?.value) };
+          const result = { ...rest, ...given(options, program.primary_output, headline?.value, rest.not_calculated !== undefined) };
           onProvenance?.({ type: "provenance", tool: "compute", program: program.slug, stamps, provenance });
           return extraErrors.length === 0
             ? result
@@ -521,7 +521,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
             url: meta.id ? citationUrl(meta.id) : null,
             ...(amended && { amended_by: amended }),
             applied: shaped.applied,
-            ...(!tableValue && given(options, meta.name, value?.value)),
+            ...(!tableValue && given(options, meta.name, value?.value, shaped.not_calculated !== undefined)),
           };
         } catch (err) {
           try {

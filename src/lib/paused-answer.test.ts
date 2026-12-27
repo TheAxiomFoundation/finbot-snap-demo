@@ -316,6 +316,14 @@ describe("the routes", () => {
     vi.mocked(runCompiled).mockImplementation(mockRun());
   });
 
+  /** The text of an answer, and what the tools returned to the model. */
+  async function both(steps: Part[][], question: string) {
+    const body = await (await route("chat/route.ts", modelOf(steps))(question)).text();
+    const parts = (kind: string) => body.split("\n").filter((line) => line.startsWith(kind)).map((line) => JSON.parse(line.slice(2)));
+    return { text: parts("0:").join(""), results: Object.fromEntries(parts("a:").map(({ toolCallId, result }) => [toolCallId, result])) };
+  }
+  const call = (id: string, toolName: string, args: object): Part[] => [{ type: "tool-call", toolCallType: "function", toolCallId: id, toolName, args: JSON.stringify(args) }];
+
   it("leave the model's own words where cash assistance can't be calculated, beside every question and refusal", async () => {
     const { EngineError } = await import("./engine");
     // $0, as the rules give it without the number; no federal tax rule for 1990.
@@ -329,13 +337,6 @@ describe("the routes", () => {
       });
       return response;
     });
-    /** The text of an answer, and what the tools returned to the model. */
-    const both = async (steps: Part[][], question: string) => {
-      const body = await (await route("chat/route.ts", modelOf(steps))(question)).text();
-      const parts = (kind: string) => body.split("\n").filter((line) => line.startsWith(kind)).map((line) => JSON.parse(line.slice(2)));
-      return { text: parts("0:").join(""), results: Object.fromEntries(parts("a:").map(({ toolCallId, result }) => [toolCallId, result])) };
-    };
-    const call = (id: string, toolName: string, args: object): Part[] => [{ type: "tool-call", toolCallType: "function", toolCallId: id, toolName, args: JSON.stringify(args) }];
     const tax = call("tax", "compute", { program: "us-fiit", period: "1990", facts: { taxable_income: 40_000 } });
     for (const [program, state, output] of [["us-az-tanf", "Arizona", "az_tanf"], ["us-ct-tanf", "Connecticut", "ct_tfa"], ["us-de-tanf", "Delaware", "de_tanf_annual_benefit"]]) {
       const looked = call("cash", "lookup_value", { program, output });
@@ -358,6 +359,62 @@ describe("the routes", () => {
       await both([looked, say(words)], `TANF in ${state}?`);
       expect(runCompiled, program).toHaveBeenCalledOnce();
     }
+    vi.mocked(runCompiled).mockImplementation(mockRun());
+  });
+
+  it("calculate SNAP's first month with the calls, questions and refusals of any other month", async () => {
+    // One person's amount: $298, and $0 for a first month, as on the real engine.
+    const first = (request: Parameters<typeof runCompiled>[1]) =>
+      request.dataset.inputs.some((i) => /#input\.household_initial_month$/.test(i.name) && i.value.value === true);
+    vi.mocked(runCompiled).mockImplementation(async (slug, request) => {
+      const response = await mockRun()(slug, request);
+      request.queries.forEach((query, i) => {
+        const key = query.outputs.find((o) => /(^|#)snap_benefit$/.test(o));
+        if (key) response.results[i].outputs[key] = { kind: "scalar", name: "snap_benefit", id: key, dtype: "decimal", value: { kind: "decimal", value: first(request) ? "0" : "298" } };
+      });
+      return response;
+    });
+    const explained = () => vi.mocked(runCompiled).mock.calls.filter(([, request]) => request.mode === "explain").length;
+    const TOLD = "No savings, nobody is disabled.";
+    const flag = { household_initial_month: true };
+    for (const [program, state] of [["us-ny-snap", "New York City"], ["us-ca-snap", "California"]]) {
+      const { facts } = answers(program);
+      const question = `I applied for SNAP in ${state} on December 16. ${TOLD}`;
+      const calls: number[] = [];
+      for (const more of [flag, {}]) {
+        vi.mocked(runCompiled).mockClear();
+        await both([call("a", "compute", { program, facts: { ...facts, ...more } }), say("Done.")], question);
+        calls.push(vi.mocked(runCompiled).mock.calls.length);
+      }
+      expect(calls[0], program).toBe(calls[1]);
+      const { text, results } = await both([
+        call("first", "compute", { program, facts: { ...facts, ...flag } }), call("full", "compute", { program, facts }), say("**$298** for a full month."),
+      ], question);
+      expect(text.startsWith(`**$298** for a full month.\n\nThis takes as given: you live in ${state}, 1 person, `), text).toBe(true);
+      expect(results.first).toMatchObject({ outputs: expect.arrayContaining([expect.objectContaining({ name: "snap_benefit", value: null })]), not_calculated: { outputs: ["snap_benefit"] } });
+      expect(JSON.stringify(results.first)).not.toContain("$0");
+      expect(results.full).toMatchObject({ outputs: expect.arrayContaining([expect.objectContaining({ name: "snap_benefit", value: 298 })]) });
+      expect(results.full).not.toHaveProperty("not_calculated");
+      // Nothing comes from the app but the line that it always writes.
+      const cash = await both([call("first", "lookup_value", { program, output: "snap_benefit", facts: { ...facts, ...flag } }), say("**TANF: $559/month.**")], question);
+      expect(cash.text).toMatch(/^\*\*TANF: \$559\/month\.\*\*\n\nThis takes as given: [^\n]* If one of these is wrong, tell me\.$/);
+      expect((await both([call("a", "compute", { program, facts: { ...facts, ...flag } }), say("")], `First-month SNAP in ${state}?`)).results.a).toMatchObject({ kind: "household_facts_missing" });
+    }
+    // New York: a member who can't get SNAP, and a call that leaves the member out.
+    const { facts } = answers("us-ny-snap");
+    const extra_outputs = ["snap_maximum_allotment"];
+    const everybody = call("everybody", "compute", { program: "us-ny-snap", facts: { ...facts, ...flag, household_size: 2, household_member_ineligible_to_participate_in_snap: true }, members: [{}, {}], extra_outputs });
+    const without = call("without", "compute", { program: "us-ny-snap", facts: { ...facts, ...flag }, members: [{}] });
+    const california = call("california", "lookup_value", { program: "us-ca-snap", output: "snap_benefit", facts: { ...answers("us-ca-snap").facts, ...flag } });
+    const question = `First-month SNAP in California and New York City? ${TOLD}`;
+    vi.mocked(runCompiled).mockClear();
+    const inTurn = await both([california, everybody, without, say("Nothing for you.")], question);
+    expect(explained()).toBe(2);
+    expect(inTurn.text).toContain(MEMBER_CANNOT_GET_SNAP);
+    for (const id of ["everybody", "without"]) expect(inTurn.results[id], id).toMatchObject({ kind: "member_cannot_get_snap" });
+    const atOnce = await both([[...everybody, ...without], say("Nothing for you.")], question);
+    expect(atOnce.results.everybody).toMatchObject({ kind: "member_cannot_get_snap" });
+    expect(atOnce.results.without.outputs?.find((o: { name: string }) => o.name === "snap_benefit").value ?? null).toBeNull();
     vi.mocked(runCompiled).mockImplementation(mockRun());
   });
 
