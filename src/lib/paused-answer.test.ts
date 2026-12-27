@@ -7,8 +7,9 @@ import ts from "typescript";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { mockRun, passing } from "../../scripts/mock-engine";
-import { answers } from "../../scripts/snap-scenarios";
+import { answers, engineAvailable } from "../../scripts/snap-scenarios";
 import * as answeringRoutes from "./answering";
+import { getProgram } from "./catalog";
 import * as copy from "./copy";
 import { runCompiled } from "./engine";
 import * as grounding from "./grounding";
@@ -21,6 +22,7 @@ import { MEMBER_CANNOT_GET_SNAP } from "./snap-members";
 import { CITY_QUESTION, SNAP_QUESTION, STATE_QUESTION, type ChatTurn } from "./snap-household";
 import { UNDETERMINED } from "./snap-undetermined";
 import { createTools } from "./tools";
+import { REASONS } from "./withheld-results";
 
 vi.mock("./engine", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./engine")>()),
@@ -128,23 +130,49 @@ describe("an answer with a SNAP result for California", () => {
       expect(count(answer)).toBe(1);
       expect(answer.endsWith(`tell me.\n\n${SMALLER_ALLOWANCE}`), answer).toBe(true);
     }
-    // Also when the model writes it, with its own apostrophes.
-    for (const words of [SMALLER_ALLOWANCE, SMALLER_ALLOWANCE.replaceAll("'", "\u2019")]) {
+    // Also when the model writes it in its own formatting.
+    for (const words of [SMALLER_ALLOWANCE, SMALLER_ALLOWANCE.replaceAll("'", "\u2019"), SMALLER_ALLOWANCE.replace("cooling. If", "cooling.\n\nIf").replace("a phone", "**a phone**"), `- _${SMALLER_ALLOWANCE}_`]) {
       const answer = await shown([...without, text(`**Done.** ${words}`), ...END], ["CalFresh?"]);
-      expect(answer.replaceAll("\u2019", "'").split(SMALLER_ALLOWANCE), answer).toHaveLength(2);
+      expect(answer.match(/county CalFresh office/g), answer).toHaveLength(1);
     }
     for (const parts of [heated, ny, await calculated("us-co-snap", {})]) expect(count(await shown([...parts, text("**Done.**"), ...END], ["SNAP?"]))).toBe(0);
+    // Without a word from the model there's no line with the facts, and no sentence, also beside a refusal.
+    const credit = result("us-fiit", { error: "No.", kind: "result_withheld", reason: Object.keys(REASONS)[0] });
+    for (const parts of [without, [...without, ...credit]]) expect(count(await shown([...parts, ...END], ["CalFresh, and my tax credit?"]))).toBe(0);
   });
 
-  it("has it for the results that rest on income, and for no refusal, rule about people or table value", async () => {
+  const LOOKED_UP = [
+    "snap_benefit", "snap_monthly_allotment", "snap_regular_month_allotment", "snap_allotment_before_minimum", "snap_calculated_monthly_allotment_before_minimums",
+    "snap_eligible", "snap_standard_income_eligible", "snap_standard_net_income_eligible", "calfresh_income_and_resource_eligible", "calfresh_categorical_zero_benefit_denial_applies",
+    "snap_household_food_contribution", "snap_net_income", "snap_net_income_for_allotment", "snap_net_monthly_income",
+    "shelter_costs", "snap_total_allowable_shelter_expenses", "snap_excess_shelter_cost", "snap_excess_shelter_deduction", "snap_excess_shelter_deduction_for_net_income",
+    "snap_standard_utility_allowance", "snap_standard_utility_allowance_eligible", "snap_utility_allowance_for_shelter_costs",
+  ];
+  const ALLOWANCES = ["snap_standard_utility_allowance_state_option", "snap_limited_utility_allowance_state_option", "snap_individual_utility_allowance_state_option"];
+
+  it("has it for each looked-up result that heating costs change, and for no other", async () => {
     const facts = "you live in California, 1 person, no heating or cooling paid separately";
-    const looked = (name: string) => result("us-ca-snap", { name, value: "holds", taken_as_given: { result: "yes", facts } }, "lookup_value");
+    const looked = (name: string, more: object = { value: "holds", taken_as_given: { result: "yes", facts } }) => result("us-ca-snap", { name, ...more }, "lookup_value");
     const has = async (parts: object[]) => count(await shown([...parts, text("**Done.**"), ...END], ["CalFresh?"])) === 1;
-    for (const name of ["snap_benefit", "snap_eligible", "snap_regular_month_allotment", "snap_net_income", "snap_standard_net_income_eligible", "calfresh_income_and_resource_eligible", "calfresh_categorical_zero_benefit_denial_applies"]) expect(await has(looked(name)), name).toBe(true);
-    for (const name of ["snap_household_residency_eligible", "snap_ssn_eligible", "snap_work_requirement_eligible", "snap_resource_eligible", "snap_maximum_allotment"]) expect(await has(looked(name)), name).toBe(false);
+    for (const { name } of getProgram("us-ca-snap")!.outputs) if (!ALLOWANCES.includes(name)) expect(await has(looked(name)), name).toBe(LOOKED_UP.includes(name));
+    for (const name of LOOKED_UP) expect(await has(looked(name, { value: 663, taken_as_given: { result: "$663", facts: facts.replace("no heating", "heating") } })), name).toBe(false);
+    // The allowances come without the facts: $0 says that nothing was counted.
+    for (const name of ALLOWANCES) expect([await has(looked(name, { value: 0 })), await has(looked(name, { value: 663 }))], name).toEqual([true, false]);
+    expect(await has(looked("snap_maximum_allotment", { value: 0 }))).toBe(false);
     expect(await has(result("us-ca-snap", { error: MEMBER_CANNOT_GET_SNAP, kind: "member_cannot_get_snap", program: "us-ca-snap" }))).toBe(false);
     // A first month without an amount.
     expect(await has(result("us-ca-snap", { outputs: [], not_calculated: { outputs: ["snap_benefit"] }, taken_as_given: { result: "The first month", facts } }))).toBe(true);
+  });
+
+  it.skipIf(!engineAvailable())("names all of them, as the rules have them", () => {
+    const file = path.join(process.env.AXIOM_ARTIFACTS_DIR ?? path.resolve("engine/artifacts"), "us-ca-snap.compiled.json");
+    const rules = (JSON.parse(readFileSync(file, "utf8")) as { program: { derived: Array<{ name: string }> } }).program.derived;
+    const resting = new Set([HEATING]);
+    for (let before = 0; before < resting.size; ) {
+      before = resting.size;
+      for (const { name, ...rule } of rules) if ([...resting].some((one) => JSON.stringify(rule).includes(`"name":"${one}"`))) resting.add(name);
+    }
+    expect([...resting].sort()).toEqual([HEATING, ...LOOKED_UP, ALLOWANCES[0]].sort());
   });
 });
 

@@ -46,8 +46,16 @@ const DOLLARS = /\$\s?\d|\b\d[\d,.]*\s?(dollars|usd|bucks)\b/i;
  *  allowance (MPP 63-502.363(d) and (e)). */
 const SMALLER_ALLOWANCE =
   "This doesn't count California's smaller allowance for households that pay for other utilities, such as water, sewer, trash or a phone, but not for heating or cooling. If you pay for any of these, ask your county CalFresh office whether it changes your result.";
-/** The looked-up results it belongs to, by name; and how a result says that it counted no heating or cooling. */
-const ON_INCOME = /benefit|allotment|income|shelter|utility|^snap_eligible$/;
+/** The looked-up results it belongs to: those that heating costs change. The last three are the allowances themselves. */
+const WITH_UTILITIES = new Set([
+  "snap_benefit", "snap_monthly_allotment", "snap_regular_month_allotment", "snap_allotment_before_minimum", "snap_calculated_monthly_allotment_before_minimums",
+  "snap_eligible", "snap_standard_income_eligible", "snap_standard_net_income_eligible", "calfresh_income_and_resource_eligible", "calfresh_categorical_zero_benefit_denial_applies",
+  "snap_household_food_contribution", "snap_net_income", "snap_net_income_for_allotment", "snap_net_monthly_income",
+  "shelter_costs", "snap_total_allowable_shelter_expenses", "snap_excess_shelter_cost", "snap_excess_shelter_deduction", "snap_excess_shelter_deduction_for_net_income",
+  "snap_standard_utility_allowance", "snap_standard_utility_allowance_eligible", "snap_utility_allowance_for_shelter_costs",
+  "snap_standard_utility_allowance_state_option", "snap_limited_utility_allowance_state_option", "snap_individual_utility_allowance_state_option",
+]);
+/** How a result says that it counted no heating or cooling. An allowance, which comes without the facts, says it with $0. */
 const NO_HEATING = "no heating or cooling paid separately";
 
 /** One tool call with its result, from the history or the running answer. */
@@ -236,10 +244,10 @@ export function withoutPausedResults<M extends ChatMessage>(open: readonly M[]):
 
 // -- The running answer ------------------------------------------------------
 
-/** Whether a text holds these words already, with or without their links. */
+/** Whether a text holds these words already, with or without their links and in any formatting. */
 function holds(text: string, words: string): boolean {
-  const [all, one] = [text, words].map((value) => value.replaceAll("\u2019", "'").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1"));
-  return all.includes(one) || Object.values(REASONS).some(({ answer, reply }) => answer === words && all.includes(reply));
+  const plain = (value: string) => value.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[^a-z0-9]/gi, "");
+  return [words, ...Object.values(REASONS).flatMap(({ answer, reply }) => (answer === words ? [reply] : []))].some((one) => plain(text).includes(plain(one)));
 }
 
 /** What the tools return in place of a SNAP result for the other States
@@ -283,11 +291,13 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
       const slug = snapResultFor(outcome);
       if (slug) calculated.add(slug);
       if (taken_as_given) given.push(taken_as_given as Given);
+      if (calculatedFor(outcome)?.slug === "us-ca-snap" && (name === undefined || WITH_UTILITIES.has(String(name)))) {
+        if (taken_as_given ? (taken_as_given as Given).facts.includes(NO_HEATING) : value === 0) smallerAllowance = true;
+      }
       if (slug) {
         if (not_calculated) month.withheld = true;
         if ([{ name, value }, ...list(outputs)].some((o) => FIRST_MONTH_RESULT.test(String(o.name)) && typeof o.value === "number")) month.first = true;
         const { result = "", facts = "" } = (taken_as_given ?? {}) as Partial<Given>;
-        if (slug === "us-ca-snap" && facts.includes(NO_HEATING) && (name === undefined || ON_INCOME.test(String(name)))) smallerAllowance = true;
         if (result.startsWith("$") && FIRST_MONTH_FACT.test(facts)) month.first = true;
         else if (result.startsWith("$") && result !== "$0") month.full = true;
       }
@@ -354,7 +364,10 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
           const between = part.type === "step-finish" && !last;
           const text = between && withheld().length > 0 ? "" : release(last);
           if (text) controller.enqueue({ type: "text-delta", textDelta: text });
-          if (last) given.length = 0;
+          if (last) {
+            given.length = 0;
+            smallerAllowance = false;
+          }
         }
         controller.enqueue(part);
       },
