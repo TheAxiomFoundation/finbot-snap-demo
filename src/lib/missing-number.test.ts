@@ -204,7 +204,7 @@ describe.skipIf(!hasEngine)("SNAP for the first month, on the compiled rules", (
     for (const income of [0, 900, 1_600]) {
       const facts = { ...answers(slug).facts, ...FLAG, snap_gross_monthly_earned_income: income };
       const live = await before(slug, facts, undefined, ["snap_maximum_allotment"]);
-      expect(live.outputs.map((o) => [o.name, o.value]), String(income)).toEqual([["snap_eligible", "holds"], ["snap_benefit", 0], ["snap_maximum_allotment", 298]]);
+      expect(Object.fromEntries(live.outputs.map((o) => [o.name, o.value])), String(income)).toEqual({ snap_eligible: "holds", snap_benefit: 0, snap_maximum_allotment: 298 });
       expect(await snap(slug, facts, undefined, ["snap_maximum_allotment"]), String(income)).toEqual(withheld(live));
       const { result: looked, provenance } = await run("lookup_value", { program: slug, output: "snap_benefit", facts });
       expect(looked).toMatchObject({ value: null, not_calculated: { outputs: ["snap_benefit"] }, taken_as_given: { result: "The first month" } });
@@ -237,11 +237,16 @@ describe.skipIf(!hasEngine)("SNAP for the first month, on the compiled rules", (
     }
   }, 60_000);
 
-  it.each(STATES)("%s: keeps the notes on an age that nobody stated, and names a mistake in the call", async (slug) => {
-    // With four countable months the result hangs on the age.
+  it.each(STATES)("%s: keeps the note on an age that nobody stated, and names a mistake in the call", async (slug) => {
+    // With four countable months an adult isn't eligible. Only the note says so.
     const members = [{ facts: { snap_abawd_countable_months_in_three_year_period: 4 } }];
     const facts = { ...answers(slug).facts, ...FLAG };
-    expect(await snap(slug, facts, members)).toEqual(withheld(await before(slug, facts, members)));
+    const live = await before(slug, facts, members);
+    expect(live.applied.unstated_ages?.map((entry) => entry.results)).toEqual([[
+      { ages: "0 to 15", outputs: { snap_benefit: 0, snap_eligible: "holds" } },
+      { ages: "18 to 59", outputs: { snap_benefit: 0, snap_eligible: "not_holds" } },
+    ]]);
+    expect(await snap(slug, facts, members)).toEqual(withheld(live));
     expect(await snap(slug, facts, [{ facts: { household_initial_month: false } }])).toHaveProperty("kind", "not_member_input");
     expect(await snap(slug, { ...facts, household_initial_month: "yes" })).toHaveProperty("kind", "not_boolean_input");
   });

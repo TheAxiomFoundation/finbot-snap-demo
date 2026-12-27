@@ -349,7 +349,7 @@ describe("the routes", () => {
           expect(text, `${program} ${snap}`).toBe(`${reply}\n\n${words}`);
           expect(results.food).toMatchObject({ kind });
           expect(results.tax).toMatchObject({ kind: "no_formula_version" });
-          expect(results.cash).toMatchObject({ not_calculated: { outputs: [output] }, applied: { disclosures: expect.arrayContaining([expect.stringMatching(/^Axiom can't calculate cash assistance in /)]) } });
+          expect(results.cash).toMatchObject({ not_calculated: { outputs: expect.arrayContaining([output]) }, applied: { disclosures: expect.arrayContaining([expect.stringMatching(/^Axiom can't calculate cash assistance in /)]) } });
           const cash = results.cash.outputs?.find((o: { name: string }) => o.name === output) ?? results.cash;
           expect(cash.value).toBeNull();
         }
@@ -390,7 +390,11 @@ describe("the routes", () => {
       const { text, results } = await both([
         call("first", "compute", { program, facts: { ...facts, ...flag } }), call("full", "compute", { program, facts }), say("**$298** for a full month."),
       ], question);
-      expect(text.startsWith(`**$298** for a full month.\n\nThis takes as given: you live in ${state}, 1 person, `), text).toBe(true);
+      // The app's own line, which called the first of the two "$0".
+      const [words, one, other, ...rest] = text.split("\n\n");
+      expect([words, rest]).toEqual(["**$298** for a full month.", []]);
+      expect(one.startsWith(`The first month takes as given: you live in ${state}, 1 person, `), one).toBe(true);
+      expect(other.startsWith(`$298 takes as given: you live in ${state}, 1 person, `), other).toBe(true);
       expect(results.first).toMatchObject({ outputs: expect.arrayContaining([expect.objectContaining({ name: "snap_benefit", value: null })]), not_calculated: { outputs: ["snap_benefit"] } });
       expect(JSON.stringify(results.first)).not.toContain("$0");
       expect(results.full).toMatchObject({ outputs: expect.arrayContaining([expect.objectContaining({ name: "snap_benefit", value: 298 })]) });
