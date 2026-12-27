@@ -316,6 +316,7 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
         const sentences = [FIRST_MONTH_REASON, FIRST_MONTH_OFFICE, ...(month.full ? [FULL_MONTH_ONLY] : [])].filter((sentence) => !whole.includes(sentence));
         if (sentences.length > 0) text = `${text.trimEnd()}\n\n${sentences.join(" ")}`;
       }
+      if (atEnd) given.forEach((one, i) => { if (one.printed_note && holds(sent + text, one.printed_note)) given[i] = { ...one, printed_note: undefined }; });
       if (atEnd && given.length > 0 && (sent + text).trim()) text = `${text.trimEnd()}\n\n${givenLines(given)}`;
       const ends = atEnd ? [(sent + text).trim() && creditsLine(outcomes), ...withheld().map((reason) => REASONS[reason].answer)] : [];
       for (const words of ends) if (words && !holds(sent + text, words)) text = `${text.trimEnd()}\n\n${words}`.trimStart();

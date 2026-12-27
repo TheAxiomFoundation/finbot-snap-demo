@@ -40,6 +40,7 @@ import {
   type Stamps,
 } from "./request-builder";
 import { FIRST_MONTH, resultOf, takenAsGiven, type Given } from "./snap-given";
+import { sentenceUnder, uncountedSnap } from "./snap-cases";
 import { ageContradiction, questionBefore, SNAP_TABLE_VALUES, type ChatTurn, type HouseholdQuestion } from "./snap-household";
 import { memberRefusal, memberRules, type MemberRefusal } from "./snap-members";
 import { undeterminedSnap } from "./snap-undetermined";
@@ -315,8 +316,11 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
     if (chat && refusal.kind === "member_cannot_get_snap") barredHere.set(refusal.program, refusal);
   };
   /** What a SNAP result took as given, for the line under the answer. */
-  const given = (options: BuildOptions, name: string, value: unknown, firstMonth = false): { taken_as_given?: Given } =>
-    options.program.program_id === "snap" ? { taken_as_given: { result: firstMonth ? FIRST_MONTH : resultOf(name, value), facts: takenAsGiven(options) } } : {};
+  const given = (options: BuildOptions, name: string, value: unknown, firstMonth = false): { taken_as_given?: Given } => {
+    if (options.program.program_id !== "snap") return {};
+    const printed_note = firstMonth ? undefined : sentenceUnder(options, name);
+    return { taken_as_given: { result: firstMonth ? FIRST_MONTH : resultOf(name, value), facts: takenAsGiven(options), ...(printed_note && { printed_note }) } };
+  };
   return {
     list_programs: tool({
       description:
@@ -441,7 +445,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           if (refusal) return refusal;
           const [full, barred, undetermined] = await Promise.all([computeProgram(options), memberRefusal(options), undeterminedSnap(options)]);
           if (barred) noteBarred(barred);
-          const withheld = barred ?? undetermined;
+          const withheld = barred ?? undetermined ?? uncountedSnap(options);
           if (withheld) return withheld;
           const { provenance, stamps, ...rest } = withoutWithheld(program, full);
           const headline = rest.outputs.find((o) => o.name === program.primary_output);
@@ -494,7 +498,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
             computeProgram(options), tableValue ? null : memberRefusal(options), personal ? null : undeterminedSnap(options),
           ]);
           if (barred) noteBarred(barred);
-          const withheld = barred ?? undetermined;
+          const withheld = barred ?? undetermined ?? (tableValue || personal ? null : uncountedSnap(options));
           if (withheld) return withheld;
           const shaped = withoutWithheld(program, full);
           onProvenance?.({
