@@ -16,7 +16,7 @@ import type { CatalogProgram } from "./catalog";
 import type { ShapedOutput, ShapedResult } from "./request-builder";
 import lists from "./withheld-results.json";
 
-interface Entry { headline: string; outputs: string[]; inputs: string[]; headline_inputs: string[] }
+interface Entry { headline: string; sections: string[]; carried_by: string[]; outputs: string[]; inputs: string[]; headline_inputs: string[] }
 export const WITHHELD_RESULTS: Record<string, Entry> = lists;
 
 /** The reply wherever one of the credits is asked for. */
