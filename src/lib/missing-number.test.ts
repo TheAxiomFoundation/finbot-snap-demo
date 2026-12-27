@@ -133,7 +133,7 @@ describe.skipIf(!hasEngine)("on the compiled rules", () => {
     const extraOutputs = [...settled, ...open];
     for (const facts of [
       { ...PARENT, [REGISTERED]: false }, { ...PARENT, [REGISTERED]: false, gross_countable_income: 3_595 },
-      { adult_caretaker_is_nonparent_caretaker_relative_applying_for_child_only: true, [REGISTERED]: false },
+      { adult_caretaker_is_nonparent_caretaker_relative_applying_for_child_only: true, [REGISTERED]: false }, { ...PARENT, kinship_foster_care_case: true, [REGISTERED]: false },
     ] as Facts[]) {
       const live = await calculate({ program, period, facts, extraOutputs });
       const known = await calculate({ program, period, facts: { ...facts, [BASE_YEAR]: 100_000, [CURRENT]: 25_000 }, extraOutputs });
@@ -156,15 +156,31 @@ describe.skipIf(!hasEngine)("on the compiled rules", () => {
       expect(usual.not_calculated!.outputs).toEqual(["az_tanf_payment_standard"]);
       expect(usual.not_calculated!.hint).toContain("The other outputs hold: answer with those.");
       expect(usual.applied.disclosures).toContain(
-        "Axiom can't calculate Arizona's payment standard or income limit yet. The payment standard is a share of the 1992 poverty level, and Axiom's rules don't have that number. The State can run its income test only once the whole family is registered to the case. Until then the rules don't find it eligible."
+        "Axiom can't calculate this part of Arizona's cash assistance yet, because a number for it is missing in Axiom's rules. The State can run its income test only once the whole family is registered to the case. Until then the rules don't find it eligible."
       );
       expect(outputOf(usual, "az_tanf_prospectively_eligible")?.failed_because?.map(({ name }) => name)).toEqual(["ca_needy_family_test_conducted"]);
     }
   });
 
+  it("Arizona: names no figure for such a family when one of the two numbers is stated, because the other figure has an amount then", async () => {
+    const figures = ["az_tanf_payment_standard", "ca_needy_family_income_limit"];
+    for (const [stated, given, open] of [[{ [BASE_YEAR]: 100_000 }, figures[0], figures[1]], [{ [CURRENT]: 25_000 }, figures[1], figures[0]]] as Array<[Facts, string, string]>) {
+      const result = await compute(AZ, { ...PARENT, [REGISTERED]: false, ...stated }, ...figures);
+      expect(outputOf(result, given)?.value, given).toBeGreaterThan(0);
+      expect([outputOf(result, open)?.value, result.not_calculated!.outputs], open).toEqual([null, [open]]);
+      const said = result.applied.disclosures.filter((text) => text.startsWith("Axiom can't calculate"));
+      expect(said, open).toHaveLength(1);
+      expect(said[0], open).not.toMatch(/payment standard|income limit|poverty level/);
+    }
+  });
+
   it("Arizona: otherwise no \"not eligible\", whatever is stated of the family, and the number that is missing by its name", async () => {
     // The State doesn't run the test that asks for the registration for kinship foster care and some Tribal cases.
-    const exempt = ["kinship_foster_care_child_only_case", "tribal_tanf_budgetary_unit_for_which_ca_needy_family_test_is_not_conducted"].map((input) => ({ ...PARENT, [REGISTERED]: false, [input]: true }));
+    // The first of them can be stated in one input or in two.
+    const exempt = [
+      { ...PARENT, kinship_foster_care_child_only_case: true }, { ...PARENT, tribal_tanf_budgetary_unit_for_which_ca_needy_family_test_is_not_conducted: true },
+      { kinship_foster_care_case: true, adult_caretaker_is_nonparent_caretaker_relative_applying_for_child_only: true },
+    ].map((facts) => ({ ...facts, [REGISTERED]: false }));
     for (const facts of [{}, ...exempt, { ...PARENT, kinship_foster_care_child_only_case: true }, { ...PARENT, gross_countable_income: 3_595 }]) {
       for (const output of ["az_tanf_prospectively_eligible", "az_tanf_eligible_no_pay"]) {
         const looked = await look(AZ, output, facts);
@@ -201,7 +217,7 @@ describe.skipIf(!hasEngine)("on the compiled rules", () => {
       expect(result.not_calculated!.outputs).toEqual(["de_tanf"]);
       expect(result.not_calculated!.hint).not.toContain("State's office");
       expect(result.applied.disclosures.filter((text) => text.startsWith("Axiom can't calculate"))).toEqual([
-        "Axiom can't calculate Delaware's grant before the test for a child or a pregnant member yet. The need standard is 75 percent of the poverty level, and Axiom's rules don't have that number. Without a child or a pregnant member the benefit is $0 all the same.",
+        "Axiom can't calculate Delaware's grant before the test for a child or a pregnant member yet, because a number for it is missing in Axiom's rules. Without a child or a pregnant member the benefit is $0 all the same.",
       ]);
     }
   });
@@ -252,16 +268,12 @@ describe.skipIf(!hasEngine)("on the compiled rules", () => {
 describe.skipIf(!hasEngine)("SNAP for the first month, on the compiled rules", () => {
   const FLAG = { household_initial_month: true };
   const SHARE = "snap_initial_month_prorated_allotment";
-  /** California's yes and no inputs that say that the first month comes to nothing. */
-  const NOTHING: Facts = {
-    zero_benefit_level_due_to_proration: true,
-    household_not_entitled_to_benefits_in_initial_month_under_section_63_503_324: true,
-    household_entitled_to_benefits_for_initial_month: false,
-  };
-  /** These don't: the first month can be the one after the month of the application. */
-  const DENIED_BEFORE = [
+  /** California's inputs on the first month that its benefit doesn't read: they don't change what is said. */
+  const UNREAD: Facts[] = [
+    { zero_benefit_level_due_to_proration: true }, { household_not_entitled_to_benefits_in_initial_month_under_section_63_503_324: true },
+    { household_entitled_to_benefits_for_initial_month: false }, { determined_prorated_allotment: 0 },
+    { first_month_benefits_are_computed_using_handbook_section_63_1101_reciprocal_table: true, first_month_allotment_from_handbook_section_63_1101_reciprocal_table: 0 },
     { household_denied_for_month_of_application_due_to_ineligibility: true },
-    { household_ineligible_for_month_of_application_due_to_reported_estimated_or_anticipated_changes: true },
   ];
   const REASON = "Axiom can't calculate the part of the first month yet.";
   const STATES = ["us-ca-snap", "us-ny-snap"];
@@ -327,29 +339,6 @@ describe.skipIf(!hasEngine)("SNAP for the first month, on the compiled rules", (
     }
   }, 60_000);
 
-  it("California: keeps the $0 of a household that says that the first month comes to nothing, also when the assistant tries again", async () => {
-    const slug = "us-ca-snap";
-    const { facts } = answers(slug);
-    for (const fact of [...Object.entries(NOTHING).map(([name, value]) => ({ [name]: value })), { determined_prorated_allotment: 0 }, { determined_prorated_allotment: "9.99" }] as Facts[]) {
-      const about = `WARNING: fact "${Object.keys(fact)[0]}"`;
-      const live = await before(slug, { ...facts, ...FLAG, ...fact });
-      expect(live.outputs.find((o) => o.name === "snap_benefit")!.value, about).toBe(0);
-      expect(live.applied.notes.filter((note) => note.startsWith(about)), about).toHaveLength(1);
-      // The prompt has the assistant act on a warning: here there's none about this fact.
-      const quiet = { ...live, applied: { ...live.applied, notes: live.applied.notes.filter((note) => !note.startsWith(about)) } };
-      expect(await snap(slug, { ...facts, ...FLAG, ...fact }), about).toEqual(quiet);
-      const looked = await look(slug, "snap_benefit", { ...facts, ...FLAG, ...fact });
-      expect([looked.value, looked.not_calculated, looked.applied.notes.filter((note) => note.startsWith(about))], about).toEqual([0, undefined, []]);
-      // Without the first month's flag the warning stays, and says to keep the fact beside the flag. That call is the one above.
-      const month = await snap(slug, { ...facts, ...fact });
-      expect(outputOf(month, "snap_benefit")?.value, about).toBeGreaterThan(0);
-      expect(month.applied.notes.find((note) => note.startsWith(about)), about).toMatch(/ If the question is about the first month, keep this fact and set household_initial_month true beside it\.$/);
-      // A stated share counts, and this fact doesn't.
-      const both = { ...facts, ...FLAG, ...fact, [SHARE]: 153 };
-      expect(await snap(slug, both), about).toEqual(await before(slug, both));
-    }
-  }, 60_000);
-
   it.each(STATES)("%s: takes away the amount before the benefit too, but not where eligibility isn't shown, and takes no other text or sign for a share", async (slug) => {
     const issued = "snap_initial_month_issued_allotment";
     const facts = { ...answers(slug).facts, ...FLAG };
@@ -358,11 +347,8 @@ describe.skipIf(!hasEngine)("SNAP for the first month, on the compiled rules", (
     expect((await look(slug, issued, facts)).value).toBe(0);
     const elsewhere = { ...facts, household_lives_in_application_state: false };
     expect(await snap(slug, elsewhere, undefined, [issued])).toEqual(await before(slug, elsewhere, undefined, [issued]));
-    const california = [150, 10, -1, "", false].map((value) => ({ determined_prorated_allotment: value }));
-    for (const more of [
-      ...[false, true, "", " ", -5].map((share) => ({ [SHARE]: share })), ...(slug === "us-ca-snap" ? [...california, ...DENIED_BEFORE, ...Object.entries(NOTHING).map(([name, value]) => ({ [name]: !value }))] : []),
-    ]) {
-      expect(outputOf(await snap(slug, { ...facts, ...more } as Facts), "snap_benefit")?.value, JSON.stringify(more)).toBeNull();
+    for (const more of [...[false, true, "", " ", -5].map((share): Facts => ({ [SHARE]: share })), ...(slug === "us-ca-snap" ? UNREAD : [])]) {
+      expect(outputOf(await snap(slug, { ...facts, ...more }), "snap_benefit")?.value, JSON.stringify(more)).toBeNull();
     }
   });
 
