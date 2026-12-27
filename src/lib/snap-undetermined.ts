@@ -21,6 +21,7 @@ export const UNDETERMINED: Readonly<Record<string, string>> = {
 };
 
 const GREEN_CARD = "member_is_lawful_permanent_resident";
+const NO_WAIT = ["member_is_refugee", "member_is_asylee", "member_has_deportation_or_removal_withheld"];
 const UNDER_18 = "member_is_under_age_eighteen";
 const CERTIFIED_UNFIT = "member_medically_certified_physically_or_mentally_unfit_for_employment";
 const tooIll = (facts: Facts) => facts.member_physically_or_mentally_unfit_for_employment === true || facts.member_receives_blindness_or_disability_benefits === true;
@@ -29,9 +30,10 @@ const tooIll = (facts: Facts) => facts.member_physically_or_mentally_unfit_for_e
  *  them. If those change the answer, the answer is open. */
 const OPEN_CASES: ReadonlyArray<{ about: string; when: (facts: Facts) => boolean; add: Facts }> = [
   {
-    // No five-year wait (7 CFR 273.4(a)(6)(ii)(B)). The rules ask for it in two facts of their own.
-    about: "refugees with a green card",
-    when: (facts) => facts.member_is_refugee === true && facts[GREEN_CARD] === true,
+    // No five-year wait, also after the green card (8 U.S.C. 1612(a)(2)(A), 1613(b)(1);
+    // 7 CFR 273.4(a)(6)(ii)(B)-(D) and (iv)). The rules ask for it in two facts of their own.
+    about: "people with a green card who came as refugees, got asylum or had deportation withheld",
+    when: (facts) => facts[GREEN_CARD] === true && NO_WAIT.some((status) => facts[status] === true),
     add: { member_has_eligibility_based_on_earlier_less_rigorous_alien_status: true, member_subsequently_adjusted_to_more_limited_alien_status: true },
   },
   {

@@ -46,9 +46,10 @@ const GREEN_CARD = "member_is_lawful_permanent_resident";
 const UNFIT = "member_physically_or_mentally_unfit_for_employment";
 const CERTIFIED = "member_medically_certified_physically_or_mentally_unfit_for_employment";
 const IMMIGRANT = { member_is_us_citizen: false, [GREEN_CARD]: true };
+const NO_WAIT = ["member_is_refugee", "member_is_asylee", "member_has_deportation_or_removal_withheld"];
 /** One person's facts, what the sentence names, and the fact that would turn the answer. */
 const OPEN: Array<[Facts, string, string, unknown, "holds" | "not_holds"]> = [
-  [{ member_age: 30, ...IMMIGRANT, member_is_refugee: true }, "refugees with a green card", "member_subsequently_adjusted_to_more_limited_alien_status", true, "holds"],
+  ...NO_WAIT.map((status): (typeof OPEN)[number] => [{ member_age: 30, ...IMMIGRANT, [status]: true }, "people with a green card who came as refugees, got asylum or had deportation withheld", "member_subsequently_adjusted_to_more_limited_alien_status", true, "holds"]),
   [{ member_age: 10, ...IMMIGRANT }, "children with a green card", "member_is_under_age_eighteen", true, "holds"],
   [{ member_age: 40, [UNFIT]: true, [MONTHS]: 5 }, "people too ill to work", CERTIFIED, true, "holds"],
   [{ member_age: 40, member_receives_blindness_or_disability_benefits: true, [MONTHS]: 5 }, "people too ill to work", CERTIFIED, true, "holds"],
@@ -135,7 +136,7 @@ describe("Colorado SNAP without a $0 or \"not eligible\"", () => {
       return vi.mocked(runCompiled).mock.calls.length;
     };
     const before = await engineCalls({ member_age: 40 });
-    const settled: Facts[] = [{ member_age: 40, [MONTHS]: 2 }, { member_age: 40, ...IMMIGRANT }, { member_age: 40, member_is_us_citizen: false, member_is_refugee: true }];
+    const settled: Facts[] = [{ member_age: 40, [MONTHS]: 2 }, { member_age: 40, ...IMMIGRANT }, ...NO_WAIT.map((status) => ({ member_age: 40, member_is_us_citizen: false, [status]: true }))];
     for (const person of settled) expect(await engineCalls(person), JSON.stringify(person)).toBe(before);
   });
 
@@ -179,8 +180,9 @@ describe.skipIf(!engineAvailable())("on the real engine", () => {
       const months = { member_age: 40, [MONTHS]: 3 };
       for (const [person, benefit] of [
         [{ member_age: 40, [MONTHS]: 2 }, 298], [{ ...months, member_is_pregnant: true }, 298], [{ ...months, member_abawd_weekly_work_hours: 20, member_abawd_monthly_work_hours: 80 }, 298], [{ ...months, [UNFIT]: true }, 298], [{ member_age: 40, [UNFIT]: true, [CERTIFIED]: true, [MONTHS]: 5 }, 298],
-        [{ member_age: 40, [MONTHS]: 5 }, 0], [{ member_age: 30, member_is_us_citizen: false, member_is_refugee: true }, 0], [{ member_age: 30, ...IMMIGRANT }, 0],
-        [{ member_age: 30, ...IMMIGRANT, member_is_refugee: true, qualified_alien_five_year_status_period_met: true }, 298], [{ member_age: 10, member_is_us_citizen: false }, 0],
+        [{ member_age: 40, [MONTHS]: 5 }, 0], [{ member_age: 30, ...IMMIGRANT }, 0],
+        ...NO_WAIT.flatMap((status) => [[{ member_age: 30, member_is_us_citizen: false, [status]: true }, 0], [{ member_age: 30, ...IMMIGRANT, [status]: true, qualified_alien_five_year_status_period_met: true }, 298]]),
+        [{ member_age: 30, ...IMMIGRANT, member_is_amerasian_immigrant: true }, 298], [{ member_age: 30, ...IMMIGRANT, member_is_cuban_or_haitian_entrant: true }, 298], [{ member_age: 10, member_is_us_citizen: false }, 0],
         // The green card is settled, and the months decide alone: used up either way.
         [{ member_age: 30, ...IMMIGRANT, member_is_refugee: true, [MONTHS]: 5 }, 0],
       ] as Array<[Facts, number]>) expect(await answer(slug, person), `${slug} ${JSON.stringify(person)}`).toBe(benefit);
