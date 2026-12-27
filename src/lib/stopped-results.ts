@@ -192,6 +192,7 @@ export const STOPS: Stop[] = [
     missing: [],
     alsoMissing: ["questions about each child's Social Security number, other credits and a credit that was denied before"],
     outputs: CHILD_CREDIT.outputs,
+    under: ["regular_tax_before_credits"],
     sentence: CHILD_CREDIT.sentence,
     brief: CREDITS_LEFT_OUT,
   },
@@ -200,6 +201,7 @@ export const STOPS: Stop[] = [
     missing: [],
     alsoMissing: ["questions about each child's Social Security number, income from investments and a credit that was denied before"],
     outputs: EARNED_CREDIT.outputs,
+    under: ["regular_tax_before_credits"],
     sentence: EARNED_CREDIT.sentence,
     brief: CREDITS_LEFT_OUT,
   },
@@ -381,10 +383,10 @@ export function familyAtZero(
  *  the family's, for a $0 that its answers leave. */
 export function besideLookup(slug: string, stops: readonly Stop[], name: string, none?: string): NotCalculated[] {
   const reasons = none ? [none] : [
-    ...partialStops(slug).filter((stop) => (!stop.when || stops.includes(stop)) && stop.under?.includes(name)).map((stop) => stop.sentence),
+    ...partialStops(slug).filter((stop) => (!stop.when || stops.includes(stop)) && stop.under?.includes(name)).map((stop) => stop.brief ?? stop.sentence),
     ...withoutIncome(slug, stops).filter((stop) => stop.outputs!.includes(name)).map((stop) => stop.without!),
   ];
-  return reasons.map((reason) => ({ outputs: [], reason }));
+  return [...new Set(reasons)].map((reason) => ({ outputs: [], reason }));
 }
 
 /** What a program publishes without the results it never gives: for the

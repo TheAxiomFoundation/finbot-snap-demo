@@ -12,7 +12,7 @@ if (process.env.REQUIRE_ENGINE === "1" && !hasEngine) {
   throw new Error("REQUIRE_ENGINE=1 but no hosted or local engine is available");
 }
 const program = getProgram("us-fiit")!;
-const { limits } = getCatalog();
+const { tax_numbers: limits } = getCatalog();
 const run = (name: string, facts: Facts, members: MemberSpec[] = []) =>
   computeProgram({ program, period: "2026", facts, ...(members.length > 0 && { members }), outputsOverride: [name] });
 

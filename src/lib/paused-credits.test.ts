@@ -101,9 +101,9 @@ describe("what the app says on the credits", () => {
     ]) expect(EARNED_CREDIT.sentence).toContain(words);
     // The text gives one year for all of them: the yearly ones, and those that
     // the law set in 2018 without a yearly change.
-    const { limits } = getCatalog();
-    expect([...new Set(Object.values(limits).map(({ from }) => from.slice(0, 4)))].sort()).toEqual(["2018", "2026"]);
-    for (const [name, { values }] of Object.entries(limits)) if (/phaseout_amounts/.test(name)) expect(new Set(values.slice(1)).size, name).toBe(1);
+    const { tax_numbers } = getCatalog();
+    expect([...new Set(Object.values(tax_numbers).map(({ from }) => from.slice(0, 4)))].sort()).toEqual(["2018", "2026"]);
+    for (const [name, { values }] of Object.entries(tax_numbers)) if (/phaseout_amounts/.test(name)) expect(new Set(values.slice(1)).size, name).toBe(1);
   });
 
   it("links the IRS's own tools in the chat", () => {
@@ -182,7 +182,7 @@ describe("a calculation of the tax that nobody asked a credit of", () => {
     const [{ sentence }] = partialStops("us-fiit");
     for (const say of [
       "**Your regular tax is $7,040.** Your taxable income is $62,800: $95,000 less the standard deduction of $32,200. That's the 12% bracket.",
-      "$7,040, or $587 a month.", "I need to know whether you file jointly.",
+      "10% of $24,800 is $2,480, and 12% of the other $38,000 is $4,560: **$7,040**. The next bracket starts at $100,800.", "$7,040, or $587 a month.", "I need to know whether you file jointly.",
     ]) expect(await answer([TAX], say, ENGLISH)).toBe(`${say}\n\n${sentence}\n\n${CREDITS_LEFT_OUT}`);
   });
 
@@ -195,6 +195,12 @@ describe("a calculation of the tax that nobody asked a credit of", () => {
         expect(others(text, [7040, 62800, 95000, 32200]), say).toEqual([]);
       }
     }
+  });
+
+  it("does so too where only the regular tax was looked up", async () => {
+    const call: Call = ["lookup_value", { ...TAX[1], output: "regular_tax_before_credits" }];
+    for (const say of WRITTEN) expect(others(await answer([call], say, ENGLISH), [7040, 62800, 95000, 32200]), say).toEqual([]);
+    expect(await answer([call], "**$7,040.**", ENGLISH)).toBe(`**$7,040.**\n\n${partialStops("us-fiit")[0].sentence}\n\n${CREDITS_LEFT_OUT}`);
   });
 
   it("doesn't take a credit that the call brought along for a result", async () => {

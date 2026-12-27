@@ -30,7 +30,6 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSy
 import path from "node:path";
 import YAML from "yaml";
 
-import { CREDIT_LIMITS } from "../src/lib/credit-limits";
 import { classifyAnnualParameter, groupAnnualUpdates, type AnnualParameter } from "../src/lib/annual-updates";
 import {
   type ArtifactLock,
@@ -43,6 +42,7 @@ import {
 import { ASSUMED_MEMBER_SLOTS } from "../src/lib/assumed-slots";
 import type { CatalogAnnualUpdate } from "../src/lib/catalog";
 import { CATALOG_OVERLAY, GLOBAL_DEFAULT_OVERRIDES } from "../src/lib/catalog-overlay";
+import { TAX_NUMBERS } from "../src/lib/tax-numbers";
 
 /** Global override keys that matched at least one slot across all programs. */
 const matchedGlobalOverrides = new Set<string>();
@@ -559,7 +559,7 @@ const PRIMARY_OUTPUT_SUFFIX =
 
 /** The numbers of these parameters in a program's artifact, in the latest
  *  version of each. A release without one of them stops the generator. */
-function limitsIn(manifestProgram: ManifestProgram | undefined, names: readonly string[]): Record<string, { values: number[]; from: string }> {
+function numbersOf(manifestProgram: ManifestProgram | undefined, names: readonly string[]): Record<string, { values: number[]; from: string }> {
   if (!manifestProgram) throw new Error(`no program for the parameters ${names.join(", ")}`);
   const { program } = JSON.parse(
     readVerifiedFileSync(path.join(ARTIFACTS_DIR, manifestProgram.artifact), manifestProgram.artifact_sha256, manifestProgram.artifact).toString("utf8")
@@ -2051,7 +2051,7 @@ async function main() {
     release_tag: lock.release_tag,
     corpus_sha: lock.corpus_sha,
     repo: lock.repo,
-    limits: limitsIn(selectedPrograms.find((mp) => mp.artifact === "us-fiit.compiled.json"), CREDIT_LIMITS),
+    tax_numbers: numbersOf(selectedPrograms.find((mp) => mp.artifact === "us-fiit.compiled.json"), TAX_NUMBERS),
     programs,
     corpus_paths: corpusPaths,
   };

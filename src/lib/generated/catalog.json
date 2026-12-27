@@ -2,7 +2,7 @@
  "release_tag": "program-artifacts-16a667719019",
  "corpus_sha": "16a6677190194da2431a78fcaa5b6548cd0e2845",
  "repo": "TheAxiomFoundation/rulespec-us",
- "limits": {
+ "tax_numbers": {
   "ctc_child_maximum_amount": {
    "values": [
     2200
@@ -81,6 +81,62 @@
   "eitc_childless_age_ceiling_exclusive": {
    "values": [
     65
+   ],
+   "from": "2026-01-01"
+  },
+  "income_tax_bracket_rates": {
+   "values": [
+    0.1,
+    0.12,
+    0.22,
+    0.24,
+    0.32,
+    0.35,
+    0.37
+   ],
+   "from": "2026-01-01"
+  },
+  "income_tax_bracket_thresholds_single": {
+   "values": [
+    12400,
+    50400,
+    105700,
+    201775,
+    256225,
+    640600
+   ],
+   "from": "2026-01-01"
+  },
+  "income_tax_bracket_thresholds_joint": {
+   "values": [
+    24800,
+    100800,
+    211400,
+    403550,
+    512450,
+    768700
+   ],
+   "from": "2026-01-01"
+  },
+  "income_tax_bracket_thresholds_separate": {
+   "values": [
+    12400,
+    50400,
+    105700,
+    201775,
+    256225,
+    384350
+   ],
+   "from": "2026-01-01"
+  },
+  "income_tax_bracket_thresholds_head_of_household": {
+   "values": [
+    17700,
+    67450,
+    105700,
+    201750,
+    256200,
+    640600
    ],
    "from": "2026-01-01"
   }

@@ -13,7 +13,7 @@
  * To give the amounts again, delete the two entries in stopped-results.ts.
  */
 import { getCatalog, getProgram } from "./catalog";
-import type { CREDIT_LIMITS } from "./credit-limits";
+import type { TAX_NUMBERS } from "./tax-numbers";
 
 export const TAX = "us-fiit";
 
@@ -26,8 +26,8 @@ export interface PausedCredit {
   words: RegExp;
 }
 
-const limit = (name: (typeof CREDIT_LIMITS)[number]) => getCatalog().limits[name];
-const usd = (name: (typeof CREDIT_LIMITS)[number], at = 0) => `$${limit(name).values[at].toLocaleString("en-US")}`;
+const limit = (name: (typeof TAX_NUMBERS)[number]) => getCatalog().tax_numbers[name];
+const usd = (name: (typeof TAX_NUMBERS)[number], at = 0) => `$${limit(name).values[at].toLocaleString("en-US")}`;
 /** The year for which the release holds the yearly amounts. */
 const YEAR = limit("eitc_maximum_credit_amounts").from.slice(0, 4);
 const results = (pattern: RegExp) => getProgram(TAX)!.outputs.map(({ name }) => name).filter((name) => pattern.test(name));

@@ -444,11 +444,12 @@ describe("some results of a program", () => {
   });
 
   it("a result that could pass for the missing one carries the sentence when it is looked up alone", async () => {
-    for (const { program, under = [], when, sentence } of partial) {
+    for (const { program, under = [], when, sentence, brief } of partial) {
       const facts = when ? state(program, when.given[0]) : {};
       for (const output of under) {
         const looked = await call(tools.lookup_value, { program, output, facts: { ...answers(program).facts, ...facts } });
-        expect(looked, output).toMatchObject({ name: output, not_calculated: [{ outputs: [], reason: sentence }] });
+        expect(looked, output).toMatchObject({ name: output, not_calculated: expect.arrayContaining([{ outputs: [], reason: brief ?? sentence }]) });
+        expect(looked.not_calculated, output).toHaveLength(program === "us-fiit" ? 2 : 1);
       }
     }
     const carried = partial.flatMap((stop) => stop.under ?? []);

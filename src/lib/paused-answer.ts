@@ -180,13 +180,18 @@ const STOPPED = "result_stopped";
 
 const NEEDS_INCOME = "To calculate your regular tax, Axiom needs your taxable income: your income less your deductions.";
 
+/** An amount among a call's facts, or null. */
+const amountIn = (value: unknown): number | null =>
+  (typeof value === "number" || (typeof value === "string" && value.trim() !== "")) && Number.isFinite(Number(value)) ? Number(value) : null;
+
 /** The regular tax in the app's words, with the taxable income that the call
  *  gave: without one, its $0 isn't a result. */
 function regularTax({ args, result }: ToolOutcome, amount: string): string {
-  const { taxable_income: taxable, adjusted_gross_income: income } = fields(fields(args).facts);
-  if (typeof taxable !== "number") return NEEDS_INCOME;
+  const { taxable_income, adjusted_gross_income } = fields(fields(args).facts);
+  const [taxable, income] = [amountIn(taxable_income), amountIn(adjusted_gross_income)];
+  if (taxable === null) return NEEDS_INCOME;
   const dollars = (value: number) => formatValue(value, "USD");
-  const deductions = typeof income === "number" && income > taxable ? ` (${dollars(income)} less ${dollars(income - taxable)} of deductions)` : "";
+  const deductions = income !== null && income > taxable ? ` (${dollars(income)} less ${dollars(income - taxable)} of deductions)` : "";
   return `**Your regular tax for ${String(fields(fields(result).applied).period).slice(0, 4)}, before credits, is ${amount}**, on a taxable income of ${dollars(taxable)}${deductions}.`;
 }
 
@@ -235,17 +240,36 @@ function calculatedAmounts(outcomes: readonly ToolOutcome[]): number[] {
   return [...numbersIn(results.map(({ args, result }) => [args, result])), ...values.flatMap((value) => [value * 12, value / 12])];
 }
 
+/** The brackets by the program's codes for the filing status. */
+const BRACKET_TABLES: Record<number, string> = { 0: "single", 2: "separate", 3: "head_of_household" };
+/** The steps of the regular tax on a taxable income: where each bracket starts,
+ *  the income in it, the tax on that, and the tax up to there. */
+function bracketSteps(status: unknown, taxable: number): number[] {
+  const { tax_numbers: numbers } = getCatalog();
+  const table = BRACKET_TABLES[Number(status ?? 0)] ?? "joint";
+  const starts = [0, ...numbers[`income_tax_bracket_thresholds_${table}`].values];
+  let total = 0;
+  return starts.flatMap((start, i) => {
+    const income = Math.max(0, Math.min(taxable, starts[i + 1] ?? Infinity) - start);
+    const tax = income * numbers.income_tax_bracket_rates.values[i];
+    total += tax;
+    return [start, income, tax, total];
+  });
+}
+
 /** The amounts that also have a source where nobody speaks of a credit: what
- *  the visitor wrote, what another tool read (a bracket in the law), and the
- *  deductions between an income and the taxable income of a call. */
+ *  the visitor wrote, what another tool read, the deductions between an income
+ *  and the taxable income of a call, and the steps of the tax on that. */
 function otherAmounts(outcomes: readonly ToolOutcome[], chat: readonly ChatTurn[]): number[] {
   const written = chat.flatMap((turn) => (turn.role === "user" ? amountsIn(turn.text) : []));
   const read = outcomes.filter((outcome) => !calculatedFor(outcome) && creditsNamed(JSON.stringify(outcome.result ?? "")).length === 0);
-  const deductions = outcomes.filter(calculatedFor).flatMap(({ args }) => {
-    const { taxable_income, adjusted_gross_income } = fields(fields(args).facts);
-    return typeof taxable_income === "number" ? [...written, Number(adjusted_gross_income ?? 0)].map((income) => income - taxable_income) : [];
+  const steps = outcomes.filter(calculatedFor).flatMap(({ args }) => {
+    const { taxable_income, adjusted_gross_income, filing_status } = fields(fields(args).facts);
+    const taxable = amountIn(taxable_income);
+    if (taxable === null) return [];
+    return [...[...written, amountIn(adjusted_gross_income) ?? 0].map((income) => income - taxable), ...bracketSteps(filing_status, taxable)];
   });
-  return [0, ...written, ...numbersIn(read.map(({ result }) => result)), ...deductions];
+  return [0, ...written, ...numbersIn(read.map(({ result }) => result)), ...steps];
 }
 
 /** For streamText's experimental_transform. The text is held until the answer
