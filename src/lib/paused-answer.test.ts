@@ -199,18 +199,6 @@ describe("the history of an open chat", () => {
     expect(withoutPausedResults(open).messages).toEqual(open);
     expect(chatTurns(open)).toEqual(chat("How much TANF in Georgia?", "**Estimated TANF: $280/month.**", "And tax on $40,000?", "Your tax is $2,650."));
   });
-
-  it("keeps an earlier $0 of cash assistance, an answer without an amount, and what comes after", () => {
-    const open = [
-      user("Cash assistance in Connecticut?"),
-      turn("$0 a month.", "compute", { program: "us-ct-tanf" }, { program: "us-ct-tanf", outputs: [{ name: "ct_tfa", value: 0 }] }),
-      user("In Arizona?"),
-      turn("I can't work that out yet.", "compute", { program: "us-az-tanf" }, { error: "Axiom can't.", kind: "missing_number", program: "us-az-tanf" }),
-      user("My tax again?"),
-      { role: "assistant", content: "$2,650, under 26 USC 1(j)." },
-    ];
-    expect(withoutPausedResults(open).messages).toEqual(open);
-  });
 });
 
 // The real routes, with the model replaced. Each inner array is one step.
@@ -329,29 +317,46 @@ describe("the routes", () => {
   });
 
   it("leave the model's own words where cash assistance can't be calculated, beside every question and refusal", async () => {
-    // $0 as long as the number is missing, as on the real engine.
+    const { EngineError } = await import("./engine");
+    // $0, as the rules give it without the number; no federal tax rule for 1990.
     vi.mocked(runCompiled).mockImplementation(async (slug, request) => {
+      if (slug === "us-fiit") throw new EngineError("derived `income_tax_before_refundable_credits` has no formula version at 1990-01-01");
       const response = await mockRun()(slug, request);
-      const known = request.dataset.inputs.some((i) => /#input\.(federal_poverty_level\w*|applicable_tanf_standard_of_need)$/.test(i.name) && Number(i.value.value) > 0);
       request.queries.forEach((query, i) => {
-        const key = query.outputs.find((o) => /(^|#)(az_tanf|ct_tfa|de_tanf_annual_benefit)$/.test(o));
-        if (key) response.results[i].outputs[key] = { kind: "scalar", name: key.split("#").pop()!, id: key, dtype: "decimal", value: { kind: "decimal", value: known ? "500" : "0" } };
+        for (const key of query.outputs.filter((o) => /(^|#)(az_tanf|ct_tfa|de_tanf_annual_benefit)$/.test(o))) {
+          response.results[i].outputs[key] = { kind: "scalar", name: key.split("#").pop()!, id: key, dtype: "decimal", value: { kind: "decimal", value: "0" } };
+        }
       });
       return response;
     });
-    const TAX = "Axiom has no rule in force for 1990 for income_tax_before_refundable_credits.";
+    /** The text of an answer, and what the tools returned to the model. */
+    const both = async (steps: Part[][], question: string) => {
+      const body = await (await route("chat/route.ts", modelOf(steps))(question)).text();
+      const parts = (kind: string) => body.split("\n").filter((line) => line.startsWith(kind)).map((line) => JSON.parse(line.slice(2)));
+      return { text: parts("0:").join(""), results: Object.fromEntries(parts("a:").map(({ toolCallId, result }) => [toolCallId, result])) };
+    };
+    const call = (id: string, toolName: string, args: object): Part[] => [{ type: "tool-call", toolCallType: "function", toolCallId: id, toolName, args: JSON.stringify(args) }];
+    const tax = call("tax", "compute", { program: "us-fiit", period: "1990", facts: { taxable_income: 40_000 } });
     for (const [program, state, output] of [["us-az-tanf", "Arizona", "az_tanf"], ["us-ct-tanf", "Connecticut", "ct_tfa"], ["us-de-tanf", "Delaware", "de_tanf_annual_benefit"]]) {
-      const cash = callTool("compute", { program, facts: {} });
-      const looked = callTool("lookup_value", { program, output });
-      const words = `I can't work out cash assistance in ${state} yet. Your State's office can.\n\n${TAX}`;
-      expect(await answer([cash, say(words)], `TANF in ${state}, and my tax for 1990?`)).toBe(words);
-      for (const [snap, reply, other] of [["us-co-snap", QUESTION, "Colorado"], ["us-ga-snap", GEORGIA, "Georgia"]]) {
-        const food = callTool("compute", { program: snap, facts: {} });
-        const question = `TANF in ${state} and SNAP in ${other}?`;
-        for (const steps of [[[...looked, ...food]], [[...food, ...looked]], [cash, food], [food, cash]]) {
-          expect(await answer([...steps, say(words)], question), `${program} ${snap}`).toBe(`${reply}\n\n${words}`);
+      const looked = call("cash", "lookup_value", { program, output });
+      const computed = call("cash", "compute", { program, facts: {} });
+      const words = `I can't work out cash assistance in ${state} yet. Your State's office can.\n\nAxiom has no rule in force for 1990 for income_tax_before_refundable_credits.`;
+      for (const [snap, reply, kind] of [["us-co-snap", QUESTION, "household_facts_missing"], ["us-ga-snap", GEORGIA, "program_paused"]]) {
+        const food = call("food", "compute", { program: snap, facts: {} });
+        for (const steps of [[[...looked, ...food, ...tax]], [[...tax, ...food, ...looked]], [computed, food, tax], [tax, food, computed]]) {
+          const { text, results } = await both([...steps, say(words)], `TANF in ${state}, SNAP in ${snap === "us-co-snap" ? "Colorado" : "Georgia"}, and my tax for 1990?`);
+          expect(text, `${program} ${snap}`).toBe(`${reply}\n\n${words}`);
+          expect(results.food).toMatchObject({ kind });
+          expect(results.tax).toMatchObject({ kind: "no_formula_version" });
+          expect(results.cash).toMatchObject({ not_calculated: { outputs: [output] }, applied: { disclosures: expect.arrayContaining([expect.stringMatching(/^Axiom can't calculate cash assistance in /)]) } });
+          const cash = results.cash.outputs?.find((o: { name: string }) => o.name === output) ?? results.cash;
+          expect(cash.value).toBeNull();
         }
       }
+      // One call to the engine, as before.
+      vi.mocked(runCompiled).mockClear();
+      await both([looked, say(words)], `TANF in ${state}?`);
+      expect(runCompiled, program).toHaveBeenCalledOnce();
     }
     vi.mocked(runCompiled).mockImplementation(mockRun());
   });

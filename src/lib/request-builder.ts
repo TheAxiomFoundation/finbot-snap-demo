@@ -1624,6 +1624,8 @@ export interface ShapedResult {
   member_count: number;
   primary_output: string;
   outputs: ShapedOutput[];
+  /** Outputs without a value, and why (missing-number.ts). */
+  not_calculated?: { outputs: string[]; missing_inputs: string[]; hint: string };
   /** Per member, the judgments gating whether that member counts inside
    *  relation aggregators, with `requires` (the facts to set) and
    *  `failed_because` attached on failure. */

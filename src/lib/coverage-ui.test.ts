@@ -195,14 +195,17 @@ describe("catalog coverage in tool cards", () => {
 describe("the activity trail", () => {
   const { ActivityTrail } = loadComponent<{ ActivityTrail: (props: { invocations: ToolInvocation[] }) => React.ReactElement }>("ActivityTrail.tsx", { "react/jsx-runtime": jsxRuntime });
 
-  it("says \"computed\" only for a calculation that gave a result", () => {
+  it("says \"computed\" only for a calculation that gave its headline", () => {
     const call = { toolCallId: "a", toolName: "compute", args: { program: "us-ct-tanf" } };
     const trail = (invocation: ToolInvocation) => renderToStaticMarkup(ActivityTrail({ invocations: [invocation] }));
+    const result = (value: number | null) => ({ primary_output: "ct_tfa", outputs: [{ name: "ct_tfa", value }, { name: "ct_tfa_resources_eligible", value: "holds" }] });
     expect(trail({ ...call, state: "call" })).toContain("running us-ct-tanf in the rules engine");
-    expect(trail({ ...call, state: "result", result: { outputs: [] } })).toContain("computed us-ct-tanf in the rules engine");
-    const refused = trail({ ...call, state: "result", result: { error: "Axiom can't calculate it.", kind: "missing_number" } });
-    expect(refused).toContain("no result for us-ct-tanf");
-    expect(refused).not.toContain("computed");
+    expect(trail({ ...call, state: "result", result: result(0) })).toContain("computed us-ct-tanf in the rules engine");
+    for (const without of [result(null), { error: "calculation failed", hint: "" }]) {
+      const text = trail({ ...call, state: "result", result: without });
+      expect(text).toContain("no result for us-ct-tanf");
+      expect(text).not.toContain("computed");
+    }
   });
 });
 

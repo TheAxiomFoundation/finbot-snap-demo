@@ -1,70 +1,87 @@
 /**
  * Cash assistance in Arizona, Connecticut and Delaware, whose rules measure
- * against a number that the pinned release doesn't have. It is an input that
- * stands at 0, so the calculation gave every family $0.
+ * against numbers that the pinned release doesn't have. They are inputs that
+ * stand at 0, so the calculation gave every family $0.
  *
- * A result is withheld only where it hangs on that number: the rules run once
- * as asked and once with the number as high as it can be. An amount that comes
- * out the same both times is the same for every number between (savings over
- * Connecticut's limit, income far over the standard), and goes out as before,
- * like everything that doesn't read the number, and like a call that states it.
- *
- * To bring a State back, delete its entry once the release has the number.
+ * An output that rests on such a number goes out without a value, and with the
+ * reason, unless the call states the number. Every other output of the same
+ * calculation goes out as it is. Which outputs those are is read from the
+ * compiled rules by scripts/missing-numbers.ts, which also says how a number
+ * comes off the list.
  */
-import { computeProgram, resolveOutput, type BuildOptions, type Facts } from "./request-builder";
+import lists from "./missing-number-outputs.json";
+import { formatValue } from "./money";
+import { computeProgram as calculate, type BuildOptions, type ShapedResult } from "./request-builder";
 
-interface Missing {
-  state: string;
-  standard: string;
-  /** The inputs, each with more than it is for a family of twenty. */
-  numbers: Record<string, number>;
-  /** The facts of a family that meets the other conditions. An amount is
-   *  compared for one, unless the call says that it doesn't meet them: a
-   *  condition nobody stated isn't a "no". */
-  qualifies?: (facts: Facts) => Facts;
-}
-const MISSING: Record<string, Missing> = {
+const OUTPUTS: Record<string, Record<string, string[]>> = lists;
+const MISSING: Record<string, { state: string; numbers: Array<{ input: string; basis: string; when?: string }> }> = {
   "us-az-tanf": {
-    state: "Arizona", standard: "the payment standard is a share of the 1992 poverty level",
-    numbers: { federal_poverty_level_for_payment_standard_base_year: 60_000, current_federal_poverty_level_for_caretaker_relative_family_size: 144_000 },
-    qualifies: (facts) => ({
-      all_members_of_caretaker_relative_family_registered_to_case: true,
-      caretaker_relative_is_parent_or_nonparent_caretaker_relative_applying_for_self_and_child: true,
-      ...facts,
-      // The rules read "no income test for this family" as "test failed" (rulespec-us#3976).
-      kinship_foster_care_child_only_case: false, tribal_tanf_budgetary_unit_for_which_ca_needy_family_test_is_not_conducted: false,
-    }),
+    state: "Arizona",
+    numbers: [
+      { input: "federal_poverty_level_for_payment_standard_base_year", basis: "The payment standard is a share of the 1992 poverty level" },
+      { input: "current_federal_poverty_level_for_caretaker_relative_family_size", basis: "The income limit is a share of the current poverty level" },
+    ],
   },
-  // For subsidized housing the rules also read payment_standard_for_family, an input too.
-  "us-ct-tanf": { state: "Connecticut", standard: "the need standard is 55 percent of the poverty level", numbers: { federal_poverty_level: 12_000 } },
-  "us-de-tanf": {
-    state: "Delaware", standard: "the need standard is 75 percent of the poverty level", numbers: { applicable_tanf_standard_of_need: 9_000 },
-    qualifies: (facts) => ({ household_has_minor_or_pregnant_member: true, ...facts }),
+  "us-ct-tanf": {
+    state: "Connecticut",
+    numbers: [
+      { input: "federal_poverty_level", basis: "The need standard is 55 percent of the poverty level" },
+      // The rules read it for such a family only.
+      { input: "payment_standard_for_family", basis: "In subsidized housing, 8 percent of the payment standard counts as income", when: "family_living_in_subsidized_housing" },
+    ],
   },
+  "us-de-tanf": { state: "Delaware", numbers: [{ input: "applicable_tanf_standard_of_need", basis: "The need standard is 75 percent of the poverty level" }] },
 };
 
-export const MISSING_NUMBER = "missing_number";
+/** Delaware's payment standards are encoded as they stood until September 2026
+ *  (rulespec-us#4036). */
+const OLD_TABLE = { program: "us-de-tanf", output: "de_tanf_payment_standard" };
 
-/** Why the result asked for can't be calculated, or null. A mistake in the call
- *  itself throws what the calculation throws for it. */
-export async function missingNumber(options: BuildOptions) {
-  const { program, facts = {} } = options;
-  const missing = MISSING[program.slug];
-  const numbers = Object.entries(missing?.numbers ?? {}).filter(([name]) => !(Number(facts[name]) > 0));
-  if (numbers.length === 0) return null;
-  const output = resolveOutput(program, options.outputsOverride?.[0] ?? program.primary_output);
-  const family = output.unit === "USD" && missing.qualifies ? missing.qualifies(facts) : facts;
-  const [asked, highest] = await Promise.all([facts, { ...family, ...Object.fromEntries(numbers) }].map((given) => computeProgram({ ...options, facts: given })));
-  const valueIn = (result: typeof asked) => result.outputs.find((o) => o.name === output.name)?.value;
-  if (valueIn(asked) === valueIn(highest)) return null;
-  const error = `Axiom can't calculate cash assistance for ${missing.state} yet: ${missing.standard}, and Axiom's rules don't have that number. The State's cash assistance office can say whether a family qualifies and for how much.`;
+/** An amount above 0. The engine would take true for $1. */
+const stated = (value: unknown) => typeof value !== "boolean" && Number.isFinite(Number(value)) && Number(value) > 0;
+
+/** The request builder's calculation, for the tools. */
+export async function computeProgram(options: BuildOptions): Promise<ShapedResult> {
+  return withholdMissing(options, await calculate(options));
+}
+
+export function withholdMissing({ program, facts = {} }: BuildOptions, result: ShapedResult): ShapedResult {
+  const disclosures: string[] = [];
+  const old = program.slug === OLD_TABLE.program && result.outputs.find((o) => o.name === OLD_TABLE.output)?.value;
+  if (typeof old === "number") {
+    disclosures.push(`${formatValue(old, "USD")} is Delaware's payment standard through September 2026. The State raised its payment standards on October 1, 2026, so from then on this amount is too low.`);
+  }
+  const { state, numbers } = MISSING[program.slug] ?? { state: "", numbers: [] };
+  const reads = (input: string) => result.outputs.map((o) => o.name).filter((name) => OUTPUTS[program.slug][input].includes(name));
+  const missing = numbers.filter(({ input, when }) => !stated(facts[input]) && (!when || facts[when] === true) && reads(input).length > 0);
+  const names = [...new Set(missing.flatMap(({ input }) => reads(input)))];
+  if (names.length > 0) {
+    disclosures.push(
+      `Axiom can't calculate cash assistance in ${state} yet. ${missing.map(({ basis }) => basis).join(". ")}, and Axiom's rules don't have ${missing.length > 1 ? "these numbers" : "that number"}. ` +
+      "The State's cash assistance office can say whether a family qualifies and for how much."
+    );
+  }
+  if (disclosures.length === 0) return result;
+  const inputs = missing.map(({ input }) => input);
+  const named = names.length > 0 ? new RegExp(`\\b(${names.join("|")})\\b`) : null;
   return {
-    error,
-    kind: MISSING_NUMBER,
-    program: program.slug,
-    period: asked.period,
-    output: output.name,
-    applied: { disclosures: [error] },
-    hint: `Say this in your own words, with the State's office, and answer every other part of the question as usual. Give no amount for this program and no eligibility verdict that a tool didn't return, and never fill in ${numbers.map(([name]) => name).join(" or ")} from memory. lookup_value still gives every output of this program that doesn't hang on it.`,
+    ...result,
+    outputs: result.outputs.map((o) => {
+      if (!names.includes(o.name)) return o;
+      const { name, label, unit, semantics, entity, published_output, acknowledged_incomplete, legal_id } = o;
+      return { name, label, value: null, unit, semantics, entity, published_output, acknowledged_incomplete, legal_id };
+    }),
+    // A note about one of them explains the value that isn't given.
+    applied: { ...result.applied, notes: result.applied.notes.filter((note) => !named?.test(note)), disclosures: [...result.applied.disclosures, ...disclosures] },
+    provenance: Object.fromEntries(Object.entries(result.provenance).filter(([name]) => !names.includes(name))),
+    ...(names.length > 0 && {
+      not_calculated: {
+        outputs: names,
+        missing_inputs: inputs,
+        hint:
+          `The outputs listed here have no value, because nobody gave ${inputs.join(" or ")}. Say so in your own words, with the reason from applied.disclosures and the State's office. ` +
+          `For these outputs give no amount and no eligibility verdict, also not from the other outputs, and send ${inputs.join(" or ")} only with a figure that the user stated. Every other output holds: use it as usual.`,
+      },
+    }),
   };
 }

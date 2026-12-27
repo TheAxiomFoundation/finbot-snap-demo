@@ -18,7 +18,6 @@
 import type { StreamTextTransform, TextStreamPart, ToolSet } from "ai";
 
 import { getProgram } from "./catalog";
-import { MISSING_NUMBER } from "./missing-number";
 import { isPaused, pausedReply, pausedSnapOf, pausedStatesIn } from "./paused-programs";
 import { givenLines, type Given } from "./snap-given";
 import { SNAP_TABLE_VALUES, type ChatTurn } from "./snap-household";
@@ -49,10 +48,6 @@ const calculatedFor = ({ toolName, args, result }: ToolOutcome) =>
   (toolName === "compute" || toolName === "lookup_value") && !("error" in fields(result))
     ? getProgram(String(fields(args).program)) ?? null
     : null;
-
-/** Whether a call stands in an answer like a calculated one: it gave a result,
- *  or named the number that is missing for it (missing-number.ts). */
-const answered = (outcome: ToolOutcome) => calculatedFor(outcome) !== null || fields(outcome.result).kind === MISSING_NUMBER;
 
 /** The SNAP program a call calculated a household's result for, or null. A
  *  table value isn't one. */
@@ -116,7 +111,7 @@ export function withoutPausedResults<M extends ChatMessage>(messages: readonly M
         return part.type === "tool-call" ? [{ ...part, result: results.get(part.toolCallId) }] : [];
       }),
     ].map((call) => ({ toolCallId: call.toolCallId, toolName: String(call.toolName), args: call.args, result: call.result }));
-    const calculated = calls.some(answered);
+    const calculated = calls.some(calculatedFor);
     if (calculated) reply = [...new Set(calls.flatMap((call) => pausedResult(call) ?? []))].map(pausedReply).join("\n\n") || null;
     if (reply === null || !(calculated || DOLLARS.test(messageText(message)))) {
       outcomes.push(...calls);
@@ -192,7 +187,7 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
         text = text.split("\n").filter((line) => !(SNAP.test(line) && DOLLARS.test(line))).join("\n");
       }
       // The question is the whole reply, unless the answer calculated something.
-      if (replies.length > paused.size && !outcomes.some(answered)) text = "";
+      if (replies.length > paused.size && !outcomes.some(calculatedFor)) text = "";
       for (const reply of new Set(replies)) {
         if (sent.includes(reply)) text = text.replace(reply, "");
         else if (atEnd && !text.includes(reply)) text = [reply, text].filter((t) => t.trim()).join("\n\n");

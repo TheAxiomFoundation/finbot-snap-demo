@@ -15,8 +15,12 @@ function clip(s: string, max = 48): string {
   return oneLine.length > max ? oneLine.slice(0, max) + "…" : oneLine;
 }
 
-const withoutResult = (inv: ToolInvocation) =>
-  inv.state === "result" && typeof inv.result === "object" && inv.result !== null && "error" in inv.result;
+/** Whether a calculation gave an error, or no value for its headline. */
+function withoutResult(inv: ToolInvocation): boolean {
+  if (inv.state !== "result" || typeof inv.result !== "object" || inv.result === null) return false;
+  const { outputs, primary_output } = inv.result as { outputs?: Array<{ name: string; value: unknown }>; primary_output?: string };
+  return "error" in inv.result || outputs?.find((output) => output.name === primary_output)?.value === null;
+}
 
 /** Both wordings for a step, derived from its args — the running/done split is
  *  applied per GROUP in the collapse below, so a step's identity (and the ×N

@@ -1,0 +1,64 @@
+{
+  "us-az-tanf": {
+    "federal_poverty_level_for_payment_standard_base_year": [
+      "az_tanf",
+      "az_tanf_eligible_no_pay",
+      "az_tanf_monthly_unrounded_payment",
+      "az_tanf_payable",
+      "az_tanf_payment_standard",
+      "az_tanf_prospectively_eligible",
+      "ca_annual_payment_standard",
+      "ca_eligible_no_pay_case",
+      "ca_payment_standard_net_unrounded_payment",
+      "ca_payment_standard_test_met",
+      "ca_payment_under_minimum_issuance_amount",
+      "ca_prospective_eligibility_requirements_met",
+      "eligible_no_pay_case_ccsd_services_eligible",
+      "eligible_no_pay_case_jobs_program_supportive_services_eligible",
+      "eligible_no_pay_case_renewal_interview_required"
+    ],
+    "current_federal_poverty_level_for_caretaker_relative_family_size": [
+      "az_tanf",
+      "az_tanf_eligible_no_pay",
+      "az_tanf_payable",
+      "az_tanf_prospectively_eligible",
+      "ca_eligible_no_pay_case",
+      "ca_needy_family_income_limit",
+      "ca_prospective_eligibility_requirements_met",
+      "eligible_no_pay_case_ccsd_services_eligible",
+      "eligible_no_pay_case_jobs_program_supportive_services_eligible",
+      "eligible_no_pay_case_renewal_interview_required",
+      "needy_family_criteria_met"
+    ]
+  },
+  "us-ct-tanf": {
+    "federal_poverty_level": [
+      "benefit_after_high_earnings_reduction",
+      "ct_tfa",
+      "ct_tfa_eligible",
+      "ct_tfa_income_eligible",
+      "ct_tfa_need_standard",
+      "ct_tfa_payment_standard",
+      "ct_tfa_payment_standard_after_housing_attribution",
+      "gross_earnings_eligibility",
+      "monthly_award_before_high_earnings_reduction",
+      "temporary_family_assistance_payment_standard",
+      "temporary_family_assistance_standard_of_need"
+    ],
+    "payment_standard_for_family": [
+      "benefit_after_high_earnings_reduction",
+      "ct_tfa",
+      "ct_tfa_payment_standard_after_housing_attribution",
+      "ct_tfa_subsidized_housing_attributed_income",
+      "monthly_award_before_high_earnings_reduction",
+      "subsidized_housing_attributed_income"
+    ]
+  },
+  "us-de-tanf": {
+    "applicable_tanf_standard_of_need": [
+      "de_tanf",
+      "de_tanf_annual_benefit",
+      "de_tanf_monthly_benefit"
+    ]
+  }
+}

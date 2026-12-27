@@ -1,131 +1,174 @@
-/** Cash assistance whose standard needs a number the release doesn't have:
- *  no $0 for it, and everything else as before. The mixed questions are tested
- *  through the chat's own route (paused-answer.test.ts). */
+/** Cash assistance whose standards need numbers that the release doesn't have:
+ *  no value for what rests on them, and everything else of the same call as it
+ *  is. The mixed questions are tested through the chat's own route
+ *  (paused-answer.test.ts).
+ *
+ *  When a number is in the release: `bun run missing-numbers`, delete the empty
+ *  list with its entry in missing-number.ts, and here the State's cases. */
 import { describe, expect, it } from "vitest";
 
+import { compiledRules, restingOn } from "../../scripts/missing-numbers";
 import { engineAvailable } from "../../scripts/snap-scenarios";
 import { getProgram } from "./catalog";
-import { MISSING_NUMBER, missingNumber } from "./missing-number";
-import { computeProgram, type Facts } from "./request-builder";
-import { tools } from "./tools";
+import lists from "./missing-number-outputs.json";
+import { computeProgram as calculate, type Facts, type ShapedOutput } from "./request-builder";
+import { createTools, type ProvenanceAnnotation } from "./tools";
 
 const hasEngine = engineAvailable();
 if (process.env.REQUIRE_ENGINE === "1" && !hasEngine) {
   throw new Error("REQUIRE_ENGINE=1 but no hosted or local engine is available");
 }
-type Result = Record<string, unknown> & { outputs?: Array<{ name: string; value: unknown }>; applied: { disclosures: string[] } };
-const run = async (name: "compute" | "lookup_value", args: object) => {
-  const { _ms, ...result } = await (tools[name].execute as unknown as (args: object, options: object) => Promise<Result>)(args, { toolCallId: "t", messages: [] });
-  expect(typeof _ms).toBe("number");
-  return result as Result;
+type Result = Record<string, unknown> & {
+  outputs?: ShapedOutput[]; value?: unknown; error?: string;
+  not_calculated?: { outputs: string[]; missing_inputs: string[]; hint: string }; applied: { notes: string[]; disclosures: string[] };
 };
-const valueOf = (result: Result, name: string) => result.outputs?.find((o) => o.name === name)?.value;
+const period = "2026-01";
+/** A tool's result with the provenance that went out beside it. */
+async function run(name: "compute" | "lookup_value", args: object) {
+  const sent: ProvenanceAnnotation[] = [];
+  const tools = createTools((event) => sent.push(event));
+  const { _ms, ...result } = await (tools[name].execute as unknown as (args: object, options: object) => Promise<Result>)({ period, ...args }, { toolCallId: "t", messages: [] });
+  expect(typeof _ms).toBe("number");
+  return { result: result as Result, provenance: Object.assign({}, ...sent.map((event) => event.provenance)) as Record<string, unknown> };
+}
+const compute = async (program: string, facts: Facts, ...extra_outputs: string[]) => (await run("compute", { program, facts, extra_outputs })).result;
+const look = async (program: string, output: string, facts: Facts = {}) => (await run("lookup_value", { program, output, facts })).result;
+const outputOf = (result: Result, name: string) => result.outputs?.find((o) => o.name === name);
+const reason = (result: Result) => result.applied.disclosures.filter((text) => text.startsWith("Axiom can't calculate cash assistance in "));
 
-const AZ_PARENT = {
+const [AZ, CT, DE] = ["us-az-tanf", "us-ct-tanf", "us-de-tanf"];
+const BASE_YEAR = "federal_poverty_level_for_payment_standard_base_year";
+const CURRENT = "current_federal_poverty_level_for_caretaker_relative_family_size";
+const PARENT = {
   all_members_of_caretaker_relative_family_registered_to_case: true,
   caretaker_relative_is_parent_or_nonparent_caretaker_relative_applying_for_self_and_child: true,
 };
-/** A family for each State, the outputs that hang on the number for it, and
- *  the number. */
-const STATES: Record<string, { family: Facts; amount: string; hanging: string[]; number: Facts }> = {
-  "us-az-tanf": {
-    family: AZ_PARENT, amount: "az_tanf",
-    hanging: [
-      "ca_annual_payment_standard", "ca_needy_family_income_limit", "ca_payment_standard_net_unrounded_payment", "ca_payment_standard_test_met",
-      "ca_prospective_eligibility_requirements_met", "ca_payment_under_minimum_issuance_amount",
-      "az_tanf_payment_standard", "az_tanf_prospectively_eligible", "az_tanf_payable", "az_tanf_monthly_unrounded_payment", "az_tanf",
-    ],
-    number: { federal_poverty_level_for_payment_standard_base_year: 10_000, current_federal_poverty_level_for_caretaker_relative_family_size: 25_000 },
-  },
-  "us-ct-tanf": {
-    family: { total_gross_earnings: 500, ct_tfa_countable_income_at_application: 500 }, amount: "ct_tfa",
-    hanging: [
-      "temporary_family_assistance_standard_of_need", "temporary_family_assistance_payment_standard", "gross_earnings_eligibility", "benefit_after_high_earnings_reduction",
-      "ct_tfa_need_standard", "ct_tfa_payment_standard", "ct_tfa_payment_standard_after_housing_attribution", "ct_tfa_income_eligible",
-      "monthly_award_before_high_earnings_reduction", "ct_tfa_eligible", "ct_tfa",
-    ],
-    number: { federal_poverty_level: 2_000 },
-  },
-  "us-de-tanf": {
-    family: { assistance_unit_member_count: 3, household_has_minor_or_pregnant_member: true }, amount: "de_tanf_annual_benefit",
-    hanging: ["de_tanf", "de_tanf_monthly_benefit", "de_tanf_annual_benefit"],
-    number: { applicable_tanf_standard_of_need: 1_500 },
-  },
-};
-const slugs = Object.keys(STATES);
+const EARNS_500 = { total_gross_earnings: 500, ct_tfa_countable_income_at_application: 500 };
+const HOUSED = { family_living_in_subsidized_housing: true };
 
-it("concerns no other program, and no call that states the number", async () => {
-  expect(await missingNumber({ program: getProgram("us-ny-tanf")!, facts: { family_size: 3 } })).toBeNull();
-  for (const slug of slugs) expect(await missingNumber({ program: getProgram(slug)!, facts: STATES[slug].number }), slug).toBeNull();
+it("names inputs that the rules have and that stand at 0", () => {
+  for (const [slug, inputs] of Object.entries(lists)) {
+    const slots = Object.values(getProgram(slug)!.inputs).flat();
+    for (const [input, outputs] of Object.entries(inputs)) {
+      expect(slots.find((slot) => slot.name === input)?.default, `${slug} ${input}`).toBe(0);
+      expect(outputs.length, `${slug} ${input}`).toBeGreaterThan(0);
+    }
+  }
 });
 
-describe.skipIf(!hasEngine)("on the real engine", () => {
-  it.each(slugs)("%s: gives the reason and the State's office for the calculation, whatever is stated of the family", async (program) => {
-    for (const facts of [{}, STATES[program].family]) {
-      const result = await run("compute", { program, period: "2026-01", facts });
-      expect(result).toMatchObject({ kind: MISSING_NUMBER, program, period: "2026-01", output: STATES[program].amount });
-      expect(result.error).toMatch(/^Axiom can't calculate cash assistance for \w+ yet: .*poverty level, and Axiom's rules don't have that number\. The State's cash assistance office can say/);
-      expect(result.applied.disclosures).toEqual([result.error]);
-      expect(result).not.toHaveProperty("outputs");
-      expect(JSON.stringify(result)).not.toMatch(/\$|:0[,}]/);
+describe.skipIf(!hasEngine)("on the compiled rules", () => {
+  it("lists exactly the outputs that rest on each number", () => {
+    for (const [slug, inputs] of Object.entries(lists)) {
+      for (const [input, outputs] of Object.entries(inputs)) expect(outputs, `${slug} ${input}`).toEqual(restingOn(compiledRules(slug), input));
     }
   });
 
-  it.each(slugs)("%s: withholds a lookup only where it hangs on the number, and gives the others unchanged", async (slug) => {
-    const { family, hanging } = STATES[slug];
-    const program = getProgram(slug)!;
-    const withheld: string[] = [];
-    for (const { name } of program.outputs) {
-      const result = await run("lookup_value", { program: slug, output: name, period: "2026-01", facts: family });
-      if (result.kind === MISSING_NUMBER) withheld.push(name);
-      else {
-        const { outputs } = await computeProgram({ program, period: "2026-01", facts: family, outputsOverride: [name] });
-        expect(result, name).toMatchObject({ name, value: outputs.find((o) => o.name === name)?.value });
+  it("gives no value to those, and every other output as calculated, in a calculation as in a lookup", async () => {
+    for (const [slug, facts] of [[AZ, PARENT], [CT, { ...EARNS_500, ...HOUSED }], [DE, { assistance_unit_member_count: 3, household_has_minor_or_pregnant_member: true }]] as const) {
+      const program = getProgram(slug)!;
+      const resting = new Set(Object.values(lists[slug as keyof typeof lists]).flat());
+      const names = program.outputs.map((o) => o.name);
+      const { result, provenance } = await run("compute", { program: slug, facts, extra_outputs: names });
+      const live = await calculate({ program, period, facts, extraOutputs: names });
+      expect(result.outputs!.map((o) => o.name), slug).toEqual(live.outputs.map((o) => o.name));
+      for (const output of live.outputs) {
+        const now = outputOf(result, output.name)!;
+        if (resting.has(output.name)) {
+          expect(now.value, output.name).toBeNull();
+          for (const why of ["requires", "requires_any", "failed_because", "zero_because"]) expect(now, output.name).not.toHaveProperty(why);
+        } else expect(now, output.name).toEqual(output);
+        const looked = await look(slug, output.name, facts);
+        expect(looked.value, output.name).toBe(resting.has(output.name) ? null : (await calculate({ program, period, facts, outputsOverride: [output.name] })).outputs.find((o) => o.name === output.name)!.value);
+        expect(looked.not_calculated?.outputs, output.name).toEqual(resting.has(output.name) ? [output.name] : undefined);
       }
+      expect(Object.keys(provenance).filter((name) => resting.has(name)), slug).toEqual([]);
+      expect(new Set(result.not_calculated!.outputs), slug).toEqual(resting);
+      expect(reason(result), slug).toHaveLength(1);
+      expect(result.applied.notes.join("\n"), slug).not.toMatch(/\$0/);
     }
-    expect(withheld.sort()).toEqual([...hanging].sort());
   }, 60_000);
 
-  it.each(slugs)("%s: calculates as before with the number stated", async (program) => {
-    const { family, number, amount } = STATES[program];
-    const result = await run("compute", { program, period: "2026-01", facts: { ...family, ...number } });
-    expect(valueOf(result, amount)).toBeGreaterThan(0);
+  it("Connecticut: $6,001 in savings gives the savings limit, and nothing that rests on the poverty level", async () => {
+    const result = await compute(CT, { ...EARNS_500, family_assets: 6_001 }, "temporary_family_assistance_standard_of_need");
+    expect(outputOf(result, "ct_tfa_resources_eligible")).toMatchObject({ value: "not_holds", requires: [{ slot: "family_assets", op: "lte", value: 6000 }] });
+    for (const name of ["ct_tfa", "ct_tfa_eligible", "ct_tfa_income_eligible", "ct_tfa_need_standard", "ct_tfa_payment_standard", "temporary_family_assistance_standard_of_need"]) {
+      expect(outputOf(result, name)?.value, name).toBeNull();
+    }
+    expect(reason(result)).toEqual(["Axiom can't calculate cash assistance in Connecticut yet. The need standard is 55 percent of the poverty level, and Axiom's rules don't have that number. The State's cash assistance office can say whether a family qualifies and for how much."]);
   });
 
-  it("keeps a \"not eligible\" that holds whatever the number is", async () => {
-    for (const [program, facts, amount, failed] of [
-      ["us-ct-tanf", { family_assets: 6_001 }, "ct_tfa", "ct_tfa_eligible"],
-      ["us-ct-tanf", { family_failed_to_cooperate_with_child_support_enforcement: true }, "ct_tfa", "ct_tfa_eligible"],
-      ["us-ct-tanf", { total_gross_earnings: 8_000, ct_tfa_countable_income_at_application: 8_000 }, "ct_tfa", "ct_tfa_eligible"],
-      ["us-az-tanf", { ...AZ_PARENT, gross_countable_income: 40_000 }, "az_tanf", "az_tanf_prospectively_eligible"],
-      ["us-de-tanf", { household_has_minor_or_pregnant_member: false }, "de_tanf_annual_benefit", null],
-      ["us-de-tanf", { gross_income: 20_000, unearned_income: 20_000 }, "de_tanf_annual_benefit", null],
+  it("gives what doesn't rest on the number beside what does, and speaks only of the latter", async () => {
+    const leaving = await compute(CT, { family_leaving_assistance_at_sixty_month_limit: true }, "exit_interview_required");
+    expect(outputOf(leaving, "exit_interview_required")?.value).toBe("holds");
+    expect(leaving.not_calculated!.outputs).toContain("ct_tfa");
+    expect(leaving.not_calculated!.outputs).not.toContain("exit_interview_required");
+    const table = await compute(DE, { assistance_unit_member_count: 3, household_has_minor_or_pregnant_member: true }, "de_tanf_payment_standard");
+    expect([outputOf(table, "de_tanf_annual_benefit")?.value, outputOf(table, "de_tanf_payment_standard")?.value]).toEqual([null, 338]);
+    expect(table.not_calculated!.outputs).toEqual(["de_tanf_annual_benefit"]);
+    for (const [program, output, facts, value] of [
+      [CT, "exit_interview_required", { family_leaving_assistance_at_thirty_six_month_limit: true }, "holds"], [CT, "asset_eligibility", { family_assets: 6_001 }, "not_holds"],
+      [AZ, "cost_of_employment_deduction", { participant_is_in_needy_family: true, participant_is_employed: true }, 90],
     ] as const) {
-      const result = await run("compute", { program, period: "2026-01", facts });
-      expect(valueOf(result, amount), JSON.stringify(facts)).toBe(0);
-      if (failed) expect(valueOf(result, failed), JSON.stringify(facts)).toBe("not_holds");
+      const looked = await look(program, output, facts);
+      expect(looked.value, output).toBe(value);
+      expect(looked, output).not.toHaveProperty("not_calculated");
+      expect(reason(looked), output).toEqual([]);
     }
   });
 
-  it("keeps the lookups about one rule, and says that Delaware's table is from before October 2026", async () => {
-    const looked = (program: string, output: string, facts: Facts) => run("lookup_value", { program, output, period: "2026-10", facts });
-    expect(await looked("us-ct-tanf", "exit_interview_required", { family_leaving_assistance_at_thirty_six_month_limit: true })).toMatchObject({ value: "holds" });
-    expect(await looked("us-ct-tanf", "asset_eligibility", { family_assets: 6_001 })).toMatchObject({ value: "not_holds" });
-    expect(await looked("us-az-tanf", "cost_of_employment_deduction", { participant_is_in_needy_family: true, participant_is_employed: true })).toMatchObject({ value: 90 });
-    const table = await looked("us-de-tanf", "de_tanf_payment_standard", { assistance_unit_member_count: 3 });
-    expect(table).toMatchObject({ value: 338 });
-    expect(table.applied.disclosures.join("\n")).toContain("has the amounts through September 2026");
+  it("Arizona: no \"not eligible\", whatever is stated of the family, and the number that is missing by its name", async () => {
+    for (const facts of [{}, { ...PARENT, kinship_foster_care_child_only_case: true }, { ...PARENT, gross_countable_income: 3_595 }]) {
+      for (const output of ["az_tanf_prospectively_eligible", "az_tanf_eligible_no_pay"]) {
+        const looked = await look(AZ, output, facts);
+        expect([looked.value, looked.not_calculated?.missing_inputs], output).toEqual([null, [BASE_YEAR, CURRENT]]);
+        expect(reason(looked)[0]).toContain("The payment standard is a share of the 1992 poverty level. The income limit is a share of the current poverty level, and Axiom's rules don't have these numbers.");
+      }
+    }
+    const limit = await look(AZ, "ca_needy_family_income_limit", { ...PARENT, [BASE_YEAR]: 10_000 });
+    expect([limit.value, limit.not_calculated?.missing_inputs]).toEqual([null, [CURRENT]]);
+    expect(reason(limit)[0]).not.toContain("1992");
   });
 
-  it("Arizona: gives no $0 where the rules read an income test that isn't held as failed", async () => {
-    for (const flag of ["kinship_foster_care_child_only_case", "tribal_tanf_budgetary_unit_for_which_ca_needy_family_test_is_not_conducted"]) {
-      expect(await run("compute", { program: "us-az-tanf", period: "2026-01", facts: { ...AZ_PARENT, [flag]: true } }), flag).toMatchObject({ kind: MISSING_NUMBER });
+  it("Connecticut: its payment standard is missing too, but only for a family in subsidized housing", async () => {
+    const housing = "ct_tfa_subsidized_housing_attributed_income";
+    const poverty = { federal_poverty_level: 2_000 };
+    const looked = await look(CT, housing, { ...HOUSED, ...poverty });
+    expect([looked.value, looked.not_calculated?.missing_inputs]).toEqual([null, ["payment_standard_for_family"]]);
+    expect(reason(looked)[0]).toContain("In subsidized housing, 8 percent of the payment standard counts as income, and Axiom's rules don't have that number.");
+    expect(outputOf(await compute(CT, { ...HOUSED, ...poverty }), "ct_tfa")?.value).toBeNull();
+    expect((await look(CT, housing)).value).toBe(0);
+    expect((await look(CT, housing, { ...HOUSED, payment_standard_for_family: 1_000 })).value).toBe(80);
+    expect(outputOf(await compute(CT, { ...HOUSED, ...poverty, payment_standard_for_family: 803 }), "ct_tfa")?.value).toBeGreaterThan(0);
+  });
+
+  it("calculates once the number is stated, and only with an amount above 0", async () => {
+    for (const [program, facts, amount] of [
+      [AZ, { ...PARENT, [BASE_YEAR]: 10_000, [CURRENT]: 25_000 }, "az_tanf"], [CT, { ...EARNS_500, federal_poverty_level: 2_000 }, "ct_tfa"],
+      [DE, { assistance_unit_member_count: 3, household_has_minor_or_pregnant_member: true, applicable_tanf_standard_of_need: 1_500 }, "de_tanf_annual_benefit"],
+    ] as const) {
+      const result = await compute(program, facts);
+      expect(result, program).not.toHaveProperty("not_calculated");
+      expect(outputOf(result, amount)?.value, program).toBeGreaterThan(0);
+    }
+    for (const value of [true, false, 0, -5]) expect(outputOf(await compute(CT, { ...EARNS_500, federal_poverty_level: value }), "ct_tfa")?.value, String(value)).toBeNull();
+  });
+
+  it("Delaware: says that the payment standard is an old one wherever it stands, and only there", async () => {
+    const OLD = /^\$338 is Delaware's payment standard through September 2026\./;
+    const three = { assistance_unit_member_count: 3 };
+    const old = (result: Result) => result.applied.disclosures.filter((text) => /payment standard through September/.test(text));
+    for (const result of [await look(DE, "de_tanf_payment_standard", three), await compute(DE, three, "de_tanf_payment_standard")]) {
+      expect(old(result)).toHaveLength(1);
+      expect(old(result)[0]).toMatch(OLD);
+    }
+    for (const result of [await look(DE, "one_third_disregard_rate"), await compute(DE, { ...three, household_has_minor_or_pregnant_member: false }), await look(CT, "ct_tfa_payment_standard")]) {
+      expect(old(result)).toEqual([]);
     }
   });
 
-  it("reports a mistake in the call as before", async () => {
-    const result = await run("compute", { program: "us-ct-tanf", facts: { family_asets: 100 } });
-    expect(result).toHaveProperty("suggestions");
-    expect(result).not.toHaveProperty("kind", MISSING_NUMBER);
+  it("reports a mistake in the call, and gives other programs' results, as before", async () => {
+    expect(await compute(CT, { family_asets: 100 })).toHaveProperty("suggestions");
+    const tanf = await compute("us-ut-tanf", { household_size: 3 });
+    expect(tanf).not.toHaveProperty("not_calculated");
   });
 });
