@@ -70,7 +70,7 @@ const CASES: EvalCase[] = [
   },
   {
     name: "co-snap-zero-income",
-    prompt: "I'm 30, not disabled, and live alone in Colorado, and I have no income or savings at all. How much SNAP would I get?",
+    prompt: "I'm 30, single and not disabled, in Colorado, and I have no income or savings at all. How much SNAP would I get?",
     // Maximum-allotment case: engine and PolicyEngine both give $298/mo
     // (oracle-cases.json co-snap-single-max). Robust to defaults — at zero
     // income the shelter/utility facts can't change the answer.

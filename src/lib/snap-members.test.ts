@@ -6,8 +6,6 @@ import { getCatalog, getProgram } from "./catalog";
 import { EngineError, runCompiled } from "./engine";
 import type { Facts } from "./request-builder";
 import { BARRED_MEMBER_FACTS, householdSize, MEMBER_CANNOT_GET_SNAP, memberRules, readStrictly } from "./snap-members";
-import { buildSystemPrompt } from "./prompts";
-import { HOUSEHOLD_QUESTION } from "./snap-household";
 import { createTools } from "./tools";
 
 vi.mock("./engine", async (importOriginal) => ({
@@ -113,20 +111,14 @@ describe("a household in which somebody can't get SNAP", () => {
   });
 
   it("a household of unknown size is asked about it, and the corrected call goes through", async () => {
-    // Here the app has put its own question already, and the visitor's answer gave no number.
     vi.mocked(runCompiled).mockImplementation(mockRun((rule) => (rule === "snap_eligible" || /citizenship/.test(rule) ? "not_holds" : passing(rule))));
     const refugee = { member_is_refugee: true, member_is_us_citizen: false };
     for (const program of slugs) {
-      const inChat = createTools(undefined, [{ role: "user", text: "No savings, nobody is disabled. SNAP?" }, { role: "assistant", text: HOUSEHOLD_QUESTION }, { role: "user", text: "Us." }]);
+      const inChat = createTools(undefined, [{ role: "user", text: "No savings, nobody is disabled. SNAP?" }]);
       const call = async (facts: Facts) => (await inChat.compute.execute!({ program, facts }, context)) as Result;
-      expect(await call(refugee), program).toMatchObject({ kind: "members_missing", ask: HOUSEHOLD_QUESTION });
+      expect(await call(refugee), program).toMatchObject({ kind: "members_missing", ask: "How many people live in your household?" });
       expect(await call({ ...refugee, household_size: 1 }), program).toMatchObject({ primary_output: "snap_benefit" });
     }
-  });
-
-  it("the assistant asks who is in the household in the same words", () => {
-    expect(HOUSEHOLD_QUESTION.split(" ")).toHaveLength(90);
-    expect(buildSystemPrompt()).toContain(HOUSEHOLD_QUESTION);
   });
 
   it("a list shorter than the household is refused, and so is a student of unknown hours who lives alone", async () => {

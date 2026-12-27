@@ -2,6 +2,7 @@ import fc from "fast-check";
 import { describe, expect, it, vi } from "vitest";
 
 import { getProgram } from "./catalog";
+import { buildSystemPrompt } from "./prompts";
 import { runCompiled, type ExecutionRequest } from "./engine";
 import { buildRequest, type BuildOptions, type Facts } from "./request-builder";
 import { givenLines, takenAsGiven, type Given } from "./snap-given";
@@ -40,7 +41,7 @@ describe("what a SNAP result took as given", () => {
   it("names each fact with its value once it is sent", () => {
     for (const slug of slugs) {
       const full = line(slug, { [SAVINGS[slug]]: 1500, [EARNED[slug]]: 1800, household_shelter_costs_incurred: 900 }, [{ member_age: 40 }, { member_age: 70, [ELDERLY]: true }, { member_age: 8 }]);
-      for (const part of ["3 people", "$1,800 a month in earnings", "$900 a month in rent or mortgage", "$1,500 in savings", "1 person is 60 or over or disabled"]) {
+      for (const part of ["3 people", "$1,800 a month in earnings before taxes and deductions, $900 a month in rent or mortgage", "$1,500 in savings", "1 person is 60 or over or disabled"]) {
         expect(full, slug).toContain(part);
       }
       expect(full.slice(full.lastIndexOf(", no "))).not.toMatch(/earnings|rent|savings/);
@@ -52,6 +53,17 @@ describe("what a SNAP result took as given", () => {
       "you live in California, 1 person, $300 a month in other income, $200 a month in child care, $100 a month in child support paid, " +
       `$50 a month in medical costs, heating or cooling paid separately, ${PEOPLE}, no earnings, rent or mortgage or savings, the work rules are met`
     );
+  });
+
+  it("heating or cooling is one fact in each State, and the model is told that either is enough", () => {
+    const HEATING = { "us-ca-snap": "household_has_heating_and_cooling_costs_separate_from_rent_or_mortgage", "us-co-snap": "household_incurred_or_anticipated_heating_or_cooling_costs_separate_from_rent_or_mortgage", "us-ny-snap": "household_incurred_or_anticipated_heating_or_cooling_costs_separate_from_rent_or_mortgage" };
+    for (const slug of slugs) {
+      expect(line(slug, { [HEATING[slug]]: true }), slug).toContain(", heating or cooling paid separately, ");
+      expect(line(slug, { [HEATING[slug]]: false }), slug).toContain(", no heating or cooling paid separately, ");
+    }
+    const prompt = buildSystemPrompt();
+    expect(prompt).toContain("Heating or cooling: either one, paid separately from the rent or mortgage, makes the State's fact on heating and cooling costs true.");
+    expect(prompt).toContain("Earnings are those before taxes and other deductions; if the user gives only take-home pay, ask for the amount before them.");
   });
 
   it("says where in New York, and that somebody doesn't live in the State", () => {
@@ -134,7 +146,7 @@ describe("what a SNAP result took as given", () => {
       const text = takenAsGiven(given);
       const used = (slot: string) => Number(sentIn(request, slot)["household:1"]);
       const shown = (n: number) => `$${n.toLocaleString("en-US", Number.isInteger(n) ? {} : { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-      for (const [slot, some, none] of [[SAVINGS[slug], "in savings", "savings"], [EARNED[slug], "a month in earnings", "earnings"], ["household_shelter_costs_incurred", "a month in rent or mortgage", "rent or mortgage"]]) {
+      for (const [slot, some, none] of [[SAVINGS[slug], "in savings", "savings"], [EARNED[slug], "a month in earnings before taxes and deductions,", "earnings"], ["household_shelter_costs_incurred", "a month in rent or mortgage", "rent or mortgage"]]) {
         if (used(slot) === 0) expect(text.slice(text.lastIndexOf(", no "))).toContain(none);
         else expect(text).toContain(`${shown(used(slot))} ${some}`);
       }

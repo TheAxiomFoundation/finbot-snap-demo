@@ -11,7 +11,7 @@
 import type { CatalogOutput, CatalogProgram } from "./catalog";
 import { EngineError, readOutput, runCompiled } from "./engine";
 import { buildRequest, isMemberCountSlot, queryKey, type BuildOptions, type Facts, type MemberSpec } from "./request-builder";
-import { HOUSEHOLD_QUESTION, memberFacts, statedAge } from "./snap-household";
+import { memberFacts, statedAge } from "./snap-household";
 
 /** The member rules, as California, Colorado and New York name them, and the
  *  outcome of somebody who can get SNAP. The programs of the other States test
@@ -248,7 +248,7 @@ export async function memberRefusal(options: BuildOptions): Promise<MemberRefusa
   );
   if (!barred && (await everybodyPasses(options, size)) === true) return null;
   if (size === null) {
-    const ask = HOUSEHOLD_QUESTION;
+    const ask = "How many people live in your household?";
     return {
       error: `Axiom needs one more answer before it calculates SNAP. ${ask}`,
       kind: "members_missing",

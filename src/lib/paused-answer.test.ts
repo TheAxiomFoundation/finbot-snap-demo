@@ -18,7 +18,7 @@ import { isSnapSlug, PAUSED_PROGRAMS, pausedReply } from "./paused-programs";
 import * as prefetch from "./prefetch";
 import * as prompts from "./prompts";
 import { MEMBER_CANNOT_GET_SNAP } from "./snap-members";
-import { CITY_QUESTION, HOUSEHOLD_QUESTION, SNAP_QUESTION, STATE_QUESTION, type ChatTurn } from "./snap-household";
+import { CITY_QUESTION, SNAP_QUESTION, STATE_QUESTION, type ChatTurn } from "./snap-household";
 import { UNDETERMINED } from "./snap-undetermined";
 import { createTools } from "./tools";
 
@@ -83,18 +83,6 @@ describe("an answer in which a paused State's SNAP was refused", () => {
     ]) {
       for (const question of ["I'm in Georgia on SNAP. What's my federal income tax?", ASKED, "Hello"]) expect(await shown([text(answer), ...END], [question])).toBe(answer);
     }
-  });
-});
-
-describe("an answer in which a tool asked who lives there", () => {
-  it("holds the question, unless the assistant calls again with the number", async () => {
-    const asked = (question: string) => result("us-ny-snap", { error: question, kind: "household_facts_missing", program: "us-ny-snap" });
-    const four = "We're a family of four. How much SNAP in New York?";
-    expect(await shown([...asked(HOUSEHOLD_QUESTION), text("How many are you?"), ...END], [NY])).toBe(HOUSEHOLD_QUESTION);
-    expect(await shown([...asked(HOUSEHOLD_QUESTION), ...asked(QUESTION), text(""), ...END], [four])).toBe(QUESTION);
-    const calculated = result("us-ny-snap", { taken_as_given: { result: "$994", facts: "4 people" } });
-    expect(await shown([...asked(HOUSEHOLD_QUESTION), ...calculated, text("**SNAP: $994 a month.**"), ...END], [four]))
-      .toBe("**SNAP: $994 a month.**\n\nThis takes as given: 4 people. If one of these is wrong, tell me.");
   });
 });
 
