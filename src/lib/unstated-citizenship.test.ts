@@ -223,7 +223,8 @@ describe("text or a number in a true/false fact", () => {
       expect((result as { given: unknown[] }).given).toHaveLength(1);
     }
     expect(warn).toHaveBeenCalledTimes(2);
-    for (const [line] of warn.mock.calls) expect(line).toMatch(/^\[finbot:tool-error\] compute( us-\w\w-snap)? \w+$/);
+    // The kind of the question about citizenship isn't named.
+    for (const [line] of warn.mock.calls) expect(line).toMatch(/^\[finbot:tool-error\] compute( not_boolean_input)?$/);
     warn.mockRestore();
   });
 });
