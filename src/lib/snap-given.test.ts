@@ -41,7 +41,7 @@ describe("what a SNAP result took as given", () => {
   it("names each fact with its value once it is sent", () => {
     for (const slug of slugs) {
       const full = line(slug, { [SAVINGS[slug]]: 1500, [EARNED[slug]]: 1800, household_shelter_costs_incurred: 900 }, [{ member_age: 40 }, { member_age: 70, [ELDERLY]: true }, { member_age: 8 }]);
-      for (const part of ["3 people", "$1,800 a month in earnings before taxes and deductions, $900 a month in rent or mortgage", "$1,500 in savings", "1 person is 60 or over or disabled"]) {
+      for (const part of ["3 people", "$1,800 a month in earnings, before personal taxes and payroll deductions, $900 a month in rent or mortgage", "$1,500 in savings", "1 person is 60 or over or disabled"]) {
         expect(full, slug).toContain(part);
       }
       expect(full.slice(full.lastIndexOf(", no "))).not.toMatch(/earnings|rent|savings/);
@@ -63,7 +63,7 @@ describe("what a SNAP result took as given", () => {
     }
     const prompt = buildSystemPrompt();
     expect(prompt).toContain("Heating or cooling: either one, paid separately from the rent or mortgage, makes the State's fact on heating and cooling costs true.");
-    expect(prompt).toContain("Earnings are those before taxes and other deductions; if the user gives only take-home pay, ask for the amount before them.");
+    expect(prompt).toContain("Earnings from a job are those before taxes and payroll deductions; if the user gives only take-home pay, ask for the amount before them. Earnings from self-employment are what's left after the costs of the business, before personal taxes.");
   });
 
   it("says where in New York, and that somebody doesn't live in the State", () => {
@@ -146,7 +146,7 @@ describe("what a SNAP result took as given", () => {
       const text = takenAsGiven(given);
       const used = (slot: string) => Number(sentIn(request, slot)["household:1"]);
       const shown = (n: number) => `$${n.toLocaleString("en-US", Number.isInteger(n) ? {} : { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-      for (const [slot, some, none] of [[SAVINGS[slug], "in savings", "savings"], [EARNED[slug], "a month in earnings before taxes and deductions,", "earnings"], ["household_shelter_costs_incurred", "a month in rent or mortgage", "rent or mortgage"]]) {
+      for (const [slot, some, none] of [[SAVINGS[slug], "in savings", "savings"], [EARNED[slug], "a month in earnings, before personal taxes and payroll deductions,", "earnings"], ["household_shelter_costs_incurred", "a month in rent or mortgage", "rent or mortgage"]]) {
         if (used(slot) === 0) expect(text.slice(text.lastIndexOf(", no "))).toContain(none);
         else expect(text).toContain(`${shown(used(slot))} ${some}`);
       }
