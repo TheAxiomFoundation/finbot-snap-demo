@@ -117,7 +117,7 @@ export const CATALOG_OVERLAY: Record<string, ProgramOverlay> = {
     // exclusively to the other country's social security system. The program
     // has no input for that.
     notes: [
-      "Axiom doesn't apply the wage limit on Social Security tax yet ($184,500 from each employer in 2026). Count wages only up to that limit, or the amount comes out too high.",
+      "Axiom doesn't apply the wage limit on Social Security tax yet. Count wages from each employer only up to the annual limit for the year you run. In 2026 that limit is $184,500.",
       "Axiom doesn't check whether an agreement with another country covers your job. If your pay is under that country's social security system instead of the US one, this tax may not be due.",
     ],
   },

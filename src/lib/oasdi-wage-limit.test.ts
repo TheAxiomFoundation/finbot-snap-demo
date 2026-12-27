@@ -4,7 +4,7 @@ import { getProgram } from "./catalog";
 import { describeProgramPayload } from "./describe";
 import { buildRequest } from "./request-builder";
 
-const NOTE = "Count wages only up to that limit";
+const NOTE = "Count wages from each employer only up to the annual limit for the year you run. In 2026 that limit is $184,500.";
 
 describe("Social Security wage limit", () => {
   const program = getProgram("us-oasdi-wage-tax")!;
