@@ -46,7 +46,8 @@ export function SessionNotice({
             time on the page and outbound links. PostHog measures page use and records sessions,
             with the conversation, draft messages and chat errors masked; console recording is
             disabled. Prefilled question text is removed from the page URL before analytics starts.
-            Initial link URLs can appear in hosting logs.
+            If you open a link that already contains a question, its address can appear in our hosting
+            company&rsquo;s logs.
           </p>
           <p>
             For adults, or with a parent&rsquo;s or guardian&rsquo;s permission. Spot a wrong answer?{" "}
