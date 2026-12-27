@@ -57,6 +57,10 @@ const OPEN: Array<[Facts, string, Facts, "holds" | "not_holds"]> = [
   [{ member_age: 14, ...IMMIGRANT, member_is_under_age_eighteen: false }, "children with a green card", { member_is_under_age_eighteen: true }, "holds"],
   ...[UNFIT, "member_receives_blindness_or_disability_benefits", FLAG].map((ill): (typeof OPEN)[number] => [{ member_age: 40, [ill]: true, [MONTHS]: 5 }, "people who are disabled or too ill to work", { [CERTIFIED]: true }, "holds"]),
   ...HOURS.map((hours): (typeof OPEN)[number] => [{ member_age: 40, [hours]: 25, [MONTHS]: 5 }, "adults who work 20 hours a week", { member_abawd_weekly_work_hours: 20 }, "holds"]),
+  [{ member_age: 40, [HOURS[0]]: 24, member_abawd_monthly_work_hours: "", [MONTHS]: 5 }, "adults who work 20 hours a week", { member_abawd_weekly_work_hours: 20 }, "holds"],
+  // No age at all, or a blank one beside another name for it.
+  [{ [MONTHS]: 3 }, "the three months that adults without enough work can get", { [MONTHS]: 4, member_age: 18 }, "not_holds"],
+  [{ member_age: "", student_age: 36, [MONTHS]: 3 }, "the three months that adults without enough work can get", { [MONTHS]: 4, member_age: 36 }, "not_holds"],
   ...([{ member_age: 40 }, { student_age: 40 }, { member_age: 62, [FLAG]: true }] as Facts[]).map((person): (typeof OPEN)[number] => [{ ...person, [MONTHS]: 3 }, "the three months that adults without enough work can get", { [MONTHS]: 4 }, "not_holds"]),
 ];
 const notEligible = mockRun((rule) => (rule === "snap_eligible" ? "not_holds" : passing(rule)));
@@ -150,6 +154,15 @@ describe("Colorado SNAP without a $0 or \"not eligible\"", () => {
     for (const person of settled) expect(await engineCalls(person), JSON.stringify(person)).toBe(before);
   }, 60_000);
 
+  it("gives no answer where a person's case is open and the comparison fails", async () => {
+    vi.mocked(runCompiled).mockImplementation(async (slug, request) => {
+      if (request.queries.some((q) => q.outputs.some((o) => o.endsWith("#snap_eligible")))) throw new EngineError("axiom-engine 500");
+      return mockRun()(slug, request);
+    });
+    expect(await lookup("snap_net_income", "us-ca-snap", {}, [{ member_age: 10, ...IMMIGRANT }])).toMatchObject({ kind: "snap_not_determined" });
+    expect(await lookup("snap_net_income", "us-ca-snap", {}, [{ member_age: 40 }])).toMatchObject({ name: "snap_net_income" });
+  });
+
   it("the model is told to say no more than that", () => {
     const prompt = buildSystemPrompt();
     expect(prompt).toContain("kind: snap_not_determined");
@@ -189,7 +202,8 @@ describe.skipIf(!engineAvailable())("on the real engine", () => {
       }
       const months = { member_age: 40, [MONTHS]: 3 };
       for (const [person, benefit] of [
-        [{ member_age: 40, [MONTHS]: 2 }, 298], [{ ...months, member_is_pregnant: true }, 298], [{ ...months, member_abawd_weekly_work_hours: 20, member_abawd_monthly_work_hours: 80 }, 298], [{ ...months, [UNFIT]: true }, 298], [{ ...months, [FLAG]: true }, 298], [{ ...months, [HOURS[0]]: 25 }, 298], [{ ...months, [HOURS[1]]: 20 }, 298], [{ member_age: 40, [HOURS[0]]: 19, [MONTHS]: 5 }, 0], [{ member_age: 40, [UNFIT]: true, [CERTIFIED]: true, [MONTHS]: 5 }, 298],
+        [{ member_age: 40, [MONTHS]: 2 }, 298], [{ ...months, member_is_pregnant: true }, 298], [{ ...months, member_abawd_weekly_work_hours: 20, member_abawd_monthly_work_hours: 80 }, 298], [{ ...months, [UNFIT]: true }, 298], [{ ...months, [FLAG]: true }, 298], [{ ...months, [HOURS[0]]: 25 }, 298], [{ ...months, [HOURS[1]]: 20 }, 298], [{ ...months, [HOURS[0]]: 24, member_abawd_monthly_work_hours: "" }, 298], [{ ...months, [HOURS[0]]: 24, member_abawd_weekly_work_hours: false }, 298],
+        [{ [MONTHS]: 3, [FLAG]: true }, 298], [{ [MONTHS]: 3, member_is_pregnant: true }, 298], [{ member_age: 40, [HOURS[0]]: 19, [MONTHS]: 5 }, 0], [{ member_age: 40, [UNFIT]: true, [CERTIFIED]: true, [MONTHS]: 5 }, 298],
         [{ member_age: 40, [MONTHS]: 5 }, 0], [{ member_age: 30, ...IMMIGRANT }, 0],
         ...NO_WAIT.flatMap((status) => [[{ member_age: 30, member_is_us_citizen: false, [status]: true }, 0], [{ member_age: 30, ...IMMIGRANT, [status]: true, qualified_alien_five_year_status_period_met: true }, 298]]),
         [{ member_age: 30, ...IMMIGRANT, member_is_amerasian_immigrant: true }, 298], [{ member_age: 30, ...IMMIGRANT, member_is_cuban_or_haitian_entrant: true }, 298], [{ member_age: 10, member_is_us_citizen: false }, 0],
@@ -202,9 +216,13 @@ describe.skipIf(!engineAvailable())("on the real engine", () => {
   it("keeps the rules' answer beside a name that the assistant isn't shown, and a looked-up rule that is settled", async () => {
     const months = { member_age: 40, [MONTHS]: 3 };
     for (const [person, benefit] of [
-      [{ ...months, individual_is_pregnant: true }, 298], [{ ...months, person_has_disability: true }, 298], [{ ...IMMIGRANT, household_member_age_years: 40, student_age: false }, 0], [{ ...IMMIGRANT, student_age: false }, 0],
+      [{ ...months, individual_is_pregnant: true }, 298], [{ ...months, person_has_disability: true }, 298], [{ ...IMMIGRANT, household_member_age_years: 40, student_age: false }, 0], [{ ...IMMIGRANT, student_age: false }, 0], [{ ...IMMIGRANT, household_member_age_years: 36, student_age: " " }, 0],
     ] as Array<[Facts, number]>) expect(numericOutput((await compute(COLORADO, { household_size: 1, ...person })) as unknown as ShapedResult, "snap_benefit"), JSON.stringify(person)).toBe(benefit);
     expect(await compute(COLORADO, { application_date: "2026-10-05" }, [{ member_age: 40, ...IMMIGRANT, member_is_refugee: true }])).toMatchObject({ kind: "snap_not_determined" });
+    // Such a name settles nothing on immigration.
+    for (const person of [{ member_age: 16, ...IMMIGRANT, abawd_snap_benefit_months_in_36_month_period: 0 }, { person_age: 34, ...IMMIGRANT, member_is_asylee: true }] as Facts[]) {
+      expect(await compute(COLORADO, {}, [person]), JSON.stringify(person)).toMatchObject({ kind: "snap_not_determined" });
+    }
     for (const slug of ["us-ca-snap", "us-ny-snap", COLORADO]) {
       expect(await lookup("snap_member_citizenship_or_alien_status_eligible", slug, {}, [months]), slug).toMatchObject({ value: "holds" });
       const refugee = await lookup("snap_member_citizenship_or_alien_status_eligible", slug, { [slug === COLORADO ? EARNED : "snap_gross_monthly_earned_income"]: 5000 }, [{ member_age: 40, ...IMMIGRANT, member_is_refugee: true }]);

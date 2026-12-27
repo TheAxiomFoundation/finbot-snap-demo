@@ -24,8 +24,9 @@ const GREEN_CARD = "member_is_lawful_permanent_resident";
 const NO_WAIT = ["member_is_refugee", "member_is_asylee", "member_has_deportation_or_removal_withheld"];
 const UNDER_18 = "member_is_under_age_eighteen";
 const CERTIFIED_UNFIT = "member_medically_certified_physically_or_mentally_unfit_for_employment";
-/** The stated age. "student_age: false" says no age. */
-const ageOf = (facts: Facts) => statedAge(Object.fromEntries(Object.entries(facts).filter(([, value]) => typeof value !== "boolean")));
+/** Whether a fact says a number. A blank one doesn't, and neither does "student_age: false". */
+const isNumber = (value: unknown) => typeof value !== "boolean" && String(value ?? "").trim() !== "" && Number.isFinite(Number(value));
+const ageOf = (facts: Facts) => statedAge(Object.fromEntries(Object.entries(facts).filter(([, value]) => isNumber(value))));
 /** "60 or over or disabled" means disabled for somebody whose stated age is under 60. */
 const tooIll = (facts: Facts) =>
   facts.member_physically_or_mentally_unfit_for_employment === true || facts.member_receives_blindness_or_disability_benefits === true ||
@@ -35,8 +36,9 @@ const WORK_HOURS = ["member_weekly_work_hours", "student_paid_employment_hours_p
 const ABAWD_HOURS = ["member_abawd_weekly_work_hours", "member_abawd_monthly_work_hours"];
 
 /** What a person's facts can say, and the facts that the rules would need beside
- *  them. If those change the answer, the answer is open. */
-const OPEN_CASES: ReadonlyArray<{ about: string; when: (facts: Facts) => boolean; add: Facts }> = [
+ *  them. If those change the answer, the answer is open. `work` marks the cases
+ *  on the work rule. */
+const OPEN_CASES: ReadonlyArray<{ about: string; work?: true; when: (facts: Facts) => boolean; add: Facts }> = [
   {
     // No five-year wait, also after the green card (8 U.S.C. 1612(a)(2)(A), 1613(b)(1);
     // 7 CFR 273.4(a)(6)(ii)(B)-(D) and (iv)). The rules ask for it in two facts of their own.
@@ -53,18 +55,21 @@ const OPEN_CASES: ReadonlyArray<{ about: string; when: (facts: Facts) => boolean
   {
     // A disability benefit or an obvious illness needs no doctor's paper (7 CFR 273.24(c)(2)).
     about: "people who are disabled or too ill to work",
+    work: true,
     when: (facts) => monthsUsed(facts) >= 3 && tooIll(facts) && facts[CERTIFIED_UNFIT] !== true,
     add: { [CERTIFIED_UNFIT]: true },
   },
   {
     // Twenty hours of work a week are enough (7 CFR 273.24(a)(1)(i)). The rules read them only under names of their own.
     about: "adults who work 20 hours a week",
-    when: (facts) => monthsUsed(facts) >= 3 && WORK_HOURS.some((name) => Number(facts[name] ?? 0) >= 20) && ABAWD_HOURS.every((name) => facts[name] === undefined),
+    work: true,
+    when: (facts) => monthsUsed(facts) >= 3 && WORK_HOURS.some((name) => Number(facts[name] ?? 0) >= 20) && !ABAWD_HOURS.some((name) => isNumber(facts[name])),
     add: { [ABAWD_HOURS[0]]: 20 },
   },
   {
     // Three months are the limit (7 CFR 273.24(b)). The rules refuse only more than three.
     about: "the three months that adults without enough work can get",
+    work: true,
     when: (facts) => monthsUsed(facts) >= 3 && Number(facts[MONTHS_USED] ?? 0) <= 3,
     add: { [MONTHS_USED]: 4 },
   },
@@ -102,19 +107,24 @@ async function openPerson(options: BuildOptions): Promise<UndeterminedSnap | nul
   const { program, facts, members } = options;
   if (program.program_id !== "snap" || householdSize(options) !== 1) return null;
   const [person] = memberFacts({ facts, members });
-  // A fact about the person under a name that the assistant isn't shown may settle the case: the rules' answer stays.
+  // A fact about the person under a name that the assistant isn't shown, such as a pregnancy, may
+  // settle a case on work: the rules' answer stays. It settles no question on immigration.
   const hidden = new Set((program.inputs[program.member_entity ?? ""] ?? []).filter((slot) => slot.aux).map((slot) => slot.name));
-  if (Object.keys(person).some((name) => person[name] !== false && hidden.has(name))) return null;
-  const cases = OPEN_CASES.filter(({ when }) => when(person));
+  const settled = Object.keys(person).some((name) => person[name] !== false && hidden.has(name));
+  const cases = OPEN_CASES.filter(({ when, work }) => when(person) && !(work && settled));
   if (cases.length === 0) return null;
-  // The work rule reads one of the names for an age.
-  const added = Object.assign({}, person.member_age === undefined && ageOf(person) !== null && { member_age: ageOf(person) }, ...cases.map(({ add }) => add)) as Facts;
+  const added = Object.assign({}, ...cases.map(({ add }) => add)) as Facts;
+  // The work rule reads one of the names for an age, and an unknown age as a child's.
+  const adult = added[MONTHS_USED] !== undefined && person[UNDER_18] !== true && person.snap_member_is_elderly_or_disabled !== true;
+  const age = ageOf(person) ?? (adult ? 18 : null);
+  if (!isNumber(person.member_age) && age !== null) added.member_age = age;
   const turned = { ...options, members: [{ ...members?.[0], facts: { ...members?.[0]?.facts, ...added } }] };
   // Not the amount: in a first month it can be missing for another reason.
   // A looked-up rule about the person is compared itself: citizenship stays settled whatever the months say.
   const asked = program.outputs.find((o) => o.name === options.outputsOverride?.[0] && o.entity === program.member_entity && o.semantics === "judgment")?.name;
   const [now, then] = await Promise.all([outcome(options, asked), outcome(turned, asked)]);
-  if (now?.eligible === then?.eligible) return null;
+  // Two calculations without an answer don't agree on one.
+  if (now && now.eligible === then?.eligible) return null;
   return {
     error: openCase(cases.map(({ about }) => about)),
     kind: "snap_not_determined",
