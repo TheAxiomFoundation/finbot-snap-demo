@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { inspect } from "node:util";
 import { runInNewContext } from "node:vm";
 import * as ai from "ai";
 import { convertArrayToReadableStream, MockLanguageModelV1 } from "ai/test";
@@ -8,10 +9,13 @@ import posthog from "posthog-js";
 import ts from "typescript";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { EngineError, runCompiled } from "./engine";
 import * as grounding from "./grounding";
 import * as pausedAnswer from "./paused-answer";
+import * as serverLog from "./server-log";
 import { tools } from "./tools";
 
+vi.mock("./engine", async (importOriginal) => ({ ...(await importOriginal<typeof import("./engine")>()), runCompiled: vi.fn() }));
 vi.mock("posthog-js", () => ({ default: { init: vi.fn() } }));
 
 const recordingConsole = () => ({
@@ -38,6 +42,10 @@ function loadSource<T>(file: string, modules: Record<string, unknown>, console: 
   }, { filename });
   return exports as T;
 }
+
+/** Console calls as the console would print them, in full: an error object
+ *  shows everything it carries. */
+const printed = (calls: unknown[]) => inspect(calls, { depth: null, maxArrayLength: null, maxStringLength: null });
 
 function chatErrorHandler(console: ReturnType<typeof recordingConsole>) {
   let options: { onError?: (error: Error) => void } | undefined;
@@ -111,6 +119,7 @@ describe("conversation privacy", () => {
       "@/lib/tools": { tools, createTools: () => tools },
       "@/lib/grounding": grounding,
       "@/lib/paused-answer": pausedAnswer,
+      "@/lib/server-log": serverLog,
     }, serverConsole);
     const response = await POST(new Request("http://localhost/api/chat", {
       method: "POST", body: JSON.stringify({ messages: [{ role: "user", content: "Compute my estimate." }] }),
@@ -122,12 +131,83 @@ describe("conversation privacy", () => {
     expect(message).toContain("AI_InvalidToolArgumentsError");
     expect(message).toContain(JSON.stringify(facts));
     expect(repair).toHaveBeenCalledOnce();
-    // The notice already discloses server failure logs; keep that behavior.
-    expect(serverConsole.warn.mock.calls.flat().join(" ")).toContain(JSON.stringify(facts));
+    expect(serverConsole.warn.mock.calls).toContainEqual(["[finbot:tool-repair] compute: AI_InvalidToolArgumentsError"]);
+    expect(serverConsole.error.mock.calls).toEqual([
+      ["[finbot:tool-repair] compute repair failed:", "Error"], ["[finbot] streamText error:", "AI_InvalidToolArgumentsError"],
+    ]);
+    expect(printed(Object.values(serverConsole).flatMap((method) => method.mock.calls))).not.toContain("1373");
 
     const clientConsole = recordingConsole();
     chatErrorHandler(clientConsole)(new Error(message));
     for (const method of Object.values(clientConsole)) expect(method).not.toHaveBeenCalled();
+  });
+
+  it("keeps the chat out of the server log when the model's provider fails, or a figure has no source", async () => {
+    // The error carries the whole request, and its text may quote it.
+    const failure = new ai.APICallError({
+      message: "Invalid input: I earn $1,373", url: "https://example.com", statusCode: 400, isRetryable: false,
+      requestBodyValues: { messages: [{ role: "user", content: "I earn $1,373" }] }, responseBody: "I earn $1,373",
+    });
+    expect(printed([failure])).toContain("requestBodyValues");
+    const post = async (file: string, model: MockLanguageModelV1) => {
+      const serverConsole = recordingConsole();
+      const { POST } = loadSource<{ POST: (request: Request) => Promise<Response> }>(file, {
+        ai, "@/lib/model": { FINBOT_MODEL_NAME: "offline-test", finbotModel: () => model }, "@/lib/copy": {},
+        "@/lib/prefetch": { prefetchSection: () => null }, "@/lib/prompts": { buildSystemPrompt: () => "offline test" },
+        "@/lib/rate-limit": { enforceRateLimit: () => null }, "@/lib/tools": { createTools: () => tools },
+        "@/lib/grounding": grounding, "@/lib/paused-answer": pausedAnswer, "@/lib/server-log": serverLog,
+      }, serverConsole);
+      const response = await POST(new Request("http://localhost/api", {
+        method: "POST", body: JSON.stringify({ messages: [{ role: "user", content: "I earn $1,373 a month." }] }),
+      }));
+      await response.text();
+      expect(printed(Object.values(serverConsole).flatMap((method) => method.mock.calls))).not.toMatch(/1,?373|16,?476|earn/);
+      return serverConsole;
+    };
+    const failing = new MockLanguageModelV1({ doStream: async () => { throw failure; }, doGenerate: async () => { throw failure; } });
+    expect((await post("app/api/chat/route.ts", failing)).error.mock.calls).toEqual([["[finbot] streamText error:", "AI_APICallError 400"]]);
+    expect((await post("app/api/raw/route.ts", failing)).error.mock.calls).toEqual([["[finbot] /api/raw failed:", "AI_APICallError 400"]]);
+    const answered = new MockLanguageModelV1({
+      doStream: async () => ({
+        stream: convertArrayToReadableStream([
+          { type: "text-delta", textDelta: "That is $16,476 a year." },
+          { type: "finish", finishReason: "stop", usage: { promptTokens: 1, completionTokens: 1 } },
+        ]),
+        rawCall: { rawPrompt: null, rawSettings: {} },
+      }),
+    });
+    expect((await post("app/api/chat/route.ts", answered)).warn.mock.calls).toEqual([["[finbot:grounding] ungrounded figures: 1"]]);
+  });
+
+  it("keeps a household's facts out of the server log when a tool refuses or the engine fails", async () => {
+    const methods = (["log", "warn", "error"] as const).map((method) => vi.spyOn(console, method).mockImplementation(() => {}));
+    const run = async (name: "compute" | "lookup_value", args: object) =>
+      expect(await (tools[name].execute as unknown as (args: object, options: object) => Promise<object>)(args, { toolCallId: "t", messages: [] })).toHaveProperty("error");
+    const facts = { taxable_income: 1373 };
+    for (const message of ["no arm matches 1373", "parameter `x` has no value for key `1373` at 2026-01-01", "missing input `x` for entity `1373`"]) {
+      vi.mocked(runCompiled).mockRejectedValue(new EngineError(message));
+      await run("compute", { program: "us-fiit", facts });
+      await run("lookup_value", { program: "us-fiit", facts, output: "regular_tax_before_credits" });
+    }
+    await run("compute", { program: "us-fiit", facts: { ...facts, no_such_input: "1373" } });
+    await run("lookup_value", { program: "us-fiit", facts, output: "1373" });
+    await run("compute", { program: "1373", facts });
+    await run("compute", { program: "us-ny-snap", members: [{ facts: { member_is_refugee: "1373" } }] });
+    await run("compute", { program: "us-ny-snap", members: [{ facts: { member_age: 67 } }] });
+    // A line on time and length for each tool stays, without its inputs.
+    const lines = methods.flatMap((method) => method.mock.calls).filter(([line]) => !/^\[finbot:timing\] tool \w+ \d+ms \d+B$/.test(line));
+    methods.forEach((method) => method.mockRestore());
+    expect(lines).toContainEqual(["[finbot] compute failed:", "engine_error", "program:", "us-fiit"]);
+    expect(lines).toContainEqual(["[finbot] lookup_value failed:", "engine_error", "program:", "us-fiit"]);
+    expect(lines).toContainEqual(["[finbot:tool-error] compute us-fiit no_parameter_value"]);
+    expect(lines).toContainEqual(["[finbot:tool-error] compute us-ny-snap age_contradicts_answer"]);
+    expect(printed(lines)).not.toMatch(/1373|67/);
+  });
+
+  it("logs the last failure after several tries, and nothing of an unknown one", () => {
+    const last = Object.assign(new Error("I earn $1,373"), { name: "AI_APICallError", statusCode: 503 });
+    expect(serverLog.forLog(Object.assign(new Error("Last error: I earn $1,373"), { name: "AI_RetryError", lastError: last }))).toBe("AI_RetryError AI_APICallError 503");
+    for (const unknown of ["I earn $1,373", { message: "I earn $1,373" }, null, undefined]) expect(serverLog.forLog(unknown)).toBe("error");
   });
 
   it("never writes error facts to any client console method, for arbitrary household values", () => {

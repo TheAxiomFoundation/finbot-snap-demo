@@ -12,6 +12,7 @@ import { RAW_SYSTEM } from "@/lib/copy";
 import { finbotModel, REASONING_EFFORT } from "@/lib/model";
 import { chatTurns, pausedComparison } from "@/lib/paused-answer";
 import { enforceRateLimit } from "@/lib/rate-limit";
+import { forLog } from "@/lib/server-log";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -36,7 +37,7 @@ export async function POST(req: Request) {
     });
     return Response.json({ text: r.text });
   } catch (err) {
-    console.error("[finbot] /api/raw failed:", err);
+    console.error("[finbot] /api/raw failed:", forLog(err));
     return Response.json(
       { error: err instanceof Error ? err.message : String(err) },
       { status: 500 }

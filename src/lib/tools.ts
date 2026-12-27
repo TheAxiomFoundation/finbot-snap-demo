@@ -35,11 +35,11 @@ import {
   memberCountSlotNames,
   nearestNames,
   resolveOutput,
-  shownValue,
   type BuildOptions,
   type RuleProvenance,
   type Stamps,
 } from "./request-builder";
+import { forLog } from "./server-log";
 import { resultOf, takenAsGiven, type Given } from "./snap-given";
 import { ageContradiction, questionBefore, SNAP_TABLE_VALUES, type ChatTurn, type HouseholdQuestion } from "./snap-household";
 import { memberRefusal, memberRules, type MemberRefusal } from "./snap-members";
@@ -276,8 +276,8 @@ function timed<A, R>(name: string, execute: (args: A) => Promise<R>): (args: A) 
     const bytes = JSON.stringify(result)?.length ?? 0;
     console.log(`[finbot:timing] tool ${name} ${ms}ms ${bytes}B`);
     if (isErr(result)) {
-      const shownArgs = JSON.stringify(args, (_, v) => (typeof v === "string" && v.length > 80 ? shownValue(v) : v));
-      console.warn(`[finbot:tool-error] ${name} args=${shownArgs} result=${JSON.stringify(result)}`);
+      const { program, kind } = result as { program?: string; kind?: string };
+      console.warn(`[finbot:tool-error] ${[name, program, kind].filter(Boolean).join(" ")}`);
     }
     if (result && typeof result === "object" && !Array.isArray(result)) {
       return { ...(result as object), _ms: ms } as R;
@@ -444,7 +444,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           try {
             return asToolError(err, program, period);
           } catch {
-            console.error("[finbot] compute failed:", err, "program:", slug, "facts:", facts);
+            console.error("[finbot] compute failed:", forLog(err), "program:", program.slug);
             return engineFailure(err);
           }
         }
@@ -526,7 +526,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           try {
             return asToolError(err, program, period);
           } catch {
-            console.error("[finbot] lookup_value failed:", err, "program:", slug, "output:", output);
+            console.error("[finbot] lookup_value failed:", forLog(err), "program:", program.slug);
             return engineFailure(err);
           }
         }
@@ -545,7 +545,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
         try {
           return await fetchCitation(legal_id);
         } catch (err) {
-          console.error("[finbot] fetch_citation failed:", err);
+          console.error("[finbot] fetch_citation failed:", forLog(err));
           throw err;
         }
       }),

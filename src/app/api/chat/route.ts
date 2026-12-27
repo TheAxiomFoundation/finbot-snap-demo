@@ -6,6 +6,7 @@ import { answerStream, chatTurns, withoutPausedResults } from "@/lib/paused-answ
 import { prefetchSection } from "@/lib/prefetch";
 import { buildSystemPrompt } from "@/lib/prompts";
 import { enforceRateLimit } from "@/lib/rate-limit";
+import { forLog } from "@/lib/server-log";
 import { createTools } from "@/lib/tools";
 
 export const runtime = "nodejs"; // we need child_process to spawn axiom-rules-engine
@@ -103,7 +104,7 @@ export async function POST(req: Request) {
         // instead of a ToolCallRepairError.
         experimental_repairToolCall: async ({ toolCall, parameterSchema, error }) => {
           if (NoSuchToolError.isInstance(error)) return null;
-          console.warn(`[finbot:tool-repair] ${toolCall.toolName}: ${error.message}`);
+          console.warn(`[finbot:tool-repair] ${toolCall.toolName}: ${forLog(error)}`);
           try {
             const { object: repairedArgs } = await generateObject({
               model: finbotModel(),
@@ -125,12 +126,12 @@ export async function POST(req: Request) {
             console.log(`[finbot:tool-repair] ${toolCall.toolName} repaired`);
             return { ...toolCall, args: JSON.stringify(repairedArgs) };
           } catch (repairError) {
-            console.error(`[finbot:tool-repair] ${toolCall.toolName} repair failed:`, repairError);
+            console.error(`[finbot:tool-repair] ${toolCall.toolName} repair failed:`, forLog(repairError));
             return null;
           }
         },
         onError({ error }) {
-          console.error("[finbot] streamText error:", error);
+          console.error("[finbot] streamText error:", forLog(error));
         },
         onStepFinish(step) {
           const now = Date.now();
@@ -151,7 +152,7 @@ export async function POST(req: Request) {
           const toolResults = steps.flatMap((step) => step.toolResults.map((r) => r.result));
           const { invented, grounded } = checkGrounding(text, toolResults, userText);
           if (!grounded) {
-            console.warn(`[finbot:grounding] ungrounded figures: ${invented.map((n) => `$${n}`).join(", ")}`);
+            console.warn(`[finbot:grounding] ungrounded figures: ${invented.length}`);
           }
           dataStream.writeMessageAnnotation({
             type: "grounding",
