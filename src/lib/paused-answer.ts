@@ -5,8 +5,9 @@
  * - A refusal is the server's to state: the paused State's reply, or the
  *   tools' question, stands in the answer whatever the model writes.
  * - Under every SNAP result it prints what the calculation took as given
- *   (snap-given.ts). For a household that has just applied it says before that
- *   that the part of the first month can't be calculated yet, and whom to ask.
+ *   (snap-given.ts). Before that it says that the part of the first month
+ *   can't be calculated yet, and whom to ask: when a tool withheld it, and once
+ *   in a chat that speaks of an application.
  * - In an answer in which a tool refused a paused State's SNAP, a line with a
  *   SNAP word and a dollar amount is taken out. No other answer's text is
  *   changed.
@@ -19,15 +20,17 @@
 import type { StreamTextTransform, TextStreamPart, ToolSet } from "ai";
 
 import { getProgram } from "./catalog";
-import { FIRST_MONTH_REASON, firstMonthOpen } from "./missing-number";
+import { FIRST_MONTH_OFFICE, FIRST_MONTH_REASON, firstMonthOpen, FULL_MONTH_ONLY } from "./missing-number";
 import { isPaused, isSnapSlug, PAUSED_PROGRAMS, pausedReply, pausedSnapOf } from "./paused-programs";
-import { givenLines, isFullMonth, type Given } from "./snap-given";
+import { givenLines, type Given } from "./snap-given";
 import { SNAP_TABLE_VALUES, type ChatTurn } from "./snap-household";
 import { STATE_NAMES } from "./state-names";
 
 const SNAP = /\b(snap|food[- ]?stamps?|food (assistance|benefits?)|nutrition assistance|calfresh|ebt)\b/i;
 /** Cash assistance, also by the names of the States' programs. */
-const CASH = /\b(tanf|tca|atap|tfa|fep|calworks|colorado works|cash (assistance|aid)|temporary family assistance|welfare)\b/i;
+const CASH = /\b(tanf|tca|atap|tfa|fep|calworks|cash (assistance|aid)|temporary family assistance|welfare)\b/i;
+/** Colorado's program, and not how something in Colorado works. */
+const COLORADO_WORKS = /\b[Cc]olorado Works\b/;
 /** The visitor speaks of an application, or of its first month. Too many are
  *  better than too few: what the app then says is true for everybody. */
 const APPLIED = new RegExp([
@@ -38,6 +41,9 @@ const APPLIED = new RegExp([
   "\\bappli(cation|cant)s?\\b",
   "\\bfirst[- ]month\\b(?!.s rent)",
 ].join("|"), "i");
+/** A result for a first month: by its name, or by the facts it took as given. */
+const FIRST_MONTH_RESULT = /(initial|first)_month|prorat/;
+const FIRST_MONTH_FACT = /initial (application )?month: yes/;
 const DOLLARS = /\$\s?\d|\b\d[\d,.]*\s?(dollars|usd|bucks)\b/i;
 
 /** One tool call with its result, from the history or the running answer. */
@@ -170,18 +176,17 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
     /** Programs with a SNAP result in this chat, and in this answer. */
     const calculated = new Set(history.flatMap((outcome) => snapResultFor(outcome) ?? []));
     const given: Given[] = [];
-    /** Whether this answer needs the sentence on the first month, and whether
-     *  this chat has spoken of one: then a full month's amount says what it is. */
-    let firstMonth = false;
+    /** On SNAP's first month: a tool withheld it in this answer, a result for it
+     *  was calculated, and so was one for a full month. */
+    const month = { withheld: false, first: false, full: false };
     const spokenOf = chat.some((turn) => turn.role === "user" && APPLIED.test(turn.text));
     const said = chat.some((turn) => turn.role === "assistant" && turn.text.includes(FIRST_MONTH_REASON));
-    let applied = spokenOf || history.some(({ result }) => fields(result).not_calculated);
     let held = "";
     let sent = "";
     const note = (outcome: ToolOutcome) => {
       outcomes.push(outcome);
       for (const slug of refusedIn(outcome)) paused.add(slug);
-      const { kind, program, error, taken_as_given } = fields(outcome.result);
+      const { kind, program, error, taken_as_given, not_calculated, name, value, outputs } = fields(outcome.result);
       if (kind === MEMBER_REFUSAL) barred.add(String(error));
       if (SNAP_REFUSALS.has(String(kind))) refusals.set(String(program), String(error));
       // The tools wait for this question, so it's shown after a result too.
@@ -189,9 +194,13 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
       const slug = snapResultFor(outcome);
       if (slug) calculated.add(slug);
       if (taken_as_given) given.push(taken_as_given as Given);
-      // Once in a chat: the tools' own question often stands between the two.
-      const asked = spokenOf && !said && firstMonthOpen(String(slug)) && taken_as_given && isFullMonth(taken_as_given as Given);
-      if (fields(outcome.result).not_calculated || asked) firstMonth = applied = true;
+      if (slug && firstMonthOpen(slug)) {
+        if (not_calculated) month.withheld = true;
+        if ([{ name, value }, ...list(outputs)].some((o) => FIRST_MONTH_RESULT.test(String(o.name)) && typeof o.value === "number")) month.first = true;
+        const { result = "", facts = "" } = (taken_as_given ?? {}) as Partial<Given>;
+        if (result.startsWith("$") && FIRST_MONTH_FACT.test(facts)) month.first = true;
+        else if (result.startsWith("$") && result !== "$0") month.full = true;
+      }
     };
     /** The refusals to show. Once the chat has a result for a program, only a
      *  paused State's, a member's and the question are; the model reads the
@@ -218,11 +227,15 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
         if (sent.includes(reply)) text = text.replace(reply, "");
         else if (atEnd && !text.includes(reply)) text = [reply, text].filter((t) => t.trim()).join("\n\n");
       }
-      if (atEnd && firstMonth && (sent + text).trim() && !/SNAP office can tell you what you get for/.test(sent)) {
-        const office = "Your State's SNAP office can tell you what you get for";
-        text = `${text.trimEnd()}\n\n${(sent + text).includes(FIRST_MONTH_REASON) ? `${office} the first month.` : `${FIRST_MONTH_REASON} ${office} it.`}`;
+      // Beside a refusal or a result for the first month it comes only when a tool
+      // withheld one. The tools' own question often stands between the visitor's
+      // word and the result, so every message counts, until the chat has it.
+      if (atEnd && (month.withheld || (spokenOf && !said && month.full && !month.first && replies.length === 0)) && (sent + text).trim()) {
+        const whole = (sent + text).replaceAll("\u2019", "'");
+        const sentences = [FIRST_MONTH_REASON, FIRST_MONTH_OFFICE, ...(month.full && replies.length === 0 ? [FULL_MONTH_ONLY] : [])].filter((sentence) => !whole.includes(sentence));
+        if (sentences.length > 0) text = `${text.trimEnd()}\n\n${sentences.join(" ")}`;
       }
-      if (atEnd && given.length > 0 && (sent + text).trim()) text = `${text.trimEnd()}\n\n${givenLines(given, applied)}`;
+      if (atEnd && given.length > 0 && (sent + text).trim()) text = `${text.trimEnd()}\n\n${givenLines(given)}`;
       if (text.trim() === "") return "";
       if (sent && !/\s$/.test(sent) && !/^\s/.test(text)) text = `\n\n${text}`;
       sent += text;
@@ -266,6 +279,6 @@ export function pausedComparison(chat: readonly ChatTurn[]): string | null {
   // Only California's program has this name.
   if (named.length === 0 && /\bcalworks\b/i.test(last)) named.push("ca");
   if (named.length !== 1) return null;
-  const paused = Object.keys(PAUSED_PROGRAMS).filter((slug) => slug.startsWith(`us-${named[0]}-`) && (isSnapSlug(slug) ? SNAP : CASH).test(last));
+  const paused = Object.keys(PAUSED_PROGRAMS).filter((slug) => slug.startsWith(`us-${named[0]}-`) && (isSnapSlug(slug) ? SNAP.test(last) : CASH.test(last) || COLORADO_WORKS.test(last)));
   return paused.map(pausedReply).join("\n\n") || null;
 }
