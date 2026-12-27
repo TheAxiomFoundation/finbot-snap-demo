@@ -112,7 +112,26 @@ export const CATALOG_OVERLAY: Record<string, ProgramOverlay> = {
     // to each employer's wages. Its rule is encoded for single payments, and
     // 3101(a) doesn't read it (rulespec-us#951), so $250,000 gives $15,500
     // where the tax is $11,439.
-    notes: ["Axiom doesn't apply the wage limit on Social Security tax yet ($184,500 from each employer in 2026). Count wages only up to that limit, or the amount comes out too high."],
+    //
+    // 26 USC 3101(c) exempts wages that an international agreement leaves
+    // exclusively to the other country's social security system. The program
+    // has no input for that.
+    notes: [
+      "Axiom doesn't apply the wage limit on Social Security tax yet ($184,500 from each employer in 2026). Count wages only up to that limit, or the amount comes out too high.",
+      "Axiom doesn't check whether an agreement with another country covers your job. If your pay is under that country's social security system instead of the US one, this tax may not be due.",
+    ],
+  },
+  "us-il-scretd": {
+    // 320 ILCS 30/2(a) defines a qualified taxpayer by household income too.
+    // The amount doesn't read that test, and household_income is an auxiliary
+    // input here, so describe_program doesn't offer it.
+    //
+    // 320 ILCS 30/3: the collector "may use" eligibility for the assessment
+    // freeze as qualification for the age by June 1. The program always does.
+    notes: [
+      "Axiom doesn't check Illinois's income limit for this deferral, so it can show an amount to a household above the limit. Your county collector can tell you the limit.",
+      "If you'll turn 65 after June 1, ask your county collector whether your senior assessment freeze can stand in for your age. Axiom counts it as if it can.",
+    ],
   },
   "us-fiit": {
     // The tax by the brackets. The outputs after it hold a credit or the
