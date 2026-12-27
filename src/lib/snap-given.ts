@@ -175,6 +175,10 @@ export function takenAsGiven(options: BuildOptions): string {
       const used = sent.get(slot.name)?.get(id);
       return used !== undefined && (typeof used === "boolean" ? used !== slot.default : Number(used) !== Number(slot.default));
     });
+  for (const id of people) {
+    const weekly = Number(sent.get("member_weekly_wages")?.get(id) ?? 0);
+    if (weekly > 0) facts.push(`${dollars(weekly)} a week in wages for the work rules`);
+  }
   // The first is said only where nothing that was sent speaks against it.
   const work = people.flatMap((id) => {
     const months = Math.max(...MONTHS_USED.map((slot) => Number(sent.get(slot)?.get(id) ?? 0)));

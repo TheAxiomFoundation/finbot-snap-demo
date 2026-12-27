@@ -43,6 +43,7 @@ import { FIRST_MONTH, resultOf, takenAsGiven, type Given } from "./snap-given";
 import { ageContradiction, questionBefore, SNAP_TABLE_VALUES, type ChatTurn, type HouseholdQuestion } from "./snap-household";
 import { memberRefusal, memberRules, type MemberRefusal } from "./snap-members";
 import { undeterminedSnap } from "./snap-undetermined";
+import { withWeeklyWages } from "./snap-wages";
 import { shownProgram, withheldFor, withheldReply, withoutWithheld } from "./withheld-results";
 
 const FactsSchema = z
@@ -436,7 +437,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
               throw err;
             }
           });
-          const options: BuildOptions = { program, period, facts, members, extraOutputs: validExtras };
+          const options = withWeeklyWages({ program, period, facts, members, extraOutputs: validExtras });
           const refusal = beforeSnap(options, false, chat) ?? barredHere.get(program.slug);
           if (refusal) return refusal;
           const [full, barred, undetermined] = await Promise.all([computeProgram(options), memberRefusal(options), undeterminedSnap(options)]);
@@ -484,7 +485,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           if (paused) return pausedProgram(paused);
           const reason = withheldFor(program.slug, meta.name);
           if (reason) return withheldReply(program.slug, reason);
-          const options: BuildOptions = { program, period, facts, members, outputsOverride: [meta.name] };
+          const options = withWeeklyWages({ program, period, facts, members, outputsOverride: [meta.name] });
           const tableValue = SNAP_TABLE_VALUES.has(meta.name);
           const refusal = beforeSnap(options, tableValue, chat) ?? (tableValue ? undefined : barredHere.get(program.slug));
           if (refusal) return refusal;
