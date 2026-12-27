@@ -106,6 +106,31 @@ describe("an answer in which cash assistance was refused", () => {
   });
 });
 
+describe("a question on SNAP and on a paused program", () => {
+  const CASH = pausedReply("us-ca-tanf");
+  const asked = ["How much SNAP and cash assistance in California?"];
+  const question = result("us-ca-snap", { error: QUESTION, kind: "household_facts_missing", program: "us-ca-snap" });
+  const refused = result("us-ca-tanf", { error: CASH, kind: "program_paused", program: "us-ca-tanf" });
+
+  it("gets SNAP's question and the reply, once each, with and without a call for the paused program", async () => {
+    const both = [QUESTION, CASH].sort();
+    for (const parts of [
+      [...question, text(CASH)], [text(CASH), ...question], [text(CASH), ...question, text(CASH)], [...question, text(`About $400.\n\n${CASH}\n\nTell me more.`)],
+      [...refused, ...question], [...refused, ...question, text(CASH)], [...question, text(CASH), ...refused],
+    ]) expect((await shown([...parts, ...END], asked)).split("\n\n").sort()).toEqual(both);
+    // Any other text of the model goes, as before.
+    expect(await shown([...question, text("Cash assistance is about $400."), ...END], asked)).toBe(QUESTION);
+  });
+
+  it("a member's question stays beside the reply for one who can't get SNAP, in both orders", async () => {
+    const ny = (kind: string, error: string) => result("us-ny-snap", { error, kind, program: "us-ny-snap" });
+    const [student, barred] = [ny("student_facts_missing", "Which of these apply?"), ny("member_cannot_get_snap", MEMBER_CANNOT_GET_SNAP)];
+    for (const parts of [[...student, ...barred], [...barred, ...student]]) {
+      expect(await shown([...parts, ...END], [NY])).toBe(`Which of these apply?\n\n${MEMBER_CANNOT_GET_SNAP}`);
+    }
+  });
+});
+
 describe("the line under a SNAP amount", () => {
   const given = (amount: number, facts: string) => ({ taken_as_given: { result: `$${amount}`, facts } });
   const LINE = "This takes as given: A. If one of these is wrong, tell me.";
@@ -456,17 +481,23 @@ describe("the routes", () => {
   });
 
   it("the compare column gives the paused State's reply only where the last question names it, without asking the model", async () => {
-    for (const slug of Object.keys(PAUSED_PROGRAMS).filter(isSnapSlug)) {
+    for (const slug of Object.keys(PAUSED_PROGRAMS)) {
       const model = modelOf([say("About $485 a month.")]);
       const doGenerate = vi.spyOn(model, "doGenerate");
-      const response = await route("raw/route.ts", model)(`How much SNAP would I get in ${PAUSED_PROGRAMS[slug].state}?`);
+      const response = await route("raw/route.ts", model)(`How much ${isSnapSlug(slug) ? "SNAP" : "cash assistance"} would I get in ${PAUSED_PROGRAMS[slug].state}?`);
       expect(await response.json()).toEqual({ text: pausedReply(slug) });
       expect(doGenerate).not.toHaveBeenCalled();
     }
     for (const texts of [
       ["I moved from Florida to New York. SNAP?"], ["SNAP in Georgia?", GEORGIA, "And my federal tax on $60,000?"], ["What's my federal tax on $60,000 in Georgia?"],
-      ["How much SNAP in California?"], ["How much cash assistance in California?"],
+      ["How much SNAP in California?"], ["How much SNAP in New York City, and my federal tax?"], ["How much cash assistance would I get?"],
+      ["How much cash assistance in Ohio?"], ["TANF in Texas or in Utah?"], ["TANF in Texas?", pausedReply("us-tx-tanf"), "And there, with two children?"],
     ]) expect(pausedComparison(chat(...texts)), texts.at(-1)).toBeNull();
+    for (const [question, ...slugs] of [
+      ["What's the maximum TANF benefit for a family of 3 in Maryland?", "us-md-tca"], ["CalWORKs in California for three?", "us-ca-tanf"],
+      ["How much cash aid in NYC?", "us-ny-tanf"], ["Colorado Works for three?", "us-co-tanf"], ["SNAP and cash assistance in California?", "us-ca-tanf"],
+      ["SNAP and TANF in Georgia?", "us-ga-snap", "us-ga-tanf"], ["TANF in Georgia?", "us-ga-tanf"], ["SNAP in Georgia?", "us-ga-snap"],
+    ]) expect(pausedComparison(chat(question)), question).toBe(slugs.map(pausedReply).join("\n\n"));
     const response = await route("raw/route.ts", modelOf([say("About $4,000.")]))("What's my federal tax on $60,000 in Georgia?");
     expect(await response.json()).toEqual({ text: "About $4,000." });
   });

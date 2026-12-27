@@ -4,8 +4,8 @@
  * One line per program. The tools, the pre-fetch, the system prompt, the
  * check on every answer, the front page's count and the program pages read
  * this list, and go by the program: a State's SNAP stays when its cash
- * assistance is paused. Only pausedStatesIn looks for a State's name, and that
- * is about SNAP alone.
+ * assistance is paused. pausedStatesIn looks for a State's name, and is about
+ * SNAP alone.
  *
  * To bring a State back, delete its line; no other code needs an edit. The
  * one test that names the States then fails until its list is shortened too,

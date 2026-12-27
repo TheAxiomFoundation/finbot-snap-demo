@@ -195,6 +195,22 @@ describe.skipIf(!hasEngine)("SNAP for the first month, on the compiled rules", (
     }
   }, 60_000);
 
+  it("California: gives the formula's part of the first month only with the full month's amount", async () => {
+    const formula = "first_month_allotment_computed_by_reciprocal_table_or_formula";
+    const { facts } = answers("us-ca-snap");
+    const days = { number_of_days_in_month: 31, application_date_day_of_month: 16 };
+    const looked = await look("us-ca-snap", formula, days);
+    expect(looked).toMatchObject({ value: null, not_calculated: { outputs: [formula], missing_inputs: [SHARE] }, taken_as_given: { result: "The first month" } });
+    expect(looked.applied.disclosures).toContain(REASON);
+    const beside = await snap("us-ca-snap", { ...facts, ...days }, undefined, [formula]);
+    expect([outputOf(beside, formula)?.value, outputOf(beside, "snap_benefit")?.value]).toEqual([null, 298]);
+    for (const [stated, value] of [[298, 153.8], [0, 0]]) {
+      const result = await look("us-ca-snap", formula, { ...days, full_month_benefits: stated });
+      expect(result.value, String(stated)).toBeCloseTo(value, 1);
+      expect(result, String(stated)).not.toHaveProperty("not_calculated");
+    }
+  }, 60_000);
+
   it.each(STATES)("%s: keeps the right $0 of a full month, with the first month unstated or answered no", async (slug) => {
     // An older household with too much income for an amount. New York calls it eligible, California denies it.
     const facts = { ...answers(slug).facts, household_size: 3, snap_member_is_elderly_or_disabled: true, snap_total_monthly_unearned_income: 2_900 };

@@ -18,12 +18,14 @@
 import type { StreamTextTransform, TextStreamPart, ToolSet } from "ai";
 
 import { getProgram } from "./catalog";
-import { isPaused, isSnapSlug, pausedReply, pausedSnapOf, pausedStatesIn } from "./paused-programs";
+import { isPaused, isSnapSlug, PAUSED_PROGRAMS, pausedReply, pausedSnapOf } from "./paused-programs";
 import { givenLines, type Given } from "./snap-given";
 import { SNAP_TABLE_VALUES, type ChatTurn } from "./snap-household";
 import { STATE_NAMES } from "./state-names";
 
 const SNAP = /\b(snap|food[- ]?stamps?|food (assistance|benefits?)|nutrition assistance|calfresh|ebt)\b/i;
+/** Cash assistance, also by the names of the States' programs. */
+const CASH = /\b(tanf|tca|atap|tfa|fep|calworks|colorado works|cash (assistance|aid)|temporary family assistance|welfare)\b/i;
 const DOLLARS = /\$\s?\d|\b\d[\d,.]*\s?(dollars|usd|bucks)\b/i;
 
 /** One tool call with its result, from the history or the running answer. */
@@ -186,7 +188,11 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
         text = text.split("\n").filter((line) => !(SNAP.test(line) && DOLLARS.test(line))).join("\n");
       }
       // The question is the whole reply, unless the answer calculated something.
-      if (replies.length > paused.size && !outcomes.some(calculatedFor)) text = "";
+      // Only a paused program's reply stays beside it, also without a tool call.
+      if (replies.length > paused.size && !outcomes.some(calculatedFor)) {
+        const written = Object.keys(PAUSED_PROGRAMS).map(pausedReply).filter((reply) => text.includes(reply) && !sent.includes(reply));
+        text = written.join("\n\n");
+      }
       for (const reply of new Set(replies)) {
         if (sent.includes(reply)) text = text.replace(reply, "");
         else if (atEnd && !text.includes(reply)) text = [reply, text].filter((t) => t.trim()).join("\n\n");
@@ -226,12 +232,13 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
 
 // -- The compare column ------------------------------------------------------
 
-/** The paused State's reply for the column without tools, when the visitor's
- *  last message asks for SNAP and names that State, in full, and no other;
- *  null otherwise. */
+/** The reply for the column without tools, when the visitor's last message
+ *  names one State, in full, and asks for a program that is paused there: SNAP,
+ *  cash assistance or both. Null otherwise. */
 export function pausedComparison(chat: readonly ChatTurn[]): string | null {
   const last = chat.findLast((turn) => turn.role === "user")?.text ?? "";
-  const paused = pausedStatesIn(last);
-  const named = Object.values(STATE_NAMES).filter((names) => names.some((name) => new RegExp(`\\b${name}\\b`, "i").test(last)));
-  return SNAP.test(last) && paused.length === 1 && named.length === 1 ? pausedReply(paused[0]) : null;
+  const named = Object.keys(STATE_NAMES).filter((state) => STATE_NAMES[state].some((name) => new RegExp(`\\b${name}\\b`, "i").test(last)));
+  if (named.length !== 1) return null;
+  const paused = Object.keys(PAUSED_PROGRAMS).filter((slug) => slug.startsWith(`us-${named[0]}-`) && (isSnapSlug(slug) ? SNAP : CASH).test(last));
+  return paused.map(pausedReply).join("\n\n") || null;
 }
