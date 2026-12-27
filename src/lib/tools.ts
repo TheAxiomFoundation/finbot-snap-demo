@@ -40,6 +40,7 @@ import {
   type RuleProvenance,
   type Stamps,
 } from "./request-builder";
+import { fullMonth, withExtras } from "./first-month";
 import { resultOf, takenAsGiven, type Given } from "./snap-given";
 import { ageContradiction, questionBefore, SNAP_TABLE_VALUES, type ChatTurn, type HouseholdQuestion } from "./snap-household";
 import { memberRefusal, memberRules, type MemberRefusal } from "./snap-members";
@@ -314,8 +315,10 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
     if (chat && refusal.kind === "member_cannot_get_snap") barredHere.set(refusal.program, refusal);
   };
   /** What a SNAP result took as given, for the line under the answer. */
-  const given = (options: BuildOptions, name: string, value: unknown): { taken_as_given?: Given } =>
-    options.program.program_id === "snap" ? { taken_as_given: { result: resultOf(name, value), facts: takenAsGiven(options) } } : {};
+  const given = (options: BuildOptions, name: string, value: unknown, note?: string): { taken_as_given?: Given } =>
+    options.program.program_id === "snap"
+      ? { taken_as_given: { result: resultOf(name, value), facts: takenAsGiven(options), ...(note && Number(value) > 0 && { note }) } }
+      : {};
   return {
     list_programs: tool({
       description:
@@ -421,16 +424,19 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
               throw err;
             }
           });
-          const options: BuildOptions = { program, period, facts, members, extraOutputs: validExtras };
+          const asked: BuildOptions = { program, period, facts, members, extraOutputs: validExtras };
+          const { options, note } = fullMonth(asked);
           const refusal = beforeSnap(options, false, chat) ?? barredHere.get(program.slug);
           if (refusal) return refusal;
-          const [full, barred, undetermined] = await Promise.all([computeProgram(options), memberRefusal(options), undeterminedSnap(options)]);
+          const [full, barred, undetermined, first] = await Promise.all([
+            computeProgram(options), memberRefusal(options), undeterminedSnap(options), note && validExtras?.length ? computeProgram(asked) : null,
+          ]);
           if (barred) noteBarred(barred);
           const withheld = barred ?? undetermined;
           if (withheld) return withheld;
-          const { provenance, stamps, ...rest } = full;
+          const { provenance, stamps, ...rest } = first ? withExtras(full, first, program.certified_outputs) : full;
           const headline = rest.outputs.find((o) => o.name === program.primary_output);
-          const result = { ...rest, ...given(options, program.primary_output, headline?.value) };
+          const result = { ...rest, ...given(options, program.primary_output, headline?.value, note) };
           onProvenance?.({ type: "provenance", tool: "compute", program: program.slug, stamps, provenance });
           return extraErrors.length === 0
             ? result
@@ -468,7 +474,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           const meta = resolveOutput(program, output);
           const paused = pausedSnapOf(program, meta);
           if (paused) return pausedProgram(paused);
-          const options: BuildOptions = { program, period, facts, members, outputsOverride: [meta.name] };
+          const { options, note } = fullMonth({ program, period, facts, members, outputsOverride: [meta.name] });
           const tableValue = SNAP_TABLE_VALUES.has(meta.name);
           const refusal = beforeSnap(options, tableValue, chat) ?? (tableValue ? undefined : barredHere.get(program.slug));
           if (refusal) return refusal;
@@ -520,7 +526,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
             url: meta.id ? citationUrl(meta.id) : null,
             ...(amended && { amended_by: amended }),
             applied: shaped.applied,
-            ...(!tableValue && given(options, meta.name, value?.value)),
+            ...(!tableValue && given(options, meta.name, value?.value, note)),
           };
         } catch (err) {
           try {

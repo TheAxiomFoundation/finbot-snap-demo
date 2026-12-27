@@ -316,6 +316,48 @@ describe("the routes", () => {
     vi.mocked(runCompiled).mockImplementation(mockRun());
   });
 
+  it("calculate a full month where the first is asked for, and put every question and refusal as without it", async () => {
+    const TOLD = "No savings, nobody is disabled.";
+    const NO_FLAG = (flag: string) => vi.mocked(runCompiled).mock.calls.every(([, request]) =>
+      request.dataset.inputs.filter((i) => i.name.endsWith(`#input.${flag}`)).every((i) => i.value.value === false));
+    // The amount, with the sentence under it whatever the model writes.
+    vi.mocked(runCompiled).mockImplementation(async (slug, request) => {
+      const response = await mockRun()(slug, request);
+      request.queries.forEach((query, i) => {
+        const key = query.outputs.find((o) => /(^|#)snap_benefit$/.test(o));
+        if (key) response.results[i].outputs[key] = { kind: "scalar", name: "snap_benefit", id: key, dtype: "decimal", value: { kind: "decimal", value: "298" } };
+      });
+      return response;
+    });
+    const MAY_BE_LESS = "This is the amount for a full month. In the first month it may be less, depending on the day of the application";
+    for (const [program, flag, state, end] of [
+      ["us-ny-snap", "household_initial_month", "New York City", "; Axiom can't calculate that part yet."], ["us-ca-snap", "household_initial_month", "California", "; Axiom can't calculate that part yet."],
+      ["us-co-snap", "initial_application_month", "Colorado", "."],
+    ] as const) {
+      const first = callTool("compute", { program, facts: { ...answers(program).facts, [flag]: true }, members: [{}] });
+      const text = await answer([first, say("**December: $298.**")], `I applied for SNAP in ${state} on December 16. ${TOLD}`);
+      expect(text.startsWith(`**December: $298.**\n\n${MAY_BE_LESS}${end}\n\nThis takes as given: you live in ${state}, 1 person, `), text).toBe(true);
+      expect(text).not.toMatch(/initial|application month/);
+      expect(NO_FLAG(flag), program).toBe(true);
+    }
+    // Colorado: the question beside another program's answer, and no "not eligible".
+    const colorado = (facts: object) => callTool("compute", { program: "us-co-snap", facts: { ...facts, initial_application_month: true, application_date: "2026-12-16" } });
+    const tanf = callTool("lookup_value", { program: "us-co-tanf", output: "co_tanf" });
+    const both = "First-month SNAP and TANF in Colorado?";
+    for (const calls of [[...colorado({}), ...tanf], [...tanf, ...colorado({})]]) {
+      expect(await answer([calls, say("**TANF: $559/month.**")], both)).toBe(`${QUESTION}\n\n**TANF: $559/month.**`);
+    }
+    vi.mocked(runCompiled).mockImplementation(mockRun((rule) => (rule === "snap_eligible" ? "not_holds" : passing(rule))));
+    const over = colorado({ ...answers("us-co-snap").facts, snap_countable_earned_income: 2200 });
+    expect(await answer([over, say("You don't qualify: $0.")], `First-month SNAP in Colorado? I'm 40, live alone and earn $2,200. ${TOLD}`)).toBe(UNDETERMINED["us-co-snap"]);
+    // New York: a member who can't get SNAP, and a second call that leaves the member out.
+    vi.mocked(runCompiled).mockImplementation(mockRun());
+    const facts = { ...answers("us-ny-snap").facts, household_initial_month: true };
+    const full = callTool("compute", { program: "us-ny-snap", facts: { ...facts, household_size: 2, household_member_ineligible_to_participate_in_snap: true }, members: [{}, {}] });
+    const without = callTool("compute", { program: "us-ny-snap", facts, members: [{}] });
+    expect(await answer([full, without, say("**$298** for you.")], `First-month SNAP in New York? ${TOLD}`)).toBe(MEMBER_CANNOT_GET_SNAP);
+  });
+
   it("answer about another program in the same State, and give the reply beside it", async () => {
     const text = "Cash assistance is a separate program.";
     const steps = [[...callTool("compute", { program: "us-ga-tanf" }), ...callTool("lookup_value", { program: "us-ga-snap", output: "snap_benefit" })], say(text)];
