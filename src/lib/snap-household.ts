@@ -42,7 +42,7 @@ export type HouseholdQuestion = {
 const SAVINGS_WORD = /\b(savings?|bank|assets?)\b/i;
 const AGE_WORD = /\b(60|seniors?|elderly|older|disab\w*)\b/i;
 /** "I live alone": one person, as the rules take it when nothing is sent. */
-const ALONE = /(?<!\b(?:don['\u2019]t|not|never) )\bliv(?:e|ing) (?:alone|by myself|on my own)\b(?! with (?!no\b))|\b(?:household|family) of (?:one|1)\b|\bjust me\b(?!,? (?:and|with|plus)\b)/i;
+const ALONE = /(?<!\b(?:don['\u2019]t|not|never|used to|no longer|stopped) )\bliv(?:e|ing) (?:alone|by myself|on my own)\b(?! with (?!no\b))|\b(?:household|family) of (?:one|1)\b|(?<!\b(?:not|isn['\u2019]t|wasn['\u2019]t|never|used to be) )\bjust me\b(?!,? (?:and|with|plus)\b)/i;
 
 /** The question to put before this SNAP result, or null. Each is put once. Who
  *  lives there comes first and alone, when the call says nothing about it

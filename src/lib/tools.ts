@@ -109,8 +109,8 @@ function programOr404(slug: string, output?: string): CatalogProgram | PausedPro
 /** The question to put before this SNAP result, or null. A wrong input name
  *  comes before it: buildRequest throws the error that names it. */
 function beforeSnap(options: BuildOptions, tableValue: boolean, chat?: readonly ChatTurn[]): HouseholdQuestion | null {
-  // A rule about one person (citizenship, say) needs no number.
-  const personal = memberRules(options.program).some((rule) => rule.name === options.outputsOverride?.[0]);
+  // A result about one person (citizenship, a student's age) needs no number.
+  const personal = options.program.outputs.some((o) => o.name === options.outputsOverride?.[0] && o.entity === options.program.member_entity);
   const question = (chat && questionBefore(options.program, chat, tableValue, !tableValue && !personal && householdSize(options) === null)) ?? (tableValue ? null : ageContradiction(options.program, options));
   if (question) buildRequest(options);
   return question;

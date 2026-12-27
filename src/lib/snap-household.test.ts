@@ -78,7 +78,7 @@ describe("the question before the first SNAP calculation", () => {
     };
     const QUIET = "No savings, nobody is disabled.";
     for (const program of slugs) {
-      for (const text of ["How much SNAP can I get? I make $1,800 a month.", "My kids and I need food stamps.", `I'm single with no children. ${QUIET} SNAP?`, `I don't live alone. ${QUIET} SNAP?`, `I live alone with my son. ${QUIET} SNAP?`, `It's just me and my kids. ${QUIET} SNAP?`]) {
+      for (const text of ["How much SNAP can I get? I make $1,800 a month.", "My kids and I need food stamps.", `I'm single with no children. ${QUIET} SNAP?`, `I don't live alone. ${QUIET} SNAP?`, `I live alone with my son. ${QUIET} SNAP?`, `It's just me and my kids. ${QUIET} SNAP?`, `It's not just me. ${QUIET} SNAP?`, `I used to live alone. ${QUIET} SNAP?`]) {
         for (const result of await both(text, {}, program)) expect(result, text).toMatchObject({ kind: "household_facts_missing", error: HOUSEHOLD_QUESTION });
       }
       // One person, in the visitor's words or as sent; a number; a list.
@@ -93,7 +93,7 @@ describe("the question before the first SNAP calculation", () => {
     }
     // A table value and a rule about one person need no number, and a paused State comes first.
     const tools = createTools(undefined, chat(`SNAP? ${QUIET}`));
-    for (const output of ["snap_maximum_allotment", "snap_member_citizenship_or_alien_status_eligible"]) expect(await tools.lookup_value.execute!({ program: "us-ny-snap", output }, context)).not.toHaveProperty("error");
+    for (const output of ["snap_maximum_allotment", "snap_member_citizenship_or_alien_status_eligible", "snap_student_age_exemption"]) expect(await tools.lookup_value.execute!({ program: "us-ny-snap", output }, context)).not.toHaveProperty("error");
     for (const result of await both(`I moved from New York to Georgia. SNAP? ${QUIET}`)) expect(result).toMatchObject({ error: STATE_QUESTION });
     // Taxes don't ask it, New York's own neither.
     for (const program of ["us-fiit", "us-ny-income-tax"]) {
