@@ -225,7 +225,7 @@ describe.skipIf(!hasEngine)("SNAP for the first month, on the compiled rules", (
     },
     not_calculated: {
       outputs: ["snap_benefit"], missing_inputs: [SHARE],
-      hint: expect.stringMatching(/^snap_benefit has no value for the first month, .* For a full month's amount, calculate again without household_initial_month, and say that it is a full month's\.$/),
+      hint: expect.stringMatching(/^snap_benefit has no value for the first month: No share of \$0 or more was given for that month\. .* For a full month's amount, calculate again without household_initial_month, and say that it is a full month's\.$/),
     },
     taken_as_given: { ...result.taken_as_given, result: "The first month" },
   });
@@ -254,8 +254,8 @@ describe.skipIf(!hasEngine)("SNAP for the first month, on the compiled rules", (
     for (const [more, value] of [
       [{ snap_gross_monthly_earned_income: 9_000 }, 0], [{ household_lives_in_application_state: false }, 0],
       [{ [SHARE]: 0 }, 0], [{ [SHARE]: "0" }, 0], [{ [SHARE]: 153 }, 153], [{ [SHARE]: "153" }, 153],
-      // California's other inputs that say what the share came to.
-      ...(slug === "us-ca-snap" ? ([[{ determined_prorated_allotment: 0 }, 0], [{ zero_benefit_level_due_to_proration: true }, 0]] as const) : []),
+      // California's other inputs, where they say that the month comes to nothing.
+      ...(slug === "us-ca-snap" ? ([[{ determined_prorated_allotment: 0 }, 0], [{ determined_prorated_allotment: "9.99" }, 0], [{ zero_benefit_level_due_to_proration: true }, 0]] as const) : []),
     ] as const) {
       const live = await before(slug, { ...facts, ...more });
       expect(live.outputs.find((o) => o.name === "snap_benefit")!.value, JSON.stringify(more)).toBe(value);
@@ -279,8 +279,11 @@ describe.skipIf(!hasEngine)("SNAP for the first month, on the compiled rules", (
     expect((await look(slug, issued, facts)).value).toBe(0);
     const elsewhere = { ...facts, household_lives_in_application_state: false };
     expect(await snap(slug, elsewhere, undefined, [issued])).toEqual(await before(slug, elsewhere, undefined, [issued]));
-    for (const share of [false, true, "", " ", -5]) {
-      expect(outputOf(await snap(slug, { ...facts, [SHARE]: share }), "snap_benefit")?.value, JSON.stringify(share)).toBeNull();
+    const california = [150, 10, -1, "", false].map((value) => ({ determined_prorated_allotment: value }));
+    for (const more of [
+      ...[false, true, "", " ", -5].map((share) => ({ [SHARE]: share })), ...(slug === "us-ca-snap" ? [...california, { zero_benefit_level_due_to_proration: false }] : []),
+    ]) {
+      expect(outputOf(await snap(slug, { ...facts, ...more } as Facts), "snap_benefit")?.value, JSON.stringify(more)).toBeNull();
     }
   });
 

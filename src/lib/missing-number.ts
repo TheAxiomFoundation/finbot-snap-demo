@@ -45,8 +45,6 @@ const FIRST_MONTH = {
   share: "snap_initial_month_prorated_allotment",
   /** The rule that reads the share. Only an eligible household's benefit does. */
   issued: "snap_initial_month_issued_allotment",
-  /** California's other inputs that say what the share came to. */
-  others: ["determined_prorated_allotment", "zero_benefit_level_due_to_proration"],
 };
 
 /** Delaware's payment standards are encoded as they stood until September 2026
@@ -80,12 +78,19 @@ function cashGap(slug: string, facts: Facts, outputs: ShapedOutput[]): Gap | nul
   };
 }
 
+/** California's rules have two more inputs that can say that the first month
+ *  comes to nothing: a share under $10, which isn't issued, and a yes. */
+function statedNothing(facts: Facts): boolean {
+  const share = amount(facts.determined_prorated_allotment);
+  return (share !== null && share >= 0 && share < 10) || facts.zero_benefit_level_due_to_proration === true;
+}
+
 /** The $0 of a household that the engine found eligible, for a first month whose
  *  share nobody stated. The $0 of one that isn't eligible holds for any month. */
 function firstMonthGap(slug: string, facts: Facts, { outputs, provenance }: ShapedResult): Gap | null {
-  const { programs, flag, share, issued, others } = FIRST_MONTH;
+  const { programs, flag, share, issued } = FIRST_MONTH;
   if (!programs.includes(slug) || facts[flag] !== true) return null;
-  if ((amount(facts[share]) ?? -1) >= 0 || others.some((name) => facts[name] !== undefined)) return null;
+  if ((amount(facts[share]) ?? -1) >= 0 || statedNothing(facts)) return null;
   // A lookup has no snap_eligible: there the engine's trace says it.
   const eligible = outputs.find((o) => o.name === "snap_eligible");
   if (eligible ? eligible.value !== "holds" : !provenance.snap_benefit?.rule_path.some((id) => id.endsWith(`#${issued}`))) return null;
@@ -96,7 +101,7 @@ function firstMonthGap(slug: string, facts: Facts, { outputs, provenance }: Shap
     inputs: [share],
     reason: "The first month counts from the day of the application, and Axiom can't calculate that part yet.",
     hint:
-      "snap_benefit has no value for the first month, because the household's share of that month wasn't given. Say so in your own words, with the reason from applied.disclosures, and give no amount for the first month. " +
+      "snap_benefit has no value for the first month: No share of $0 or more was given for that month. Say so in your own words, with the reason from applied.disclosures, and give no amount for the first month. " +
       `For a full month's amount, calculate again without ${flag}, and say that it is a full month's.`,
   };
 }
