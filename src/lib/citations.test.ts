@@ -49,21 +49,23 @@ const EARLIER =
   "For periods that end before 2025-07-04, the law then in force was 7 CFR 273.4 as it stood before P.L. 119-21, §10108; this result does not establish which version of the text it returns.";
 
 describe("the address of a citation", () => {
-  it("is fetched for the catalog's ids only, without what follows a question mark", async () => {
-    const requested = stubCorpus({ "us/statute/7/2015/f": STATUTE_2015_F });
+  it("is fetched for the catalog's ids and those above them only, without what follows a question mark", async () => {
+    const requested = stubCorpus({ "us/statute/7/2015": STATUTE_2015_F, "us/statute/7/2015/f": STATUTE_2015_F });
     const { fetchCitation } = await load();
     expect(await fetchCitation("us:statutes/7/2015/f?rent=2846")).toMatchObject({ legal_id: "us:statutes/7/2015/f", resolved: true });
+    expect(await fetchCitation("us:statutes/7/2015")).toMatchObject({ resolved: true, resolution: "structural_fallback" });
     for (const id of ["us:statutes/7/2015/f/rent/2846", "us:statutes/7/2015/f&rent=2846", "us:statutes/99/1", "rent $2846", ""]) {
       expect(await fetchCitation(id), id).toMatchObject({ resolved: false, resolution: "not_found", body_excerpt: null });
     }
-    expect(requested).toEqual(["us/statute/7/2015/f"]);
-    const known = allCorpusPaths();
+    expect(requested).toEqual(["us/statute/7/2015/f", "us/statute/7/2015"]);
+    const known = Object.keys(allCorpusPaths());
     await fc.assert(fc.asyncProperty(fc.string(), async (text) => {
       const id = `us:statutes/${text}`;
-      fc.pre(!known[id.split(/[#?]/)[0]]);
+      const base = id.split(/[#?]/)[0];
+      fc.pre(!known.some((other) => other === base || other.startsWith(`${base}/`)));
       await fetchCitation(id);
     }), { numRuns: 200, seed: 98 });
-    expect(requested).toHaveLength(1);
+    expect(requested).toHaveLength(2);
   });
 
   it("has a path in the catalog for every id that a result can cite", () => {

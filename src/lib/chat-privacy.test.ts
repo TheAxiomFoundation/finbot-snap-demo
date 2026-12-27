@@ -215,7 +215,9 @@ describe("conversation privacy", () => {
     expect(lines).toContainEqual(["[finbot] compute failed:", "engine_error", "program:", "us-fiit"]);
     expect(lines).toContainEqual(["[finbot] lookup_value failed:", "engine_error", "program:", "us-fiit"]);
     expect(lines).toContainEqual(["[finbot:tool-error] compute us-fiit no_parameter_value"]);
-    expect(lines).toContainEqual(["[finbot:tool-error] compute us-ny-snap age_contradicts_answer"]);
+    // Nor what a refusal says about the household.
+    expect(lines).toContainEqual(["[finbot:tool-error] compute us-ny-snap"]);
+    expect(printed(lines)).not.toMatch(/age_contradicts|citizenship/);
     expect(printed(lines)).not.toMatch(/1373|67/);
   });
 

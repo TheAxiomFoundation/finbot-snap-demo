@@ -39,7 +39,7 @@ import {
   type RuleProvenance,
   type Stamps,
 } from "./request-builder";
-import { forLog } from "./server-log";
+import { forLog, kindForLog } from "./server-log";
 import { resultOf, takenAsGiven, type Given } from "./snap-given";
 import { ageContradiction, questionBefore, SNAP_TABLE_VALUES, type ChatTurn, type HouseholdQuestion } from "./snap-household";
 import { memberRefusal, memberRules, type MemberRefusal } from "./snap-members";
@@ -277,7 +277,7 @@ function timed<A, R>(name: string, execute: (args: A) => Promise<R>): (args: A) 
     console.log(`[finbot:timing] tool ${name} ${ms}ms ${bytes}B`);
     if (isErr(result)) {
       const { program, kind } = result as { program?: string; kind?: string };
-      console.warn(`[finbot:tool-error] ${[name, program, kind].filter(Boolean).join(" ")}`);
+      console.warn(`[finbot:tool-error] ${[name, program, kindForLog(kind)].filter(Boolean).join(" ")}`);
     }
     if (result && typeof result === "object" && !Array.isArray(result)) {
       return { ...(result as object), _ms: ms } as R;

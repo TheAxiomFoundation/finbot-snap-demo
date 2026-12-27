@@ -13,7 +13,9 @@
  *   2. Fall back to the structural rewrite (statutes→statute etc.) for
  *      jurisdictions where it happens to line up.
  *
- * Only ids that the catalog has are fetched.
+ * Only an id that the catalog has is fetched, or one above it (a section whose
+ * paragraphs are encoded). Any other was written by the model and can hold a
+ * household's facts, and our own site's host logs the address.
  *
  * When a statute amended the law the cited text states (amendments.ts), the
  * citation also carries the amended provision's text as `amended_by`.
@@ -26,6 +28,9 @@ const CORPUS_API_BASE =
   process.env.AXIOM_CORPUS_API ?? "https://axiom-foundation.org/api/axiom";
 
 const CORPUS_PATH_BY_FILE = allCorpusPaths();
+const KNOWN = new Set(
+  Object.keys(CORPUS_PATH_BY_FILE).flatMap((id) => id.split("/").map((_, i, parts) => parts.slice(0, i + 1).join("/")))
+);
 
 export interface Citation {
   legal_id: string;
@@ -195,16 +200,13 @@ async function amendedProvision(amendment: StatutoryAmendment, citedBody: string
 
 async function doFetch(base: string): Promise<Citation> {
   const declared = CORPUS_PATH_BY_FILE[base];
-  // Any other id was written by the model. Its address isn't fetched: our own
-  // site's host logs addresses, and the framework prints one whose answer it
-  // can't store.
-  if (!declared) return citationFrom(base, structuralCorpusPath(base), "not_found", null);
+  if (!KNOWN.has(base)) return citationFrom(base, structuralCorpusPath(base), "not_found", null);
   let citation: Citation;
   let body: string | null;
 
-  // 1) Authoritative path from the source rulespec.
-  const fromDeclared = await tryFetch(declared);
-  if (fromDeclared) {
+  // 1) Authoritative path from the source rulespec, if any.
+  const fromDeclared = declared ? await tryFetch(declared) : null;
+  if (declared && fromDeclared) {
     citation = citationFrom(base, declared, "rulespec_declared", fromDeclared);
     body = fromDeclared.body;
   } else {
@@ -213,7 +215,7 @@ async function doFetch(base: string): Promise<Citation> {
     const fromStructural = await tryFetch(structural);
     citation = fromStructural
       ? citationFrom(base, structural, "structural_fallback", fromStructural)
-      : citationFrom(base, declared, "not_found", null);
+      : citationFrom(base, declared ?? structural, "not_found", null);
     body = fromStructural?.body ?? null;
   }
 
