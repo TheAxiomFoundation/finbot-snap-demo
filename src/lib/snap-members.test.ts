@@ -6,6 +6,8 @@ import { getCatalog, getProgram } from "./catalog";
 import { EngineError, runCompiled } from "./engine";
 import type { Facts } from "./request-builder";
 import { BARRED_MEMBER_FACTS, householdSize, MEMBER_CANNOT_GET_SNAP, memberRules, readStrictly } from "./snap-members";
+import { buildSystemPrompt } from "./prompts";
+import { HOUSEHOLD_QUESTION } from "./snap-household";
 import { createTools } from "./tools";
 
 vi.mock("./engine", async (importOriginal) => ({
@@ -116,9 +118,14 @@ describe("a household in which somebody can't get SNAP", () => {
     for (const program of slugs) {
       const inChat = createTools(undefined, [{ role: "user", text: "No savings, nobody is disabled. SNAP?" }]);
       const call = async (facts: Facts) => (await inChat.compute.execute!({ program, facts }, context)) as Result;
-      expect(await call(refugee), program).toMatchObject({ kind: "members_missing", ask: "How many people live in your household?" });
+      expect(await call(refugee), program).toMatchObject({ kind: "members_missing", ask: HOUSEHOLD_QUESTION });
       expect(await call({ ...refugee, household_size: 1 }), program).toMatchObject({ primary_output: "snap_benefit" });
     }
+  });
+
+  it("the assistant asks who is in the household in the same words", () => {
+    expect(HOUSEHOLD_QUESTION.split(" ")).toHaveLength(90);
+    expect(buildSystemPrompt()).toContain(HOUSEHOLD_QUESTION);
   });
 
   it("a list shorter than the household is refused, and so is a student of unknown hours who lives alone", async () => {

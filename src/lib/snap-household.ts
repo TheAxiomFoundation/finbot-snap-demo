@@ -17,6 +17,10 @@ export const SNAP_QUESTION =
   "Before I calculate SNAP: how much money does your household have in cash and bank accounts, and is anybody in it 60 or over, or disabled?";
 export const STATE_QUESTION = "Which State do you live in now?";
 export const CITY_QUESTION = "Do you live in New York City?";
+/** Who counts in a SNAP household (7 CFR 273.1). Being counted isn't being
+ *  eligible: what bars somebody is still asked for each person. */
+export const HOUSEHOLD_QUESTION =
+  "Who lives in your home? Count yourself and everybody you usually buy food and cook with, also students, babies, people without papers or on another home's SNAP. Even if they cook apart, count husband or wife, children and stepchildren under 22, parents if you're under 22, children under 18 who depend on you. Count agency foster children and people who pay fairly for meals only if you want SNAP for them. Don't count others who cook apart, live-in helpers, people in prison or nursing homes. In shelters, only your family.";
 
 export interface ChatTurn {
   role: "user" | "assistant";
