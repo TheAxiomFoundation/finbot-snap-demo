@@ -13,9 +13,10 @@
  *   2. Fall back to the structural rewrite (statutes→statute etc.) for
  *      jurisdictions where it happens to line up.
  *
- * Only an id that the catalog has is fetched, or one above it (a section whose
- * paragraphs are encoded). Any other was written by the model and can hold a
- * household's facts, and our own site's host logs the address.
+ * Only the catalog's own addresses are fetched, and those above them (a section
+ * whose paragraphs are encoded), however the id is spelled. Any other was
+ * written by the model and can hold a household's facts, and our own site's
+ * host logs the address.
  *
  * When a statute amended the law the cited text states (amendments.ts), the
  * citation also carries the amended provision's text as `amended_by`.
@@ -28,8 +29,13 @@ const CORPUS_API_BASE =
   process.env.AXIOM_CORPUS_API ?? "https://axiom-foundation.org/api/axiom";
 
 const CORPUS_PATH_BY_FILE = allCorpusPaths();
-const KNOWN = new Set(
-  Object.keys(CORPUS_PATH_BY_FILE).flatMap((id) => id.split("/").map((_, i, parts) => parts.slice(0, i + 1).join("/")))
+/** An address without what a spelling may change: case, empty parts. */
+const spelled = (path: string) => path.toLowerCase().split("/").map((part) => part.trim()).filter(Boolean).join("/");
+const CATALOG_ADDRESSES = new Map(
+  Object.entries(CORPUS_PATH_BY_FILE)
+    .flatMap(([id, declared]) => [declared, structuralCorpusPath(id)])
+    .flatMap((path) => path.split("/").map((_, i, parts) => parts.slice(0, i + 1).join("/")))
+    .map((path) => [spelled(path), path])
 );
 
 export interface Citation {
@@ -41,7 +47,7 @@ export interface Citation {
   source_url: string | null;
   /** Whether axiom-corpus actually returned body text. */
   resolved: boolean;
-  resolution: "rulespec_declared" | "structural_fallback" | "not_found";
+  resolution: "rulespec_declared" | "structural_fallback" | "not_found" | "not_fetched";
   /** The provision as amended, when a statute changed the law this text
    *  states and Axiom's encoded rules apply the amendment. */
   amended_by?: AmendedProvision;
@@ -200,7 +206,8 @@ async function amendedProvision(amendment: StatutoryAmendment, citedBody: string
 
 async function doFetch(base: string): Promise<Citation> {
   const declared = CORPUS_PATH_BY_FILE[base];
-  if (!KNOWN.has(base)) return citationFrom(base, structuralCorpusPath(base), "not_found", null);
+  const structural = CATALOG_ADDRESSES.get(spelled(structuralCorpusPath(base)));
+  if (!structural) return citationFrom(base, structuralCorpusPath(base), "not_fetched", null);
   let citation: Citation;
   let body: string | null;
 
@@ -211,7 +218,6 @@ async function doFetch(base: string): Promise<Citation> {
     body = fromDeclared.body;
   } else {
     // 2) Structural fallback (works for statutes/regulations).
-    const structural = structuralCorpusPath(base);
     const fromStructural = await tryFetch(structural);
     citation = fromStructural
       ? citationFrom(base, structural, "structural_fallback", fromStructural)

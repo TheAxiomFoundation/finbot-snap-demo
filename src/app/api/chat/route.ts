@@ -133,11 +133,12 @@ export const POST = answering("/api/chat", async (req) => {
         onError({ error }) {
           console.error("[finbot] streamText error:", forLog(error));
         },
+        // No token counts: the next prompt's would give a refusal's length.
         onStepFinish(step) {
           const now = Date.now();
           const calls = step.toolCalls.map((c) => c.toolName).join("+") || "text";
           console.log(
-            `[finbot:timing] step ${++stepIndex} ${calls} ${now - lastStepEnd}ms (total ${now - requestStart}ms, prompt ${step.usage.promptTokens}tok, completion ${step.usage.completionTokens}tok)`
+            `[finbot:timing] step ${++stepIndex} ${calls} ${now - lastStepEnd}ms (total ${now - requestStart}ms)`
           );
           lastStepEnd = now;
         },

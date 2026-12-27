@@ -222,9 +222,7 @@ describe("text or a number in a true/false fact", () => {
       expect(JSON.stringify(result)).toContain(Object.keys(facts)[0]);
       expect((result as { given: unknown[] }).given).toHaveLength(1);
     }
-    expect(warn).toHaveBeenCalledTimes(2);
-    // The kind of the question about citizenship isn't named.
-    for (const [line] of warn.mock.calls) expect(line).toMatch(/^\[finbot:tool-error\] compute( not_boolean_input)?$/);
+    expect(warn.mock.calls).toEqual([["[finbot:tool-error] compute us-ny-snap"], ["[finbot:tool-error] compute us-ny-snap"]]);
     warn.mockRestore();
   });
 });

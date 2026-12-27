@@ -64,6 +64,20 @@ describe("catalog coverage in tool cards", () => {
     for (const status of Object.values(statuses)) expect(html).toContain(status);
   });
 
+  it("says of a law that wasn't fetched only that no excerpt is available", () => {
+    const card = (resolution: string) => renderToStaticMarkup(ToolCallCard({
+      invocation: {
+        state: "result", toolCallId: "law", toolName: "fetch_citation", args: {},
+        result: { legal_id: "us:statutes/7/2011", url: "https://example.com/us/statute/7/2011", heading: null, body_excerpt: null, resolution },
+      },
+      programCoverage: statuses,
+    }));
+    expect(card("not_fetched")).toContain("No excerpt is available here.");
+    expect(card("not_fetched")).toContain('href="https://example.com/us/statute/7/2011"');
+    expect(card("not_fetched")).not.toContain("corpus");
+    expect(card("not_found")).toContain("The Axiom corpus has no text for this legal id yet.");
+  });
+
   it("shows the failed gate behind a $0 output", () => {
     const gate = {
       name: "eitc_allowed",

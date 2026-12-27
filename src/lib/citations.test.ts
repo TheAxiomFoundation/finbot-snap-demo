@@ -2,7 +2,9 @@ import fc from "fast-check";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { allCorpusPaths, getCatalog } from "./catalog";
-import { corpusPathToUrl } from "./legal-links";
+import { corpusPathToUrl, legalIdToUrl } from "./legal-links";
+
+const corpusPathOf = (url: string) => url.slice(corpusPathToUrl("").length);
 
 // Corpus documents as the live API served them on 2026-10-26, trimmed.
 const REGULATION_273_4 = {
@@ -49,23 +51,40 @@ const EARLIER =
   "For periods that end before 2025-07-04, the law then in force was 7 CFR 273.4 as it stood before P.L. 119-21, §10108; this result does not establish which version of the text it returns.";
 
 describe("the address of a citation", () => {
-  it("is fetched for the catalog's ids and those above them only, without what follows a question mark", async () => {
-    const requested = stubCorpus({ "us/statute/7/2015": STATUTE_2015_F, "us/statute/7/2015/f": STATUTE_2015_F });
+  it("is the catalog's own, or one above it, however the id is spelled, and no other is fetched", async () => {
+    const requested = stubCorpus({ "us/statute/7/2015": STATUTE_2015_F, "us/statute/7/2015/f": STATUTE_2015_F, "us/regulation/7/273/4": REGULATION_273_4 });
     const { fetchCitation } = await load();
-    expect(await fetchCitation("us:statutes/7/2015/f?rent=2846")).toMatchObject({ legal_id: "us:statutes/7/2015/f", resolved: true });
-    expect(await fetchCitation("us:statutes/7/2015")).toMatchObject({ resolved: true, resolution: "structural_fallback" });
-    for (const id of ["us:statutes/7/2015/f/rent/2846", "us:statutes/7/2015/f&rent=2846", "us:statutes/99/1", "rent $2846", ""]) {
-      expect(await fetchCitation(id), id).toMatchObject({ resolved: false, resolution: "not_found", body_excerpt: null });
+    for (const [id, path] of [
+      ["us:statutes/7/2015/f?rent=2846", "us/statute/7/2015/f"], ["us:statute/7/2015/f", "us/statute/7/2015/f"], ["us:statutes/7/2015/F/", "us/statute/7/2015/f"],
+      ["us/statute/7/2015/f", "us/statute/7/2015/f"], ["us:statutes/7/2015", "us/statute/7/2015"], ["us:statute/7/2015", "us/statute/7/2015"],
+      ["us:regulations/7/273/4", "us/regulation/7/273/4"], ["us:regulation/7/273/4#snap_member_eligible", "us/regulation/7/273/4"],
+    ]) {
+      requested.length = 0;
+      expect(await fetchCitation(id), id).toMatchObject({ resolved: true, citation_path: path, url: corpusPathToUrl(path), body_excerpt: expect.any(String) });
+      expect(requested, id).toEqual([path]);
     }
-    expect(requested).toEqual(["us/statute/7/2015/f", "us/statute/7/2015"]);
-    const known = Object.keys(allCorpusPaths());
-    await fc.assert(fc.asyncProperty(fc.string(), async (text) => {
-      const id = `us:statutes/${text}`;
-      const base = id.split(/[#?]/)[0];
-      fc.pre(!known.some((other) => other === base || other.startsWith(`${base}/`)));
-      await fetchCitation(id);
-    }), { numRuns: 200, seed: 98 });
-    expect(requested).toHaveLength(2);
+    requested.length = 0;
+    for (const id of ["us:statutes/7/2015/f/rent/2846", "us:statutes/7/2015/f&rent=2846", "us:statutes/99/1", "rent $2846", "", "constructor"]) {
+      expect(await fetchCitation(id), id).toMatchObject({ resolved: false, resolution: "not_fetched", body_excerpt: null });
+    }
+    expect(requested).toEqual([]);
+    const above = (path: string) => path.split("/").map((_, i, parts) => parts.slice(0, i + 1).join("/"));
+    const byStructure = (id: string) => corpusPathOf(legalIdToUrl(id));
+    const catalog = new Set(Object.entries(allCorpusPaths()).flatMap(([id, declared]) => [...above(declared), ...above(byStructure(id))]));
+    await fc.assert(fc.asyncProperty(fc.constantFrom("us:statutes/", "us:regulations/7/", ""), fc.string(), async (start, text) => {
+      requested.length = 0;
+      await fetchCitation(start + text);
+      expect(requested.filter((path) => !catalog.has(path))).toEqual([]);
+    }), { numRuns: 300, seed: 98 });
+  });
+
+  it("is fetched for every id in the catalog", async () => {
+    const requested = stubCorpus({});
+    const { fetchCitation } = await load();
+    const fetched = await Promise.all(Object.keys(allCorpusPaths()).map((id) => fetchCitation(id)));
+    expect(fetched.filter(({ resolution }) => resolution !== "not_found")).toEqual([]);
+    const seen = new Set(requested);
+    expect(Object.values(allCorpusPaths()).filter((path) => !seen.has(path))).toEqual([]);
   });
 
   it("has a path in the catalog for every id that a result can cite", () => {

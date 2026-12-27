@@ -39,7 +39,7 @@ import {
   type RuleProvenance,
   type Stamps,
 } from "./request-builder";
-import { forLog, kindForLog } from "./server-log";
+import { forLog, logRefusal } from "./server-log";
 import { resultOf, takenAsGiven, type Given } from "./snap-given";
 import { ageContradiction, questionBefore, SNAP_TABLE_VALUES, type ChatTurn, type HouseholdQuestion } from "./snap-household";
 import { memberRefusal, memberRules, type MemberRefusal } from "./snap-members";
@@ -266,19 +266,16 @@ function engineFailure(err: unknown): { error: string; hint: string } {
 }
 
 /** Wrap a tool executor so every object result carries `_ms` (execution time)
- *  and the server logs a timing line. This is how we attribute latency between
+ *  and the server logs a timing line, or the tool and the program alone where
+ *  there is no result. This is how we attribute latency between
  *  engine work (fast) and LLM round-trips (slow). */
 function timed<A, R>(name: string, execute: (args: A) => Promise<R>): (args: A) => Promise<R> {
   return async (args: A) => {
     const started = Date.now();
     const result = await execute(args);
     const ms = Date.now() - started;
-    const bytes = JSON.stringify(result)?.length ?? 0;
-    console.log(`[finbot:timing] tool ${name} ${ms}ms ${bytes}B`);
-    if (isErr(result)) {
-      const { program, kind } = result as { program?: string; kind?: string };
-      console.warn(`[finbot:tool-error] ${[name, program, kindForLog(kind)].filter(Boolean).join(" ")}`);
-    }
+    if (isErr(result)) logRefusal(name, getProgram(String((args as { program?: unknown }).program))?.slug);
+    else console.log(`[finbot:timing] tool ${name} ${ms}ms`);
     if (result && typeof result === "object" && !Array.isArray(result)) {
       return { ...(result as object), _ms: ms } as R;
     }

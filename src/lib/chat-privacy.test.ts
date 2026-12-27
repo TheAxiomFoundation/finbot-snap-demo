@@ -9,14 +9,15 @@ import posthog from "posthog-js";
 import ts from "typescript";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { mockRun } from "../../scripts/mock-engine";
+import { mockRun, passing } from "../../scripts/mock-engine";
 import { answers } from "../../scripts/snap-scenarios";
 import { fetchCitation } from "./citations";
 import { EngineError, runCompiled } from "./engine";
 import * as grounding from "./grounding";
 import * as pausedAnswer from "./paused-answer";
 import * as serverLog from "./server-log";
-import { tools } from "./tools";
+import type { ChatTurn } from "./snap-household";
+import { createTools, tools } from "./tools";
 
 vi.mock("./engine", async (importOriginal) => ({ ...(await importOriginal<typeof import("./engine")>()), runCompiled: vi.fn() }));
 vi.mock("./citations", async (importOriginal) => ({ ...(await importOriginal<typeof import("./citations")>()), fetchCitation: vi.fn() }));
@@ -64,6 +65,10 @@ function spiedConsole() {
     return calls;
   };
 }
+
+/** Console calls in full, each with all its arguments, but without the number of
+ *  milliseconds. */
+const withoutTimes = (calls: unknown[][]) => calls.map((call) => call.map((part) => (typeof part === "string" ? part.replace(/\b\d+ms\b/g, "Nms") : part)));
 
 /** Console calls as the console would print them, in full: an error object
  *  shows everything it carries. */
@@ -157,7 +162,7 @@ describe("conversation privacy", () => {
     expect(serverConsole.error.mock.calls).toEqual([
       ["[finbot:tool-repair] compute repair failed:", "Error"], ["[finbot] streamText error:", "AI_InvalidToolArgumentsError"],
     ]);
-    expect(printed(Object.values(serverConsole).flatMap((method) => method.mock.calls))).not.toContain("1373");
+    expect(printed(Object.values(serverConsole).flatMap((method) => method.mock.calls))).not.toMatch(/1373|household|income|estimate/);
 
     const clientConsole = recordingConsole();
     chatErrorHandler(clientConsole)(new Error(message));
@@ -166,62 +171,91 @@ describe("conversation privacy", () => {
 
   it("keeps the chat out of the server log when the model's provider fails, or a figure has no source", async () => {
     // The error carries the whole request, and its text may quote it.
+    const content = "I earn $1,373 a month.";
     const failure = new ai.APICallError({
-      message: "Invalid input: I earn $1,373", url: "https://example.com", statusCode: 400, isRetryable: false,
-      requestBodyValues: { messages: [{ role: "user", content: "I earn $1,373" }] }, responseBody: "I earn $1,373",
+      message: `Invalid input: ${content}`, url: "https://example.com", statusCode: 400, isRetryable: false,
+      requestBodyValues: { messages: [{ role: "user", content }] }, responseBody: content,
     });
     expect(printed([failure])).toContain("requestBodyValues");
-    const post = async (file: string, model: MockLanguageModelV1) => {
+    /** Every console call of the request, whole. */
+    const linesOf = async (route: "chat" | "raw", model: MockLanguageModelV1) => {
+      const calls = spiedConsole();
       const serverConsole = recordingConsole();
-      const response = await loadRoute(file, model, serverConsole)(new Request("http://localhost/api", {
-        method: "POST", body: JSON.stringify({ messages: [{ role: "user", content: "I earn $1,373 a month." }] }),
+      const response = await loadRoute(`app/api/${route}/route.ts`, model, serverConsole)(new Request("http://localhost/api", {
+        method: "POST", body: JSON.stringify({ messages: [{ role: "user", content }] }),
       }));
       await response.text();
-      expect(printed(Object.values(serverConsole).flatMap((method) => method.mock.calls))).not.toMatch(/1,?373|98,?765|earn/);
-      return serverConsole;
+      return withoutTimes([...calls(), ...Object.values(serverConsole).flatMap((method) => method.mock.calls)]);
     };
     const failing = new MockLanguageModelV1({ doStream: async () => { throw failure; }, doGenerate: async () => { throw failure; } });
-    expect((await post("app/api/chat/route.ts", failing)).error.mock.calls).toEqual([["[finbot] streamText error:", "AI_APICallError 400"]]);
-    expect((await post("app/api/raw/route.ts", failing)).error.mock.calls).toEqual([["[finbot] /api/raw failed:", "AI_APICallError 400"]]);
+    expect(await linesOf("chat", failing)).toEqual([["[finbot] streamText error:", "AI_APICallError 400"]]);
+    expect(await linesOf("raw", failing)).toEqual([["[finbot] /api/raw failed:", "AI_APICallError 400"]]);
     const answered = new MockLanguageModelV1({
       doStream: async () => ({
         stream: convertArrayToReadableStream([
           { type: "text-delta", textDelta: "That is about $98,765." },
-          { type: "finish", finishReason: "stop", usage: { promptTokens: 1, completionTokens: 1 } },
+          { type: "finish", finishReason: "stop", usage: { promptTokens: 4_321, completionTokens: 8_642 } },
         ]),
         rawCall: { rawPrompt: null, rawSettings: {} },
       }),
     });
-    expect((await post("app/api/chat/route.ts", answered)).warn.mock.calls).toEqual([["[finbot:grounding] ungrounded figures: 1"]]);
+    expect(await linesOf("chat", answered)).toEqual([["[finbot:timing] step 1 text Nms (total Nms)"], ["[finbot:grounding] ungrounded figures: 1"]]);
   });
 
-  it("keeps a household's facts out of the server log when a tool refuses or the engine fails", async () => {
+  /** A tool's result, and every console call that it made, whole. */
+  async function logged(name: "compute" | "lookup_value", args: object, chat?: ChatTurn[]) {
     const calls = spiedConsole();
-    const run = async (name: "compute" | "lookup_value", args: object) =>
-      expect(await (tools[name].execute as unknown as (args: object, options: object) => Promise<object>)(args, { toolCallId: "t", messages: [] })).toHaveProperty("error");
-    const facts = { taxable_income: 1373 };
-    for (const message of ["no arm matches 1373", "parameter `x` has no value for key `1373` at 2026-01-01", "missing input `x` for entity `1373`"]) {
-      vi.mocked(runCompiled).mockRejectedValue(new EngineError(message));
-      await run("compute", { program: "us-fiit", facts });
-      await run("lookup_value", { program: "us-fiit", facts, output: "regular_tax_before_credits" });
+    const result = await (createTools(undefined, chat)[name].execute as unknown as (args: object, options: object) => Promise<Record<string, unknown>>)(args, { toolCallId: "t", messages: [] });
+    return { result, lines: withoutTimes(calls()) };
+  }
+
+  it("names the tool and the program for a refusal, and nothing that tells one refusal from another", async () => {
+    const [NY, CO] = ["us-ny-snap", "us-co-snap"];
+    const { facts } = answers(NY);
+    const refusals: Array<[kind: string, args: { program: string; facts?: object; members?: object[] }, chat?: ChatTurn[]]> = [
+      ["member_cannot_get_snap", { program: NY, facts: { ...facts, household_size: 2, household_member_ineligible_to_participate_in_snap: true }, members: [{}, {}] }],
+      ["student_facts_missing", { program: NY, facts, members: [{ facts: { enrolled_in_college_or_university_degree_program: true } }] }],
+      ["members_missing", { program: NY, facts: { ...facts, household_size: 3 }, members: [{}, {}] }],
+      ["unstated_citizenship", { program: NY, facts, members: [{ facts: { member_is_refugee: true } }] }],
+      ["age_contradicts_answer", { program: NY, facts, members: [{ facts: { member_age: 67 } }] }],
+      ["household_facts_missing", { program: NY, facts }, [{ role: "user", text: "How much SNAP in New York?" }]],
+      ["snap_not_determined", { program: CO, facts: answers(CO).facts }],
+      ["not_boolean_input", { program: NY, facts, members: [{ facts: { member_is_refugee: "1373" } }] }],
+      ["program_paused", { program: "us-ga-snap", facts: { household_size: 3 } }],
+    ];
+    for (const [kind, args, chat] of refusals) {
+      vi.mocked(runCompiled).mockImplementation(mockRun(kind === "snap_not_determined" ? (rule) => (rule === "snap_eligible" ? "not_holds" : passing(rule)) : passing));
+      for (const name of ["compute", "lookup_value"] as const) {
+        const { result, lines } = await logged(name, name === "compute" ? args : { ...args, output: "snap_benefit" }, chat);
+        expect(result.kind, `${name} ${kind}`).toBe(kind);
+        expect(lines, `${name} ${kind}`).toEqual([[`[finbot:tool-error] ${name} ${args.program}`]]);
+      }
+      // Nor as the name of an error.
+      expect(serverLog.forLog(Object.assign(new Error("x"), { kind })), kind).toBe("Error");
     }
-    await run("compute", { program: "us-fiit", facts: { ...facts, no_such_input: "1373" } });
-    await run("lookup_value", { program: "us-fiit", facts, output: "1373" });
-    await run("compute", { program: "1373", facts });
-    await run("compute", { program: "us-ny-snap", members: [{ facts: { member_is_refugee: "1373" } }] });
-    await run("compute", { program: "us-ny-snap", members: [{ facts: { member_age: 67 } }] });
-    // A line on time and length for each tool stays, without its inputs.
-    const lines = calls().filter(([line, ...more]) => more.length > 0 || !/^\[finbot:timing\] tool \w+ \d+ms \d+B$/.test(String(line)));
-    expect(lines).toContainEqual(["[finbot] compute failed:", "engine_error", "program:", "us-fiit"]);
-    expect(lines).toContainEqual(["[finbot] lookup_value failed:", "engine_error", "program:", "us-fiit"]);
-    expect(lines).toContainEqual(["[finbot:tool-error] compute us-fiit no_parameter_value"]);
-    // Nor what a refusal says about the household.
-    expect(lines).toContainEqual(["[finbot:tool-error] compute us-ny-snap"]);
-    expect(printed(lines)).not.toMatch(/age_contradicts|citizenship/);
-    expect(printed(lines)).not.toMatch(/1373|67/);
   });
 
-  it("keeps the text of a failure out of the server log where the answer goes on, or the citation fails", async () => {
+  it("keeps a household's facts out of the server log when the engine fails or the call is wrong, and gives no length of a result", async () => {
+    const [program, facts] = ["us-fiit", { taxable_income: 1373 }];
+    for (const [name, args] of [["compute", { program, facts }], ["lookup_value", { program, facts, output: "regular_tax_before_credits" }]] as const) {
+      const refused = [`[finbot:tool-error] ${name} ${program}`];
+      for (const message of ["no arm matches 1373", "missing input `x` for entity `1373`"]) {
+        vi.mocked(runCompiled).mockRejectedValue(new EngineError(message));
+        expect((await logged(name, args)).lines, message).toEqual([refused, [`[finbot] ${name} failed:`, "engine_error", "program:", program]]);
+      }
+      vi.mocked(runCompiled).mockRejectedValue(new EngineError("parameter `x` has no value for key `1373` at 2026-01-01"));
+      expect((await logged(name, args)).lines).toEqual([refused]);
+    }
+    expect((await logged("compute", { program, facts: { ...facts, no_such_input: "1373" } })).lines).toEqual([["[finbot:tool-error] compute us-fiit"]]);
+    expect((await logged("lookup_value", { program, facts, output: "1373" })).lines).toEqual([["[finbot:tool-error] lookup_value us-fiit"]]);
+    expect((await logged("compute", { program: "1373", facts })).lines).toEqual([["[finbot:tool-error] compute"]]);
+    vi.mocked(runCompiled).mockImplementation(mockRun());
+    const { result, lines } = await logged("compute", { program: "us-ny-snap", facts: answers("us-ny-snap").facts });
+    expect(result).toHaveProperty("outputs");
+    expect(lines).toEqual([["[finbot:timing] tool compute Nms"]]);
+  });
+
+  it("doesn't say which check failed where the answer goes on, nor the text of a failed citation", async () => {
     // The run for an adult's age fails, after the one for the unstated age.
     vi.mocked(runCompiled).mockImplementation(async (slug, request) => {
       if (request.dataset.inputs.some((i) => i.name.endsWith("#input.member_age") && Number(i.value.value) > 0)) throw new Error("rent $2846");
@@ -230,16 +264,14 @@ describe("conversation privacy", () => {
       for (const result of response.results) if (result.entity_id === "person:1") result.trace = { [rule]: { kind: "judgment", name: rule, outcome: "holds", dependencies: [] } };
       return response;
     });
+    const { result, lines } = await logged("compute", { program: "us-ny-snap", facts: answers("us-ny-snap").facts, members: [{}] });
+    expect(result).toHaveProperty("outputs");
+    expect(lines).toEqual([["[finbot:timing] tool compute Nms"], ["[finbot] secondary check failed:", "us-ny-snap"]]);
     vi.mocked(fetchCitation).mockRejectedValue(new Error("rent $2846"));
     const calls = spiedConsole();
-    const execute = (name: "compute" | "fetch_citation", args: object) => (tools[name].execute as unknown as (args: object, options: object) => Promise<object>)(args, { toolCallId: "t", messages: [] });
-    const computed = await execute("compute", { program: "us-ny-snap", facts: answers("us-ny-snap").facts, members: [{}] });
-    await expect(execute("fetch_citation", { legal_id: "us:statutes/7/2017/a" })).rejects.toThrow("rent $2846");
-    const lines = calls();
-    expect(computed).toHaveProperty("outputs");
-    expect(lines).toContainEqual(["[finbot] unstated-age probe failed:", "Error", "program:", "us-ny-snap", "slot:", "member_age"]);
-    expect(lines).toContainEqual(["[finbot] fetch_citation failed:", "Error"]);
-    expect(printed(lines)).not.toMatch(/2846|rent/);
+    const cited = (tools.fetch_citation.execute as unknown as (args: object, options: object) => Promise<object>)({ legal_id: "us:statutes/7/2017/a" }, { toolCallId: "t", messages: [] });
+    await expect(cited).rejects.toThrow("rent $2846");
+    expect(calls()).toEqual([["[finbot] fetch_citation failed:", "Error"]]);
   });
 
   it("answers a request that can't be read itself, so that the framework doesn't print it", async () => {
