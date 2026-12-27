@@ -24,13 +24,10 @@ const GREEN_CARD = "member_is_lawful_permanent_resident";
 const NO_WAIT = ["member_is_refugee", "member_is_asylee", "member_has_deportation_or_removal_withheld"];
 const UNDER_18 = "member_is_under_age_eighteen";
 const CERTIFIED_UNFIT = "member_medically_certified_physically_or_mentally_unfit_for_employment";
-/** Whether a fact says a number. A blank one doesn't, and neither does "student_age: false". */
-const isNumber = (value: unknown) => typeof value !== "boolean" && String(value ?? "").trim() !== "" && Number.isFinite(Number(value));
-const ageOf = (facts: Facts) => statedAge(Object.fromEntries(Object.entries(facts).filter(([, value]) => isNumber(value))));
 /** "60 or over or disabled" means disabled for somebody whose stated age is under 60. */
 const tooIll = (facts: Facts) =>
   facts.member_physically_or_mentally_unfit_for_employment === true || facts.member_receives_blindness_or_disability_benefits === true ||
-  (facts.snap_member_is_elderly_or_disabled === true && (ageOf(facts) ?? 60) < 60);
+  (facts.snap_member_is_elderly_or_disabled === true && (statedAge(facts) ?? 60) < 60);
 /** Hours of work a week, as the general rule and the students' rule name them. */
 const WORK_HOURS = ["member_weekly_work_hours", "student_paid_employment_hours_per_week", "student_self_employment_hours_per_week"];
 const ABAWD_HOURS = ["member_abawd_weekly_work_hours", "member_abawd_monthly_work_hours"];
@@ -49,7 +46,7 @@ const OPEN_CASES: ReadonlyArray<{ about: string; work?: true; when: (facts: Fact
   {
     // No wait under 18 (7 CFR 273.4(a)(6)(ii)(J)). The rules don't take it from the age.
     about: "children with a green card",
-    when: (facts) => facts[GREEN_CARD] === true && facts[UNDER_18] !== true && (ageOf(facts) ?? 18) < 18,
+    when: (facts) => facts[GREEN_CARD] === true && facts[UNDER_18] !== true && (statedAge(facts) ?? 18) < 18,
     add: { [UNDER_18]: true },
   },
   {
@@ -63,7 +60,7 @@ const OPEN_CASES: ReadonlyArray<{ about: string; work?: true; when: (facts: Fact
     // Twenty hours of work a week are enough (7 CFR 273.24(a)(1)(i)). The rules read them only under names of their own.
     about: "adults who work 20 hours a week",
     work: true,
-    when: (facts) => monthsUsed(facts) >= 3 && WORK_HOURS.some((name) => Number(facts[name] ?? 0) >= 20) && !ABAWD_HOURS.some((name) => isNumber(facts[name])),
+    when: (facts) => monthsUsed(facts) >= 3 && WORK_HOURS.some((name) => Number(facts[name] ?? 0) >= 20) && ABAWD_HOURS.every((name) => facts[name] === undefined),
     add: { [ABAWD_HOURS[0]]: 20 },
   },
   {
@@ -113,11 +110,9 @@ async function openPerson(options: BuildOptions): Promise<UndeterminedSnap | nul
   const settled = Object.keys(person).some((name) => person[name] !== false && hidden.has(name));
   const cases = OPEN_CASES.filter(({ when, work }) => when(person) && !(work && settled));
   if (cases.length === 0) return null;
-  const added = Object.assign({}, ...cases.map(({ add }) => add)) as Facts;
-  // The work rule reads one of the names for an age, and an unknown age as a child's.
-  const adult = added[MONTHS_USED] !== undefined && person[UNDER_18] !== true && person.snap_member_is_elderly_or_disabled !== true;
-  const age = ageOf(person) ?? (adult ? 18 : null);
-  if (!isNumber(person.member_age) && age !== null) added.member_age = age;
+  // The work rule reads one of the names for an age.
+  const age = statedAge(person);
+  const added = Object.assign({}, person.member_age === undefined && age !== null && { member_age: age }, ...cases.map(({ add }) => add)) as Facts;
   const turned = { ...options, members: [{ ...members?.[0], facts: { ...members?.[0]?.facts, ...added } }] };
   // Not the amount: in a first month it can be missing for another reason.
   // A looked-up rule about the person is compared itself: citizenship stays settled whatever the months say.

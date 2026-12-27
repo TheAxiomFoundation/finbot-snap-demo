@@ -58,8 +58,7 @@ const OPEN: Array<[Facts, string, Facts, "holds" | "not_holds"]> = [
   ...[UNFIT, "member_receives_blindness_or_disability_benefits", FLAG].map((ill): (typeof OPEN)[number] => [{ member_age: 40, [ill]: true, [MONTHS]: 5 }, "people who are disabled or too ill to work", { [CERTIFIED]: true }, "holds"]),
   ...HOURS.map((hours): (typeof OPEN)[number] => [{ member_age: 40, [hours]: 25, [MONTHS]: 5 }, "adults who work 20 hours a week", { member_abawd_weekly_work_hours: 20 }, "holds"]),
   [{ member_age: 40, [HOURS[0]]: 24, member_abawd_monthly_work_hours: "", [MONTHS]: 5 }, "adults who work 20 hours a week", { member_abawd_weekly_work_hours: 20 }, "holds"],
-  // No age at all, or a blank one beside another name for it.
-  [{ [MONTHS]: 3 }, "the three months that adults without enough work can get", { [MONTHS]: 4, member_age: 18 }, "not_holds"],
+  // A blank age beside another name for it.
   [{ member_age: "", student_age: 36, [MONTHS]: 3 }, "the three months that adults without enough work can get", { [MONTHS]: 4, member_age: 36 }, "not_holds"],
   ...([{ member_age: 40 }, { student_age: 40 }, { member_age: 62, [FLAG]: true }] as Facts[]).map((person): (typeof OPEN)[number] => [{ ...person, [MONTHS]: 3 }, "the three months that adults without enough work can get", { [MONTHS]: 4 }, "not_holds"]),
 ];
@@ -203,13 +202,29 @@ describe.skipIf(!engineAvailable())("on the real engine", () => {
       const months = { member_age: 40, [MONTHS]: 3 };
       for (const [person, benefit] of [
         [{ member_age: 40, [MONTHS]: 2 }, 298], [{ ...months, member_is_pregnant: true }, 298], [{ ...months, member_abawd_weekly_work_hours: 20, member_abawd_monthly_work_hours: 80 }, 298], [{ ...months, [UNFIT]: true }, 298], [{ ...months, [FLAG]: true }, 298], [{ ...months, [HOURS[0]]: 25 }, 298], [{ ...months, [HOURS[1]]: 20 }, 298], [{ ...months, [HOURS[0]]: 24, member_abawd_monthly_work_hours: "" }, 298], [{ ...months, [HOURS[0]]: 24, member_abawd_weekly_work_hours: false }, 298],
-        [{ [MONTHS]: 3, [FLAG]: true }, 298], [{ [MONTHS]: 3, member_is_pregnant: true }, 298], [{ member_age: 40, [HOURS[0]]: 19, [MONTHS]: 5 }, 0], [{ member_age: 40, [UNFIT]: true, [CERTIFIED]: true, [MONTHS]: 5 }, 298],
+        [{ [MONTHS]: 3 }, 298], [{ [MONTHS]: 3, [FLAG]: true }, 298], [{ [MONTHS]: 3, member_is_pregnant: true }, 298], [{ member_age: 40, [HOURS[0]]: 19, [MONTHS]: 5 }, 0], [{ member_age: 40, [UNFIT]: true, [CERTIFIED]: true, [MONTHS]: 5 }, 298],
         [{ member_age: 40, [MONTHS]: 5 }, 0], [{ member_age: 30, ...IMMIGRANT }, 0],
         ...NO_WAIT.flatMap((status) => [[{ member_age: 30, member_is_us_citizen: false, [status]: true }, 0], [{ member_age: 30, ...IMMIGRANT, [status]: true, qualified_alien_five_year_status_period_met: true }, 298]]),
         [{ member_age: 30, ...IMMIGRANT, member_is_amerasian_immigrant: true }, 298], [{ member_age: 30, ...IMMIGRANT, member_is_cuban_or_haitian_entrant: true }, 298], [{ member_age: 10, member_is_us_citizen: false }, 0],
         // The green card is settled, and the months decide alone: used up either way.
         [{ member_age: 30, ...IMMIGRANT, member_is_refugee: true, [MONTHS]: 5 }, 0],
       ] as Array<[Facts, number]>) expect(await answer(slug, person), `${slug} ${JSON.stringify(person)}`).toBe(benefit);
+    }
+  }, 120_000);
+
+  it("reads a blank or a yes or no in a number field as not said, for the calculation and the comparison", async () => {
+    const shared = { [MONTHS]: 3, member_abawd_weekly_work_hours: 20 };
+    for (const slug of ["us-ca-snap", "us-ny-snap", COLORADO]) {
+      for (const blank of ["", " ", false]) {
+        // Shared facts with a member's blank on top: the stated hours count, with and without an age.
+        for (const age of [{}, { member_age: 40 }] as Facts[]) {
+          const result = await compute(slug, { ...shared, ...age }, [{ member_abawd_weekly_work_hours: blank, member_age: age.member_age ?? blank }]);
+          expect(numericOutput(result as unknown as ShapedResult, "snap_benefit"), `${slug} ${JSON.stringify([blank, age])}`).toBe(298);
+        }
+        expect(await compute(slug, {}, [{ member_age: 40, [MONTHS]: 3, person_age: blank }]), slug).toMatchObject({ kind: "snap_not_determined" });
+      }
+      // The months don't hide an open question on immigration, whatever is known of the age.
+      expect(await compute(slug, {}, [{ ...IMMIGRANT, member_is_asylee: true, [MONTHS]: 3 }]), slug).toMatchObject({ kind: "snap_not_determined" });
     }
   }, 120_000);
 
