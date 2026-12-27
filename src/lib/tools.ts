@@ -87,10 +87,15 @@ function pausedProgram(slug: string): PausedProgram {
 
 /** The program, or the error to return in its place. describe_program,
  *  compute and lookup_value all start here, so a paused program never reaches
- *  the engine and its inputs are never offered. */
-function programOr404(slug: string): CatalogProgram | PausedProgram | { error: string; known_slugs: string[] } {
+ *  the engine and its inputs are never offered. A food stamp value looked up
+ *  under a paused cash program gets the reply for that State's SNAP. */
+function programOr404(slug: string, output?: string): CatalogProgram | PausedProgram | { error: string; known_slugs: string[] } {
   const program = getProgram(slug);
-  if (program) return isPaused(program.slug) ? pausedProgram(program.slug) : program;
+  if (program && isPaused(program.slug)) {
+    const asked = program.outputs.find((o) => o.name === output || (o.id !== null && o.id === output));
+    return pausedProgram((asked && pausedSnapOf(program, asked)) ?? program.slug);
+  }
+  if (program) return program;
   return {
     error: `unknown program: ${slug}`,
     known_slugs: nearestNames(slug, getCatalog().programs.map((p) => p.slug), 8),
@@ -453,7 +458,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
         members: MembersSchema.optional(),
       }),
       execute: timed(async ({ program: slug, output, period, facts, members }) => {
-        const program = programOr404(slug);
+        const program = programOr404(slug, output);
         if (isErr(program)) return program;
         try {
           const meta = resolveOutput(program, output);

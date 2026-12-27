@@ -3,7 +3,9 @@
  *
  * One line per program. The tools, the pre-fetch, the system prompt, the
  * check on every answer, the front page's count and the program pages read
- * this list.
+ * this list, and go by the program: a State's SNAP stays when its cash
+ * assistance is paused. Only pausedStatesIn looks for a State's name, and that
+ * is about SNAP alone.
  *
  * To bring a State back, delete its line; no other code needs an edit. The
  * one test that names the States then fails until its list is shortened too,
@@ -16,8 +18,9 @@ import type { CatalogOutput, CatalogProgram } from "./catalog";
 const NO_SAVINGS_OR_RESIDENCE_TEST = "don't check a household's savings or whether it lives in the State";
 const NO_ELIGIBILITY_TEST = "don't test whether a household qualifies at all";
 
-/** Program slug → the State, and what its rules leave out. */
-export const PAUSED_PROGRAMS: Record<string, { state: string; gap: string }> = {
+/** Program slug → the State, what its SNAP rules leave out, and whom to ask
+ *  where that isn't an office of the State. */
+export const PAUSED_PROGRAMS: Record<string, { state: string; gap?: string; office?: string }> = {
   "us-al-snap": { state: "Alabama", gap: NO_SAVINGS_OR_RESIDENCE_TEST },
   "us-az-snap": { state: "Arizona", gap: NO_ELIGIBILITY_TEST },
   "us-fl-snap": { state: "Florida", gap: NO_SAVINGS_OR_RESIDENCE_TEST },
@@ -26,15 +29,39 @@ export const PAUSED_PROGRAMS: Record<string, { state: string; gap: string }> = {
   "us-nc-snap": { state: "North Carolina", gap: NO_SAVINGS_OR_RESIDENCE_TEST },
   "us-sc-snap": { state: "South Carolina", gap: NO_SAVINGS_OR_RESIDENCE_TEST },
   "us-tn-snap": { state: "Tennessee", gap: NO_SAVINGS_OR_RESIDENCE_TEST },
+  // Cash assistance, every program of the catalog. An ordinary family can get
+  // a wrong amount or a wrong verdict: the rules leave out income, a table, a
+  // limit or a deduction, or take an unanswered question for a no.
+  "us-ak-tanf": { state: "Alaska" },
+  "us-al-tanf": { state: "Alabama" },
+  "us-ar-tanf": { state: "Arkansas" },
+  "us-az-tanf": { state: "Arizona" },
+  "us-ca-tanf": { state: "California", office: "Your county's CalWORKs office" },
+  "us-co-tanf": { state: "Colorado" },
+  "us-ct-tanf": { state: "Connecticut" },
+  "us-de-tanf": { state: "Delaware" },
+  "us-fl-tca": { state: "Florida" },
+  "us-ga-tanf": { state: "Georgia" },
+  "us-in-tanf": { state: "Indiana" },
+  "us-ks-tanf": { state: "Kansas" },
+  "us-md-tca": { state: "Maryland" },
+  "us-me-tanf": { state: "Maine" },
+  "us-ny-tanf": { state: "New York" },
+  "us-tx-tanf": { state: "Texas" },
+  "us-ut-tanf": { state: "Utah" },
 };
 
 export function isPaused(slug: string): boolean {
   return Object.hasOwn(PAUSED_PROGRAMS, slug);
 }
 
+/** Whether a paused program is a State's SNAP, not its cash assistance. */
+export const isSnapSlug = (slug: string): boolean => slug.endsWith("-snap");
+
 function pausedReason(slug: string): string {
-  const { state, gap } = PAUSED_PROGRAMS[slug];
-  return `Axiom can't calculate SNAP for ${state} yet: its ${state} rules ${gap}, so an amount could be wrong. Your State's SNAP office can tell you whether you qualify and for how much.`;
+  const { state, gap, office } = PAUSED_PROGRAMS[slug];
+  const [benefit, why] = isSnapSlug(slug) ? ["SNAP", `its ${state} rules ${gap}`] : ["cash assistance", "its rules for it aren't complete"];
+  return `Axiom can't calculate ${benefit} for ${state} yet: ${why}, so an amount could be wrong. ${office ?? `Your State's ${benefit} office`} can tell you whether you qualify and for how much.`;
 }
 
 /** What the chatbot answers for a paused program. */
@@ -47,9 +74,9 @@ export function pausedNotice(slug: string): string {
   return `${pausedReason(slug)} The chatbot can still explain the law, or estimate other programs.`;
 }
 
-/** The paused programs whose State a text names in full, as whole words. */
+/** The paused SNAP programs whose State a text names in full, as whole words. */
 export const pausedStatesIn = (text: string): string[] =>
-  Object.keys(PAUSED_PROGRAMS).filter((slug) => new RegExp(`\\b${PAUSED_PROGRAMS[slug].state}\\b`, "i").test(text));
+  Object.keys(PAUSED_PROGRAMS).filter((slug) => isSnapSlug(slug) && new RegExp(`\\b${PAUSED_PROGRAMS[slug].state}\\b`, "i").test(text));
 
 /** Whether a rule under another program is a food stamp rule. Florida's cash
  *  program is encoded from a manual that covers both, which numbers its food

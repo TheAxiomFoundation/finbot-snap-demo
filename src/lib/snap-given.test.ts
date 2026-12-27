@@ -165,7 +165,7 @@ describe("the tools", () => {
       const [, request] = vi.mocked(runCompiled).mock.calls.find(([program]) => program === slug)!;
       expect(sentIn(request, SAVINGS[slug])["household:1"]).toBe(700);
     }
-    expect(await tools.compute.execute!({ program: "us-ga-tanf" }, context)).not.toHaveProperty("taken_as_given");
+    expect(await tools.compute.execute!({ program: "us-fiit" }, context)).not.toHaveProperty("taken_as_given");
   });
 });
 
