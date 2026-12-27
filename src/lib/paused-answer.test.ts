@@ -419,8 +419,10 @@ describe("the routes", () => {
     expect(inTurn.text).toContain(MEMBER_CANNOT_GET_SNAP);
     for (const id of ["everybody", "without"]) expect(inTurn.results[id], id).toMatchObject({ kind: "member_cannot_get_snap" });
     const atOnce = await both([[...everybody, ...without], say("Nothing for you.")], question);
+    expect(atOnce.text).toContain(MEMBER_CANNOT_GET_SNAP);
     expect(atOnce.results.everybody).toMatchObject({ kind: "member_cannot_get_snap" });
-    expect(atOnce.results.without.outputs?.find((o: { name: string }) => o.name === "snap_benefit").value ?? null).toBeNull();
+    // Two calls at once run side by side, as before: the second isn't refused, but it has no amount.
+    expect(atOnce.results.without).toMatchObject({ outputs: expect.arrayContaining([expect.objectContaining({ name: "snap_eligible", value: "holds" }), expect.objectContaining({ name: "snap_benefit", value: null })]) });
     vi.mocked(runCompiled).mockImplementation(mockRun());
   });
 

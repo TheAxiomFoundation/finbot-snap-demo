@@ -64,7 +64,7 @@ describe("catalog coverage in tool cards", () => {
     for (const status of Object.values(statuses)) expect(html).toContain(status);
   });
 
-  it("says of a law that wasn't fetched only that no excerpt is available", () => {
+  it("says of a law without its text only what is known", () => {
     const card = (resolution: string) => renderToStaticMarkup(ToolCallCard({
       invocation: {
         state: "result", toolCallId: "law", toolName: "fetch_citation", args: {},
@@ -76,6 +76,16 @@ describe("catalog coverage in tool cards", () => {
     expect(card("not_fetched")).toContain('href="https://example.com/us/statute/7/2011"');
     expect(card("not_fetched")).not.toContain("corpus");
     expect(card("not_found")).toContain("The Axiom corpus has no text for this legal id yet.");
+    expect(card("unavailable")).toContain("The text isn’t available right now.");
+    expect(card("unavailable")).not.toContain("corpus");
+    // The line about the step says the same whatever came of it.
+    const { ActivityTrail } = loadComponent<{ ActivityTrail: (props: { invocations: ToolInvocation[] }) => React.ReactElement }>("ActivityTrail.tsx", { "react/jsx-runtime": jsxRuntime });
+    const step = { toolCallId: "law", toolName: "fetch_citation", args: { legal_id: "us:statutes/7/2011" } };
+    const line = (invocation: ToolInvocation) => renderToStaticMarkup(ActivityTrail({ invocations: [invocation] }));
+    expect(line({ ...step, state: "call" })).toContain("looking up us:statutes/7/2011");
+    for (const resolution of ["not_fetched", "unavailable", "not_found", "structural_fallback"]) {
+      expect(line({ ...step, state: "result", result: { resolution } }), resolution).toContain("looked up us:statutes/7/2011");
+    }
   });
 
   it("shows the failed gate behind a $0 output", () => {
@@ -246,7 +256,7 @@ describe("compact session notice", () => {
     expect(html).toContain("chat errors masked");
     expect(html).toContain("console recording is disabled");
     // True only as long as chat-privacy.test.ts holds.
-    expect(html).toContain("the facts used in a calculation go to Axiom’s engine on Modal. Our own code writes nothing about your question or the answer to the server log.");
+    expect(html).toContain("the facts used in a calculation go to Axiom’s engine on Modal; if a calculation takes too long, an error there can name the program. Our own code on this website writes nothing about your question or the answer to the server log.");
     // layout.tsx sends link.href with the outbound_click event.
     expect(html).toContain("When you click a link to another website, it gets the link’s full address, also if the assistant wrote the link.");
     expect(html).toContain("If you open a link that already contains a question, its address can appear in our hosting company’s logs.");

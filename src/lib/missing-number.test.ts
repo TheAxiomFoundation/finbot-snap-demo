@@ -125,7 +125,7 @@ describe.skipIf(!hasEngine)("on the compiled rules", () => {
   });
 
   it("Arizona: no \"not eligible\", whatever is stated of the family, and the number that is missing by its name", async () => {
-    for (const facts of [{}, { ...PARENT, kinship_foster_care_child_only_case: true }, { ...PARENT, gross_countable_income: 3_595 }]) {
+    for (const facts of [{}, { ...PARENT, all_members_of_caretaker_relative_family_registered_to_case: false }, { ...PARENT, kinship_foster_care_child_only_case: true }, { ...PARENT, gross_countable_income: 3_595 }]) {
       for (const output of ["az_tanf_prospectively_eligible", "az_tanf_eligible_no_pay"]) {
         const looked = await look(AZ, output, facts);
         expect([looked.value, looked.not_calculated?.missing_inputs], output).toEqual([null, [BASE_YEAR, CURRENT]]);
@@ -156,7 +156,13 @@ describe.skipIf(!hasEngine)("on the compiled rules", () => {
     expect(adults).not.toHaveProperty("not_calculated");
     expect(reason(adults)).toEqual([]);
     expect((await look(DE, "de_tanf_annual_benefit", facts)).value).toBe(0);
-    expect((await compute(DE, facts, "de_tanf")).not_calculated!.outputs).toEqual(["de_tanf"]);
+    // Beside the grant, the sentence is about the grant alone.
+    for (const result of [await compute(DE, facts, "de_tanf", "de_tanf_monthly_benefit"), await look(DE, "de_tanf", facts)]) {
+      expect(result.not_calculated!.outputs).toEqual(["de_tanf"]);
+      expect(result.applied.disclosures.filter((text) => text.startsWith("Axiom can't calculate"))).toEqual([
+        "Axiom can't calculate Delaware's grant before the test for a child or a pregnant member yet. The need standard is 75 percent of the poverty level, and Axiom's rules don't have that number. Without a child or a pregnant member the benefit is $0 all the same.",
+      ]);
+    }
   });
 
   it("Connecticut: a withheld verdict lists no requirement, and a number of 0 isn't called missing", async () => {
@@ -205,7 +211,8 @@ describe.skipIf(!hasEngine)("on the compiled rules", () => {
 describe.skipIf(!hasEngine)("SNAP for the first month, on the compiled rules", () => {
   const FLAG = { household_initial_month: true };
   const SHARE = "snap_initial_month_prorated_allotment";
-  const REASON = "The first month counts from the day of the application, and Axiom can't calculate that part yet.";
+  const NOT_ENTITLED = "household_not_entitled_to_benefits_in_initial_month_under_section_63_503_324";
+  const REASON = "Axiom can't calculate the part of the first month yet.";
   const STATES = ["us-ca-snap", "us-ny-snap"];
   type Members = Array<{ facts: Facts }>;
   /** What the tools gave before: the request builder's own result. */
@@ -255,7 +262,7 @@ describe.skipIf(!hasEngine)("SNAP for the first month, on the compiled rules", (
       [{ snap_gross_monthly_earned_income: 9_000 }, 0], [{ household_lives_in_application_state: false }, 0],
       [{ [SHARE]: 0 }, 0], [{ [SHARE]: "0" }, 0], [{ [SHARE]: 153 }, 153], [{ [SHARE]: "153" }, 153],
       // California's other inputs, where they say that the month comes to nothing.
-      ...(slug === "us-ca-snap" ? ([[{ determined_prorated_allotment: 0 }, 0], [{ determined_prorated_allotment: "9.99" }, 0], [{ zero_benefit_level_due_to_proration: true }, 0]] as const) : []),
+      ...(slug === "us-ca-snap" ? ([[{ determined_prorated_allotment: 0 }, 0], [{ determined_prorated_allotment: "9.99" }, 0], [{ zero_benefit_level_due_to_proration: true }, 0], [{ [NOT_ENTITLED]: true }, 0]] as const) : []),
     ] as const) {
       const live = await before(slug, { ...facts, ...more });
       expect(live.outputs.find((o) => o.name === "snap_benefit")!.value, JSON.stringify(more)).toBe(value);
@@ -281,7 +288,7 @@ describe.skipIf(!hasEngine)("SNAP for the first month, on the compiled rules", (
     expect(await snap(slug, elsewhere, undefined, [issued])).toEqual(await before(slug, elsewhere, undefined, [issued]));
     const california = [150, 10, -1, "", false].map((value) => ({ determined_prorated_allotment: value }));
     for (const more of [
-      ...[false, true, "", " ", -5].map((share) => ({ [SHARE]: share })), ...(slug === "us-ca-snap" ? [...california, { zero_benefit_level_due_to_proration: false }] : []),
+      ...[false, true, "", " ", -5].map((share) => ({ [SHARE]: share })), ...(slug === "us-ca-snap" ? [...california, { zero_benefit_level_due_to_proration: false }, { [NOT_ENTITLED]: false }] : []),
     ]) {
       expect(outputOf(await snap(slug, { ...facts, ...more } as Facts), "snap_benefit")?.value, JSON.stringify(more)).toBeNull();
     }
