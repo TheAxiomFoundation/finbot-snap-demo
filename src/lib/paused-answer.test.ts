@@ -541,7 +541,8 @@ describe("the routes", () => {
         await both([call("a", "compute", { program, facts: { ...facts, ...more } }), say("Done.")], question);
         calls.push(vi.mocked(runCompiled).mock.calls.length);
       }
-      expect(calls[0], program).toBe(calls[1]);
+      // California's amount for a full month is compared with one more (snap-utilities.ts).
+      expect(calls[0], program).toBe(calls[1] - (program === "us-ca-snap" ? 1 : 0));
       const { text, results } = await both([
         call("first", "compute", { program, facts: { ...facts, ...flag } }), call("full", "compute", { program, facts }), say("**$298**."),
       ], question);
