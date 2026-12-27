@@ -2,14 +2,14 @@
  * What the server does with the text of an answer, beside the tools' own
  * refusals.
  *
- * - A refusal is the server's to state: the paused program's reply, or the
+ * - A refusal is the server's to state: the paused State's reply, or the
  *   tools' question, stands in the answer whatever the model writes.
  * - Under every SNAP result it prints what the calculation took as given
  *   (snap-given.ts).
  * - In an answer in which a tool refused a paused State's SNAP, a line with a
  *   SNAP word and a dollar amount is taken out. No other answer's text is
  *   changed.
- * - Earlier results for a paused program leave the history of an open chat
+ * - Earlier SNAP results for a paused State leave the history of an open chat
  *   before the model reads it (withoutPausedResults).
  *
  * It reads words, not meaning: a SNAP amount the model writes from memory,
@@ -18,7 +18,8 @@
 import type { StreamTextTransform, TextStreamPart, ToolSet } from "ai";
 
 import { getProgram } from "./catalog";
-import { isPaused, isPausedSnap, pausedReply, pausedSnapOf, pausedStatesIn } from "./paused-programs";
+import { MISSING_NUMBER } from "./missing-number";
+import { isPaused, pausedReply, pausedSnapOf, pausedStatesIn } from "./paused-programs";
 import { givenLines, type Given } from "./snap-given";
 import { SNAP_TABLE_VALUES, type ChatTurn } from "./snap-household";
 import { STATE_NAMES } from "./state-names";
@@ -48,6 +49,10 @@ const calculatedFor = ({ toolName, args, result }: ToolOutcome) =>
   (toolName === "compute" || toolName === "lookup_value") && !("error" in fields(result))
     ? getProgram(String(fields(args).program)) ?? null
     : null;
+
+/** Whether a call stands in an answer like a calculated one: it gave a result,
+ *  or named the number that is missing for it (missing-number.ts). */
+const answered = (outcome: ToolOutcome) => calculatedFor(outcome) !== null || fields(outcome.result).kind === MISSING_NUMBER;
 
 /** The SNAP program a call calculated a household's result for, or null. A
  *  table value isn't one. */
@@ -80,7 +85,7 @@ function messageText(m: ChatMessage): string {
 export const chatTurns = (messages: readonly ChatMessage[]): ChatTurn[] =>
   messages.flatMap((m) => (m.role === "user" || m.role === "assistant" ? [{ role: m.role, text: messageText(m) }] : []));
 
-/** The paused program an earlier call gave a result for, or null. */
+/** The paused SNAP program an earlier call gave a result for, or null. */
 function pausedResult(outcome: ToolOutcome): string | null {
   const program = calculatedFor(outcome);
   if (!program) return null;
@@ -90,8 +95,8 @@ function pausedResult(outcome: ToolOutcome): string | null {
   return output ? pausedSnapOf(program, output) : null;
 }
 
-/** The history without results for a paused program, and the tool calls that
- *  remain in it. A turn that carries one is replaced whole by the program's
+/** The history without SNAP results for a paused State, and the tool calls
+ *  that remain in it. A turn that carries one is replaced whole by the State's
  *  reply, its tool results included: "what was my amount again?" needs no tool,
  *  so the refusal there wouldn't stop it. Later turns that state an amount
  *  without a calculation of their own repeat it, and go too. */
@@ -111,7 +116,7 @@ export function withoutPausedResults<M extends ChatMessage>(messages: readonly M
         return part.type === "tool-call" ? [{ ...part, result: results.get(part.toolCallId) }] : [];
       }),
     ].map((call) => ({ toolCallId: call.toolCallId, toolName: String(call.toolName), args: call.args, result: call.result }));
-    const calculated = calls.some(calculatedFor);
+    const calculated = calls.some(answered);
     if (calculated) reply = [...new Set(calls.flatMap((call) => pausedResult(call) ?? []))].map(pausedReply).join("\n\n") || null;
     if (reply === null || !(calculated || DOLLARS.test(messageText(message)))) {
       outcomes.push(...calls);
@@ -183,11 +188,11 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
       let text = held;
       held = "";
       const replies = shown();
-      if ([...paused].some(isPausedSnap) && given.length === 0) {
+      if (paused.size > 0 && given.length === 0) {
         text = text.split("\n").filter((line) => !(SNAP.test(line) && DOLLARS.test(line))).join("\n");
       }
       // The question is the whole reply, unless the answer calculated something.
-      if (replies.length > paused.size && !outcomes.some(calculatedFor)) text = "";
+      if (replies.length > paused.size && !outcomes.some(answered)) text = "";
       for (const reply of new Set(replies)) {
         if (sent.includes(reply)) text = text.replace(reply, "");
         else if (atEnd && !text.includes(reply)) text = [reply, text].filter((t) => t.trim()).join("\n\n");

@@ -106,6 +106,11 @@ export const CATALOG_OVERLAY: Record<string, ProgramOverlay> = {
   "us-tn-snap": {
     notes: ["Axiom's Tennessee SNAP encoding takes categorical eligibility as an unchecked input, which this assistant can't set."],
   },
+  "us-de-tanf": {
+    // State Plan from October 1, 2026, page 10: $241 for one person to $817 for
+    // eight (rulespec-us#4036). The encoded table has the amounts from 2002.
+    notes: ["Axiom's table of Delaware's payment standards has the amounts through September 2026. The State raised them on October 1, 2026, so an amount for October or later comes out too low."],
+  },
   "us-oasdi-wage-tax": {
     // 26 USC 3121(a)(1) stops taxable wages at the contribution and benefit
     // base, which SSA set at $184,500 for 2026 (90 FR 49047). The limit applies

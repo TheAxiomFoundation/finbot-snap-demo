@@ -14,6 +14,7 @@ import { z } from "zod";
 import { getCatalog, getProgram, searchOutputs, type CatalogProgram } from "./catalog";
 import { citationUrl, fetchCitation } from "./citations";
 import { programDisclosures } from "./catalog-overlay";
+import { missingNumber } from "./missing-number";
 import { describeProgramPayload } from "./describe";
 import { EngineError } from "./engine";
 import { isPaused, pausedReply, pausedSnapOf } from "./paused-programs";
@@ -403,6 +404,8 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
         const program = programOr404(slug);
         if (isErr(program)) return program;
         try {
+          const missing = await missingNumber({ program, period, facts, members });
+          if (missing) return missing;
           // An unknown extra_outputs name must not fail the whole compute — the
           // main calculation is still valid, and failing it costs the model a
           // full retry round-trip (the dominant latency flake before this).
@@ -465,6 +468,8 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
         const program = programOr404(slug);
         if (isErr(program)) return program;
         try {
+          const missing = await missingNumber({ program, period, facts, members, outputsOverride: [output] });
+          if (missing) return missing;
           const meta = resolveOutput(program, output);
           const paused = pausedSnapOf(program, meta);
           if (paused) return pausedProgram(paused);

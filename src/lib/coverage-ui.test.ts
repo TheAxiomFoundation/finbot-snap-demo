@@ -192,6 +192,20 @@ describe("catalog coverage in tool cards", () => {
   });
 });
 
+describe("the activity trail", () => {
+  const { ActivityTrail } = loadComponent<{ ActivityTrail: (props: { invocations: ToolInvocation[] }) => React.ReactElement }>("ActivityTrail.tsx", { "react/jsx-runtime": jsxRuntime });
+
+  it("says \"computed\" only for a calculation that gave a result", () => {
+    const call = { toolCallId: "a", toolName: "compute", args: { program: "us-ct-tanf" } };
+    const trail = (invocation: ToolInvocation) => renderToStaticMarkup(ActivityTrail({ invocations: [invocation] }));
+    expect(trail({ ...call, state: "call" })).toContain("running us-ct-tanf in the rules engine");
+    expect(trail({ ...call, state: "result", result: { outputs: [] } })).toContain("computed us-ct-tanf in the rules engine");
+    const refused = trail({ ...call, state: "result", result: { error: "Axiom can't calculate it.", kind: "missing_number" } });
+    expect(refused).toContain("no result for us-ct-tanf");
+    expect(refused).not.toContain("computed");
+  });
+});
+
 describe("compact session notice", () => {
   const { SessionNotice } = loadComponent<{ SessionNotice: (props: { modelLabel: string; coverage: ReturnType<typeof summarizeCoverage>; pinAsOf: string }) => React.ReactElement }>("SessionNotice.tsx", {
     "react/jsx-runtime": jsxRuntime,

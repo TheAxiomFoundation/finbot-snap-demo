@@ -13,7 +13,7 @@ import { runCompiled } from "./engine";
 import * as grounding from "./grounding";
 import * as pausedAnswers from "./paused-answer";
 import { answerStream, chatTurns, pausedComparison, withoutPausedResults, type ToolOutcome } from "./paused-answer";
-import { isPausedSnap, PAUSED_PROGRAMS, pausedReply } from "./paused-programs";
+import { PAUSED_PROGRAMS, pausedReply } from "./paused-programs";
 import * as prefetch from "./prefetch";
 import * as prompts from "./prompts";
 import { MEMBER_CANNOT_GET_SNAP } from "./snap-members";
@@ -84,18 +84,6 @@ describe("an answer in which a paused State's SNAP was refused", () => {
   });
 });
 
-describe("an answer in which a paused State's cash assistance was refused", () => {
-  const CONNECTICUT = pausedReply("us-ct-tanf");
-  const refused = result("us-ct-tanf", { error: CONNECTICUT, kind: "program_paused", program: "us-ct-tanf" });
-
-  it("holds the reply once, above the text, and keeps every other program's amount", async () => {
-    const others = "**Utah pays up to $662 a month.**\nSNAP for one person is at most $298 a month.\nYour federal tax is $5,752.";
-    expect(await shown([...refused, text(others), ...END], ["Cash assistance in Connecticut or Utah?"])).toBe(`${CONNECTICUT}\n\n${others}`);
-    expect(await shown([...refused, text(CONNECTICUT), ...END], ["TFA in Connecticut?"])).toBe(CONNECTICUT);
-    expect(await shown([...refused, ...END], ["TFA in Connecticut?"])).toBe(CONNECTICUT);
-  });
-});
-
 describe("the line under a SNAP amount", () => {
   const given = (amount: number, facts: string) => ({ taken_as_given: { result: `$${amount}`, facts } });
   const LINE = "This takes as given: A. If one of these is wrong, tell me.";
@@ -163,25 +151,6 @@ describe("the history of an open chat", () => {
     expect(outcomes).toEqual([]);
   });
 
-  it("a turn with another program's result goes too, for cash assistance as for SNAP", () => {
-    const tax = { program: "us-fiit", name: "regular_tax_before_credits", value: 5752 };
-    const mixed = (slug: string, value: object) => {
-      const both = turn("**$0 a month.** Your federal tax is $5,752.", "compute", { program: slug }, value);
-      const [first] = both.toolInvocations;
-      const second = { ...first, toolCallId: "tax", toolName: "lookup_value", args: { program: "us-fiit", output: tax.name }, result: tax };
-      return [user("Both, please"), { ...both, toolInvocations: [first, second], parts: [{ type: "tool-invocation", toolInvocation: second }, ...both.parts] }, user("And per year?")];
-    };
-    for (const [slug, value] of [
-      ["us-ga-snap", georgia], ["us-ct-tanf", { program: "us-ct-tanf", outputs: [{ name: "ct_tfa", value: 0 }] }],
-      ["us-az-tanf", { program: "us-az-tanf", outputs: [{ name: "az_tanf", value: 0 }] }],
-    ] as const) {
-      const { messages, outcomes } = withoutPausedResults(mixed(slug, value));
-      const reply = pausedReply(slug);
-      expect(messages, slug).toEqual([user("Both, please"), { role: "assistant", content: reply, parts: [{ type: "text", text: reply }] }, user("And per year?")]);
-      expect(outcomes, slug).toEqual([]);
-    }
-  });
-
   it("the same in the AI SDK's own message format, without orphaned tool results", () => {
     const call = { type: "tool-call", toolCallId: "a", toolName: "compute", args: { program: "us-ga-snap" } };
     const kept = { type: "tool-call", toolCallId: "b", toolName: "compute", args: { program: "us-ga-tanf" } };
@@ -229,6 +198,18 @@ describe("the history of an open chat", () => {
     ];
     expect(withoutPausedResults(open).messages).toEqual(open);
     expect(chatTurns(open)).toEqual(chat("How much TANF in Georgia?", "**Estimated TANF: $280/month.**", "And tax on $40,000?", "Your tax is $2,650."));
+  });
+
+  it("keeps an earlier $0 of cash assistance, an answer without an amount, and what comes after", () => {
+    const open = [
+      user("Cash assistance in Connecticut?"),
+      turn("$0 a month.", "compute", { program: "us-ct-tanf" }, { program: "us-ct-tanf", outputs: [{ name: "ct_tfa", value: 0 }] }),
+      user("In Arizona?"),
+      turn("I can't work that out yet.", "compute", { program: "us-az-tanf" }, { error: "Axiom can't.", kind: "missing_number", program: "us-az-tanf" }),
+      user("My tax again?"),
+      { role: "assistant", content: "$2,650, under 26 USC 1(j)." },
+    ];
+    expect(withoutPausedResults(open).messages).toEqual(open);
   });
 });
 
@@ -347,6 +328,34 @@ describe("the routes", () => {
     vi.mocked(runCompiled).mockImplementation(mockRun());
   });
 
+  it("leave the model's own words where cash assistance can't be calculated, beside every question and refusal", async () => {
+    // $0 as long as the number is missing, as on the real engine.
+    vi.mocked(runCompiled).mockImplementation(async (slug, request) => {
+      const response = await mockRun()(slug, request);
+      const known = request.dataset.inputs.some((i) => /#input\.(federal_poverty_level\w*|applicable_tanf_standard_of_need)$/.test(i.name) && Number(i.value.value) > 0);
+      request.queries.forEach((query, i) => {
+        const key = query.outputs.find((o) => /(^|#)(az_tanf|ct_tfa|de_tanf_annual_benefit)$/.test(o));
+        if (key) response.results[i].outputs[key] = { kind: "scalar", name: key.split("#").pop()!, id: key, dtype: "decimal", value: { kind: "decimal", value: known ? "500" : "0" } };
+      });
+      return response;
+    });
+    const TAX = "Axiom has no rule in force for 1990 for income_tax_before_refundable_credits.";
+    for (const [program, state, output] of [["us-az-tanf", "Arizona", "az_tanf"], ["us-ct-tanf", "Connecticut", "ct_tfa"], ["us-de-tanf", "Delaware", "de_tanf_annual_benefit"]]) {
+      const cash = callTool("compute", { program, facts: {} });
+      const looked = callTool("lookup_value", { program, output });
+      const words = `I can't work out cash assistance in ${state} yet. Your State's office can.\n\n${TAX}`;
+      expect(await answer([cash, say(words)], `TANF in ${state}, and my tax for 1990?`)).toBe(words);
+      for (const [snap, reply, other] of [["us-co-snap", QUESTION, "Colorado"], ["us-ga-snap", GEORGIA, "Georgia"]]) {
+        const food = callTool("compute", { program: snap, facts: {} });
+        const question = `TANF in ${state} and SNAP in ${other}?`;
+        for (const steps of [[[...looked, ...food]], [[...food, ...looked]], [cash, food], [food, cash]]) {
+          expect(await answer([...steps, say(words)], question), `${program} ${snap}`).toBe(`${reply}\n\n${words}`);
+        }
+      }
+    }
+    vi.mocked(runCompiled).mockImplementation(mockRun());
+  });
+
   it("answer about another program in the same State, and give the reply beside it", async () => {
     const text = "Cash assistance is a separate program.";
     const steps = [[...callTool("compute", { program: "us-ga-tanf" }), ...callTool("lookup_value", { program: "us-ga-snap", output: "snap_benefit" })], say(text)];
@@ -360,7 +369,7 @@ describe("the routes", () => {
   });
 
   it("the compare column gives the paused State's reply only where the last question names it, without asking the model", async () => {
-    for (const slug of Object.keys(PAUSED_PROGRAMS).filter(isPausedSnap)) {
+    for (const slug of Object.keys(PAUSED_PROGRAMS)) {
       const model = modelOf([say("About $485 a month.")]);
       const doGenerate = vi.spyOn(model, "doGenerate");
       const response = await route("raw/route.ts", model)(`How much SNAP would I get in ${PAUSED_PROGRAMS[slug].state}?`);
@@ -369,7 +378,6 @@ describe("the routes", () => {
     }
     for (const texts of [
       ["I moved from Florida to New York. SNAP?"], ["SNAP in Georgia?", GEORGIA, "And my federal tax on $60,000?"], ["What's my federal tax on $60,000 in Georgia?"],
-      ["How much cash assistance would I get in Connecticut?"], ["Does Connecticut pay more SNAP than Vermont?"],
     ]) expect(pausedComparison(chat(...texts)), texts.at(-1)).toBeNull();
     const response = await route("raw/route.ts", modelOf([say("About $4,000.")]))("What's my federal tax on $60,000 in Georgia?");
     expect(await response.json()).toEqual({ text: "About $4,000." });
