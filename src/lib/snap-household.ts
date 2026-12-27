@@ -108,17 +108,6 @@ export const SNAP_TABLE_VALUES: ReadonlySet<string> = new Set([
   "ny_snap_categorical_gross_income_limit_130_percent_fpl",
 ]);
 
-/** The facts without the number fields that say no number: a blank one, and a
- *  yes or no ("student_age: false"). They go before a member's own facts are
- *  put on top of the shared ones, where a blank would hide a stated number. */
-export function statedFacts(program: CatalogProgram, { facts, members }: Household): Household {
-  if (program.program_id !== "snap") return { facts, members };
-  const numbers = new Set(Object.values(program.inputs).flat().filter(({ dtype }) => dtype === "integer" || dtype === "decimal").map(({ name }) => name));
-  const stated = (own: Facts | undefined) =>
-    own && Object.fromEntries(Object.entries(own).filter(([name, value]) => !numbers.has(name) || (typeof value !== "boolean" && String(value ?? "").trim() !== "")));
-  return { facts: stated(facts), members: members?.map((member) => ({ ...member, facts: stated(member.facts) })) };
-}
-
 /** Each member's facts as the rules read them: the top-level facts, with the
  *  member's own on top. A household given only by its size is one entry. */
 export const memberFacts = ({ facts, members }: Household): Facts[] =>
