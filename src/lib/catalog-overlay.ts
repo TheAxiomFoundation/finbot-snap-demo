@@ -98,7 +98,7 @@ export const CATALOG_OVERLAY: Record<string, ProgramOverlay> = {
     // https://fns-prod.azureedge.us/sites/default/files/resource-files/BBCE-States-Chart-June2026.pdf
     // 10 CCR 2506-1, sections 4.404 to 4.410.
     hints: {
-      dependent_care_expenses_paid: "Only the care that somebody needs for work or training, as it's billed, also if it isn't paid yet.",
+      dependent_care_expenses_paid: "Only the care that somebody needs for work, looking for work, or training or education that prepares for work, as it's billed, also if it isn't paid yet.",
       average_monthly_child_support_paid: "Only support that a court order or another legal duty requires.",
       estimated_monthly_child_support_paid: "Only support that a court order or another legal duty requires.",
       verified_higher_homeless_shelter_costs: "False if the household would rather have the State's fixed amount for homeless households.",
@@ -108,10 +108,10 @@ export const CATALOG_OVERLAY: Record<string, ProgramOverlay> = {
       nonprofit_gifts_received_in_fiscal_quarter: "Only for the month in which the gift comes.",
       vacation_sick_or_bonus_pay: "After a job has ended, only what comes in installments. A single payment counts as savings.",
       gifts_from_other_sources: "Only gifts that can be expected.",
-      household_goods_personal_effects_life_insurance_and_exempt_livestock_value: "Each thing goes into one field only.",
-      household_member_use_resource_value: "Each thing goes into one field only.",
-      real_property_county_assessor_actual_value: "For one piece of land, send this or the assessed valuation, not both.",
-      real_property_current_assessed_valuation: "For one piece of land, send this or the assessor's actual value, not both.",
+      household_goods_personal_effects_life_insurance_and_exempt_livestock_value: "Enter each thing once in the total and at most once among what's exempt.",
+      household_member_use_resource_value: "Enter each thing once in the total and at most once among what's exempt.",
+      transferred_resources_sold_or_traded_at_or_near_fair_market_value: "Only if everything that was given or sold away went at about its value. If something was given away too, leave this out.",
+      real_property_current_assessed_valuation: "With an assessed value alone the app needs the county's full value. Ask for the actual value on the assessment notice.",
       household_intends_to_build_permanent_home_on_property: "True only if the household owns no home. With a home, the land may count: refer the user to the county office.",
     },
   },

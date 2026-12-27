@@ -200,8 +200,8 @@ export interface Given {
   /** The result in a word, to tell two of them apart: "$571". */
   result: string;
   facts: string;
-  /** A sentence that belongs to this result (snap-cases.ts). */
-  printed_note?: string;
+  /** Sentences that belong to this result (snap-cases.ts). */
+  printed_notes?: string[];
 }
 
 /** The result of a first month whose amount is withheld. */
@@ -211,13 +211,13 @@ export const FIRST_MONTH = "The first month";
 export function givenLines(given: readonly Given[]): string {
   const byFacts = new Map<string, string[]>();
   for (const { result, facts } of given) byFacts.set(facts, [...new Set([...(byFacts.get(facts) ?? []), result])]);
-  const noteOn = (facts: string) => given.find((one) => one.facts === facts && one.printed_note)?.printed_note;
+  const notesOn = (facts: string) => [...new Set(given.flatMap((one) => (one.facts === facts ? one.printed_notes ?? [] : [])))].join(" ");
   const lines = byFacts.size === 1
     ? [...byFacts.keys()].map((facts) => `This takes as given: ${facts}.`)
-    : [...byFacts].map(([facts, results]) => `${listed(results, "and")} takes as given: ${facts}.${noteOn(facts) ? ` ${noteOn(facts)}` : ""}`);
-  // With one line the sentence comes last, with several beside its own line.
-  const last = byFacts.size === 1 && noteOn(given[0].facts);
-  return lines.length > 0 ? `${lines.join("\n\n")} If one of these is wrong, tell me.${last ? `\n\n${last}` : ""}` : "";
+    : [...byFacts].map(([facts, results]) => `${listed(results, "and")} takes as given: ${facts}.${notesOn(facts) && ` ${notesOn(facts)}`}`);
+  // With one line its sentences come last, with several each beside its line.
+  const last = byFacts.size === 1 ? notesOn(given[0].facts) : "";
+  return lines.length > 0 ? `${lines.join("\n\n")} If one of these is wrong, tell me.${last && `\n\n${last}`}` : "";
 }
 
 export const resultOf = (name: string, value: unknown): string => {
