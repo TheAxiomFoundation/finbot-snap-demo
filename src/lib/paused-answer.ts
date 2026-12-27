@@ -163,7 +163,11 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
       outcomes.push(outcome);
       for (const slug of refusedIn(outcome)) paused.add(slug);
       const { kind, program, error, taken_as_given } = fields(outcome.result);
-      if (kind === MEMBER_REFUSAL) barred.add(String(error));
+      if (kind === MEMBER_REFUSAL) {
+        barred.add(String(error));
+        // The program's earlier question is answered: the tools got past it.
+        refusals.delete(String(program));
+      }
       if (SNAP_REFUSALS.has(String(kind))) refusals.set(String(program), String(error));
       // The tools wait for this question, so it's shown after a result too.
       if (kind === "household_facts_missing") calculated.delete(String(program));

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { answers, engineAvailable, numericOutput, SNAP_TEST_PERIOD } from "../../scripts/snap-scenarios";
 import { getProgram } from "./catalog";
 import { computeProgram, type Facts, type ShapedResult } from "./request-builder";
-import { MEMBER_CANNOT_GET_SNAP } from "./snap-members";
+import { BARRED_MEMBER_FACTS, MEMBER_CANNOT_GET_SNAP } from "./snap-members";
 import { tools } from "./tools";
 
 // The pinned rules, with exactly the fact a visitor would state on a member
@@ -81,9 +81,14 @@ describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real en
       expect(amount).toBeGreaterThan(0);
       expect([numericOutput(computed, "snap_benefit"), looked.value], JSON.stringify(facts)).toEqual([amount, amount]);
     }
-    // The shelter speaks for this fact alone.
-    const refused = await both({ [TWICE]: true, [SHELTER]: true }, [...family, { member_refused_or_failed_to_provide_or_apply_for_ssn: true }]);
-    for (const result of refused.results) expect(result).toHaveProperty("kind", "member_cannot_get_snap");
+    // The shelter speaks for this fact alone, not for another one on the list.
+    const listed = {
+      "us-ca-snap": "member_disqualified_for_intentional_program_violation",
+      "us-co-snap": "individual_is_ineligible_for_snap",
+      "us-ny-snap": "household_member_ineligible_to_participate_in_snap",
+    }[slug];
+    expect(BARRED_MEMBER_FACTS).toContain(listed);
+    for (const result of (await both({ [TWICE]: true, [SHELTER]: true, [listed]: true }, family)).results) expect(result).toHaveProperty("kind", "member_cannot_get_snap");
     const [alone, looked] = (await both({ [TWICE]: true }, [{ member_age: 40 }])).results;
     if (slug === "us-co-snap") expect([alone.kind, looked.kind]).toEqual(["snap_not_determined", "snap_not_determined"]);
     else expect([numericOutput(alone, "snap_benefit"), looked.value]).toEqual([0, 0]);
