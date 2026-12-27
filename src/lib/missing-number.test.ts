@@ -156,7 +156,7 @@ describe.skipIf(!hasEngine)("on the compiled rules", () => {
       expect(usual.not_calculated!.outputs).toEqual(["az_tanf_payment_standard"]);
       expect(usual.not_calculated!.hint).toContain("The other outputs hold: answer with those.");
       expect(usual.applied.disclosures).toContain(
-        "Axiom can't calculate Arizona's payment standard or income limit yet. The payment standard is a share of the 1992 poverty level, and Axiom's rules don't have that number. A family that isn't all registered to the case doesn't qualify either way."
+        "Axiom can't calculate Arizona's payment standard or income limit yet. The payment standard is a share of the 1992 poverty level, and Axiom's rules don't have that number. The State can run its income test only once the whole family is registered to the case. Until then the rules don't find it eligible."
       );
       expect(outputOf(usual, "az_tanf_prospectively_eligible")?.failed_because?.map(({ name }) => name)).toEqual(["ca_needy_family_test_conducted"]);
     }
@@ -257,9 +257,12 @@ describe.skipIf(!hasEngine)("SNAP for the first month, on the compiled rules", (
     zero_benefit_level_due_to_proration: true,
     household_not_entitled_to_benefits_in_initial_month_under_section_63_503_324: true,
     household_entitled_to_benefits_for_initial_month: false,
-    household_denied_for_month_of_application_due_to_ineligibility: true,
-    household_ineligible_for_month_of_application_due_to_reported_estimated_or_anticipated_changes: true,
   };
+  /** These don't: the first month can be the one after the month of the application. */
+  const DENIED_BEFORE = [
+    { household_denied_for_month_of_application_due_to_ineligibility: true },
+    { household_ineligible_for_month_of_application_due_to_reported_estimated_or_anticipated_changes: true },
+  ];
   const REASON = "Axiom can't calculate the part of the first month yet.";
   const STATES = ["us-ca-snap", "us-ny-snap"];
   type Members = Array<{ facts: Facts }>;
@@ -357,7 +360,7 @@ describe.skipIf(!hasEngine)("SNAP for the first month, on the compiled rules", (
     expect(await snap(slug, elsewhere, undefined, [issued])).toEqual(await before(slug, elsewhere, undefined, [issued]));
     const california = [150, 10, -1, "", false].map((value) => ({ determined_prorated_allotment: value }));
     for (const more of [
-      ...[false, true, "", " ", -5].map((share) => ({ [SHARE]: share })), ...(slug === "us-ca-snap" ? [...california, ...Object.entries(NOTHING).map(([name, value]) => ({ [name]: !value }))] : []),
+      ...[false, true, "", " ", -5].map((share) => ({ [SHARE]: share })), ...(slug === "us-ca-snap" ? [...california, ...DENIED_BEFORE, ...Object.entries(NOTHING).map(([name, value]) => ({ [name]: !value }))] : []),
     ]) {
       expect(outputOf(await snap(slug, { ...facts, ...more } as Facts), "snap_benefit")?.value, JSON.stringify(more)).toBeNull();
     }
