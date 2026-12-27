@@ -94,8 +94,8 @@ describe.skipIf(!hasEngine)("on the real engine", () => {
     const program = "us-co-snap";
     const { facts } = answers(program);
     const first = { ...facts, ...FIRST[program].facts };
-    // As before this change. From January 16 it is $153 by the rule: the app's
-    // month ends a day later than the rule expects.
+    // $158 as before this change. It becomes $153 once the app's month no
+    // longer ends a day later than the rule expects.
     for (const [output, value] of [["snap_allotment", 158], ["household_initial_month", "holds"]] as const) {
       expect((await run("lookup_value", { program, output, period: "2026-01", facts: first })).value, output).toBe(value);
       const computed = await run("compute", { program, period: "2026-01", facts: first, extra_outputs: [output] });

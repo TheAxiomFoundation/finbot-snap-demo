@@ -200,8 +200,8 @@ export interface Given {
   /** The result in a word, to tell two of them apart: "$571". */
   result: string;
   facts: string;
-  /** Asked for the first month, calculated for a full one (first-month.ts). */
-  full_month?: true;
+  /** Asked for the first month: whether this is a full month's (first-month.ts). */
+  full_month?: boolean;
 }
 
 /** The line under an answer: one for each calculation whose facts differ. */

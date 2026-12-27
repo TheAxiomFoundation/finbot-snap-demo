@@ -315,9 +315,9 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
     if (chat && refusal.kind === "member_cannot_get_snap") barredHere.set(refusal.program, refusal);
   };
   /** What a SNAP result took as given, for the line under the answer. */
-  const given = (options: BuildOptions, name: string, value: unknown, full_month?: true): { taken_as_given?: Given } =>
+  const given = (options: BuildOptions, name: string, value: unknown, full_month?: boolean): { taken_as_given?: Given } =>
     options.program.program_id === "snap"
-      ? { taken_as_given: { result: resultOf(name, value), facts: takenAsGiven(options), ...(full_month && Number(value) > 0 && { full_month }) } }
+      ? { taken_as_given: { result: resultOf(name, value), facts: takenAsGiven(options), ...(full_month !== undefined && { full_month }) } }
       : {};
   return {
     list_programs: tool({

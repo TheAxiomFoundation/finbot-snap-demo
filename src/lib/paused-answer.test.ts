@@ -363,12 +363,14 @@ describe("the routes", () => {
       // An empty last step, and another program's answer.
       expect(await answer([first, say("")], question)).toBe(FIRST_PAYMENT);
       expect(await answer([first, say("**TANF: $559/month.**")], question)).toContain(`**TANF: $559/month.**\n\n${FIRST_PAYMENT}\n\n`);
-      // The full month fails: an error of the engine, no amount and no sentence.
+      // The full month fails: the result as asked, with the sentence under it.
       vi.mocked(runCompiled).mockImplementation(failing());
-      expect(await answer([first, say("That didn't work.")], question)).toBe("That didn't work.");
-      const failed = await createTools(undefined, chat(question)).compute.execute!({ program, facts: { ...answers(program).facts, [flag]: true }, members: [{}] }, { toolCallId: "t", messages: [] });
-      expect(failed).toMatchObject({ error: "calculation failed: axiom-engine 503: " });
-      expect(failed).not.toHaveProperty("outputs");
+      const amount = program === "us-co-snap" ? 298 : 0;
+      const asLive = await answer([first, say(`**$${amount}.**`)], question);
+      expect(asLive.startsWith(`**$${amount}.**\n\n${FIRST_PAYMENT}\n\nThis takes as given: you live in ${state}, 1 person, `), asLive).toBe(true);
+      const kept = await createTools(undefined, chat(question)).compute.execute!({ program, facts: { ...answers(program).facts, [flag]: true }, members: [{}] }, { toolCallId: "t", messages: [] });
+      expect(kept).toMatchObject({ outputs: expect.arrayContaining([expect.objectContaining({ name: "snap_benefit", value: amount })]), taken_as_given: { result: `$${amount}`, full_month: false } });
+      expect(kept).not.toHaveProperty("error");
     }
     const extra_outputs = ["snap_maximum_allotment"];
     const colorado = (facts: object) => callTool("compute", { program: "us-co-snap", facts: { ...facts, initial_application_month: true, application_date: "2026-12-16" }, extra_outputs });

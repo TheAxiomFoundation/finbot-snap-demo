@@ -198,7 +198,7 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
         const written = sent + text;
         const below = [
           // Also under an answer without text: the amount is on the tool's card.
-          given.some((result) => result.full_month) && !written.includes(FIRST_PAYMENT) && FIRST_PAYMENT,
+          given.some((result) => result.full_month !== undefined) && !written.includes(FIRST_PAYMENT) && FIRST_PAYMENT,
           written.trim() !== "" && givenLines(given),
         ].filter(Boolean).join("\n\n");
         if (below) text = written.trim() ? `${text.trimEnd()}\n\n${below}` : below;
