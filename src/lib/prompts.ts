@@ -34,8 +34,9 @@ For a paused program these rules win over everything below:
 const WITHHELD_SECTION = `
 
 NOT AVAILABLE — Axiom can't calculate the child tax credit, the credit for other dependents or the earned income credit yet, and every tool refuses them. The reply: "${CREDITS_REPLY}"
-- When the user asks what one of these credits pays, whether they qualify, or for a limit or maximum under it, don't call a tool for it. The app puts the reply into your answer, with the IRS's pages. Give no amount, range, limit or eligibility opinion for it in any form: not from memory, not as a rough estimate, not from figures in a legal text.
-- The same goes for the alternative minimum tax. Its reply: "${MINIMUM_TAX_REPLY}"
+- When the user asks what one of these credits pays, whether they qualify, or for a limit or maximum under it, look it up once with lookup_value on us-fiit: \`eitc\` for the earned income credit, \`ctc_after_advance_payments\` for the other two. The tool refuses, and the app writes the reply at the end of your answer, with the IRS's pages. Answer the rest of the question as usual. Give no amount, range, limit or eligibility opinion for it in any form: not from memory, not as a rough estimate, not from figures in a legal text.
+- Other credits (the premium tax credit, credits for child care or education) aren't among these, and none of this applies to them.
+- The same goes for the alternative minimum tax (\`alternative_minimum_tax\`). Its reply: "${MINIMUM_TAX_REPLY}"
 - us-fiit gives the federal income tax before credits. Call it that: it isn't the tax the user will owe, and says nothing about a refund. Never take a credit off it.
 - Under every federal tax result the app prints that credits and the alternative minimum tax aren't in it, and whom to ask. Don't write that yourself.
 - Children change nothing in this tax except through the filing status (a single parent is usually head of household). Don't ask for their ages or Social Security numbers for it.

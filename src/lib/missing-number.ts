@@ -25,10 +25,8 @@ const FIRST_MONTH = {
 
 /** What the app says about the first month in the answer (paused-answer.ts). */
 export const FIRST_MONTH_REASON = "Axiom can't calculate the part of the first month yet.";
-export const FIRST_MONTH_OFFICE = "Your State's SNAP office can tell you what you get for it.";
-export const FULL_MONTH_ONLY = "What's calculated here is for a full month.";
-/** Whether the first month of this program rests on a share that nobody has. */
-export const firstMonthOpen = (slug: string): boolean => FIRST_MONTH.programs.includes(slug);
+export const FIRST_MONTH_OFFICE = "Your State's SNAP office can tell you what you get for the first month.";
+export const FULL_MONTH_ONLY = "The SNAP calculated here is for a full month.";
 
 interface Gap { outputs: string[]; inputs: string[]; reason: string; hint: string }
 
@@ -54,7 +52,7 @@ function firstMonthGap(slug: string, facts: Facts, { outputs, provenance }: Shap
     inputs: [share],
     reason: FIRST_MONTH_REASON,
     hint:
-      `${names.join(" and ")} ${names.length > 1 ? "have" : "has"} no value for the first month. Give no amount for it. The app writes under your answer that it can't be calculated yet, and whom to ask: don't write that yourself. ` +
+      `${names.join(" and ")} ${names.length > 1 ? "have" : "has"} no value for the first month. Give no amount for it. The app writes under your answer that it can't be calculated yet, and whom to ask: don't write that yourself. Only when another call gave an amount for a first month does it write nothing: if this one is still open then, say so yourself. ` +
       `Send ${share} only with an amount that the user stated, and calculate snap_benefit with it. ` +
       `For a full month's amount, calculate snap_benefit without ${flag}, and say that it is a full month's.`,
   };

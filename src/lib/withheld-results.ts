@@ -31,14 +31,16 @@ export const CREDITS_ANSWER = `${CREDITS_REPLY} See its pages on the [child tax 
 
 export const MINIMUM_TAX_REPLY = "Axiom can't calculate the alternative minimum tax yet. The IRS can tell you whether you owe it.";
 
-/** A question or a line that names one of the credits. */
-const CREDITS = /\b(eitc|ctc|earned[- ]income (tax )?credits?|child(ren)?('s)? (tax )?credits?|credits? for (my |the )?(children|kids|(other )?dependents))\b/i;
+/** The names of the credits, in a question and in an answer. Other words for
+ *  them ("tax credit for my kids") can mean another credit: there the reply
+ *  comes when a tool refuses. */
+const CREDITS = /\b((additional )?child tax credits?|a?ctc|earned[- ]income (tax )?credits?|eitc|eic)\b/i;
 
 /** For each reason in the list: what the tools say, what the app writes into an
  *  answer, and the words that name it. */
 export const REASONS: Record<string, { reply: string; answer: string; words: RegExp }> = {
   credits: { reply: CREDITS_REPLY, answer: CREDITS_ANSWER, words: CREDITS },
-  minimum_tax: { reply: MINIMUM_TAX_REPLY, answer: MINIMUM_TAX_REPLY, words: /\bAMT\b|\b[Mm]inimum [Tt]ax\b/ },
+  minimum_tax: { reply: MINIMUM_TAX_REPLY, answer: MINIMUM_TAX_REPLY, words: /\balternative minimum tax\b/i },
 };
 
 /** The replies that stand with the program in the list and on its page. */
@@ -119,6 +121,17 @@ export function withoutWithheld(program: CatalogProgram, result: ShapedResult): 
   };
 }
 
+/** An earlier call's result as the tools would give it now. */
+export function withoutWithheldResult(program: CatalogProgram, result: unknown): unknown {
+  const held = (result ?? {}) as Partial<ShapedResult> & { name?: string };
+  const outputs = Array.isArray(held.outputs) ? held.outputs : null;
+  const reason = [held.name, ...(outputs ?? []).map((o) => o?.name)].flatMap((name) => (name ? [withheldFor(program.slug, name) ?? []].flat() : []))[0];
+  if (!reason) return result;
+  if (!outputs) return withheldReply(program.slug, reason);
+  const { provenance, ...shown } = withoutWithheld(program, { citations: [], provenance: {}, ...held, outputs, applied: { notes: [], ...held.applied } } as unknown as ShapedResult);
+  return { ...shown, primary_output: WITHHELD_RESULTS[program.slug].headline };
+}
+
 const zeroWarning = (headline: string) => `WARNING: ${headline} is $0, but income-like slot(s) `;
 
 /** The note, or none when it's about a withheld result. The warning on a $0
@@ -134,19 +147,34 @@ function shownNote(note: string, income: string[], entry: Entry): string[] {
   return [...withheldIn(entry), ...inputs].some((name) => new RegExp(`\\b${name}\\b`).test(note)) ? [] : [note];
 }
 
-/** The line under every federal tax result, or null. Not under a $0 that only
- *  says that the income is missing. */
-export function creditsLine(outcome: { toolName: string; args: unknown; result: unknown }): string | null {
-  const { program } = (outcome.args ?? {}) as { program?: string };
-  const result = (outcome.result ?? {}) as Partial<ShapedResult> & { name?: string; error?: string };
-  const entry = program === undefined ? undefined : WITHHELD_RESULTS[program];
-  if (!entry || result.error) return null;
-  if (outcome.toolName !== "compute" && !(outcome.toolName === "lookup_value" && result.name === entry.headline)) return null;
-  if (result.applied?.notes?.some((note) => note.startsWith(zeroWarning(entry.headline)))) return null;
-  const stated = result.applied?.facts_applied ?? {};
-  const gains = ["long_term_capital_gains", "qualified_dividend_income"].some((name) => Number(stated[name]) > 0);
+type Outcome = { toolName: string; args: unknown; result: unknown };
+
+/** The federal tax itself, and the tax at the main rates that it's made of. */
+const TAX_FIGURES = ["regular_tax_before_credits", "income_tax_main_rates"];
+/** The gains that have lower rates of their own. */
+const GAINS = ["long_term_capital_gains", "qualified_dividend_income", "capital_gains_28_percent_rate_gain", "unrecaptured_section_1250_gain"];
+
+/** The line under an answer with a federal tax on a taxable income that the call
+ *  stated, or null. It speaks of the lower rates on long-term gains when one of
+ *  the answer's calculations had such gains and none gave their tax. */
+export function creditsLine(outcomes: readonly Outcome[]): string | null {
+  const taxes = outcomes.flatMap(({ toolName, args, result: value }) => {
+    const { program } = (args ?? {}) as { program?: string };
+    const result = (value ?? {}) as Partial<ShapedResult> & { name?: string; value?: unknown; error?: string };
+    const entry = program === undefined || result.error ? undefined : WITHHELD_RESULTS[program];
+    if (!entry || !["compute", "lookup_value"].includes(toolName)) return [];
+    const outputs: Array<{ name?: string; value?: unknown }> = result.outputs ?? [result];
+    const stated = result.applied?.facts_applied ?? {};
+    return [{
+      shown: Object.hasOwn(stated, "taxable_income") && outputs.some((o) => TAX_FIGURES.includes(o.name ?? "")),
+      gains: GAINS.some((name) => Number(stated[name]) > 0),
+      gainsTaxed: outputs.some((o) => o.name === "capital_gains_tax"),
+    }];
+  });
+  if (!taxes.some((tax) => tax.shown)) return null;
+  const gains = taxes.some((tax) => tax.gains) && !taxes.some((tax) => tax.gainsTaxed);
   return (
-    `This is the tax before credits, and without ${gains ? "the tax on long-term capital gains and qualified dividends or " : ""}the alternative minimum tax. ` +
+    `This is the tax before credits, and without ${gains ? "the separate tax at lower rates on long-term capital gains and qualified dividends or " : ""}the alternative minimum tax. ` +
     `Credits for [children](${CHILD_CREDIT_PAGE}) and for people with [lower wages](${EARNED_INCOME_CREDIT_PAGE}) can reduce it or be paid out to you; Axiom can't calculate them yet. The IRS can tell you which ones you qualify for.`
   );
 }
