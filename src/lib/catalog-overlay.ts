@@ -90,11 +90,9 @@ export const CATALOG_OVERLAY: Record<string, ProgramOverlay> = {
     // Colorado households at 200%. Do not default the corresponding flag:
     // this artifact's income path ignores expanded_categorical_eligibility_barred
     // (10 CCR 2506-1 4.206(C)(2)(c)), including an active SNAP IPV exclusion.
+    // The tools give no "$0" or "not eligible" for Colorado instead
+    // (snap-undetermined.ts).
     // https://fns-prod.azureedge.us/sites/default/files/resource-files/BBCE-States-Chart-June2026.pdf
-    notes: ["Axiom can't apply Colorado's broad-based categorical eligibility yet. A $0 for a household with gross income above the 130% limit but within the state's higher BBCE limit is not a determination; it may still qualify."],
-  },
-  "us-az-snap": {
-    notes: ["Axiom's Arizona SNAP encoding doesn't test eligibility yet: every household shows as eligible, so read the amount as \"if eligible\"."],
   },
   "us-ma-snap": {
     notes: ["Axiom can't apply Massachusetts's broad-based categorical eligibility yet. A $0 for a household with gross income above the 130% limit but within the state's higher BBCE limit is not a determination; it may still qualify."],
@@ -108,10 +106,19 @@ export const CATALOG_OVERLAY: Record<string, ProgramOverlay> = {
   "us-tn-snap": {
     notes: ["Axiom's Tennessee SNAP encoding takes categorical eligibility as an unchecked input, which this assistant can't set."],
   },
+  "us-oasdi-wage-tax": {
+    // 26 USC 3121(a)(1) stops taxable wages at the contribution and benefit
+    // base, which SSA set at $184,500 for 2026 (90 FR 49047). The limit applies
+    // to each employer's wages. Its rule is encoded for single payments, and
+    // 3101(a) doesn't read it (rulespec-us#951), so $250,000 gives $15,500
+    // where the tax is $11,439.
+    notes: ["Axiom doesn't apply the wage limit on Social Security tax yet ($184,500 from each employer in 2026). Count wages only up to that limit, or the amount comes out too high."],
+  },
   "us-fiit": {
-    // Manifest order puts breakdown components after the headline figure and
-    // the `_tax`-suffix heuristic would land on alternative_minimum_tax.
-    primary_output: "income_tax_before_refundable_credits",
+    // The tax by the brackets. The outputs after it hold a credit or the
+    // alternative minimum tax, which the chatbot doesn't give yet
+    // (withheld-results.ts).
+    primary_output: "regular_tax_before_credits",
     default_overrides: {
       // §24(h) (TCJA as amended by OBBBA — $2,200/child, $400k/$200k
       // thresholds) applies to every 2026 return; the encoding models its

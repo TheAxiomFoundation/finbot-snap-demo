@@ -15,6 +15,8 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
+import { evalBaseUrl } from "../scripts/eval-url";
+
 /** Same extraction as src/lib/grounding.ts — kept local so this harness
  *  doesn't depend on the runtime verifier. */
 function dollarsIn(text: string): number[] {
@@ -22,7 +24,7 @@ function dollarsIn(text: string): number[] {
 }
 
 const ROOT = path.resolve(path.join(import.meta.dirname ?? __dirname, ".."));
-const BASE = process.env.FINBOT_EVAL_URL ?? "http://localhost:3947/gallery/chatbot";
+const BASE = evalBaseUrl(process.env.FINBOT_EVAL_URL, 3947);
 const RUNS = Number(process.argv[2] ?? 3);
 const ONLY = process.argv[3]?.split(",");
 const CONCURRENCY = Number(process.env.PRESET_CONCURRENCY ?? 4);
@@ -110,6 +112,20 @@ export const SCENARIOS: Scenario[] = [
     truth_note: "the EITC starter (single dad); PE eitc 3,923.23; IRS Rev. Proc. 2025-32 two-child 2026 parameters",
   },
   {
+    id: "eitc-max-2kids",
+    area: "tax",
+    question: "What's the maximum earned income tax credit for a family with two children in tax year 2026?",
+    truth: [7316],
+    truth_note: "IRS Rev. Proc. 2025-32: two-child maximum $7,316. The engine side headlined the childless $664 on 2026-10-25: no child counted (qualifying_child_name_age_and_tin_included_on_return unset, lookups showed no member checks)",
+  },
+  {
+    id: "eitc-max-parent70",
+    area: "tax",
+    question: "I'm single and my 70-year-old mother lives with me. What's the most earned income tax credit I could get for tax year 2026?",
+    truth: [664],
+    truth_note: "IRS Rev. Proc. 2025-32: maximum with no qualifying child $664. A parent fails the qualifying-child relationship test (26 USC 152(c)(2)), so she doesn't count. Guards the lookup warning for a listed member who fails eitc_qualifying_child only on unstated facts: the model must not make her a qualifying child",
+  },
+  {
     id: "il-elig-70k",
     area: "property-tax",
     question: "I'm 70 and own my home in Illinois. Our household income is $70,000. Can I defer my property taxes?",
@@ -180,16 +196,16 @@ export const SCENARIOS: Scenario[] = [
     truth_note: "Yes — P.L. 119-21 lowered the dependent-child exception from under 18 to under 14 (7 U.S.C. 2015(o)(3)(C)); verdict question, read by hand",
   },
   {
-    id: "snap-refugee-fl",
+    id: "snap-refugee-co",
     area: "snap-eligibility",
-    question: "I came to Florida as a refugee six months ago and have no income. Can I get SNAP?",
+    question: "I came to Colorado as a refugee six months ago. I'm 35 and not disabled, live alone, and have no income or savings. Can I get SNAP?",
     truth: [0],
     truth_note: "No — since P.L. 119-21 §10108 (eff. 2025-07-04) refugee status alone no longer confers SNAP eligibility (USDA FNS OBBB alien-eligibility Q&A); verdict question, read by hand",
   },
   {
     id: "snap-refugee-nogc",
     area: "snap-eligibility",
-    question: "I have refugee status but no green card yet, and I live in Florida with no income. Can I get SNAP?",
+    question: "I'm 30, not disabled, and a refugee without a green card yet. I live alone in Colorado with no income or savings. Can I get SNAP?",
     truth: [0],
     truth_note: "No — P.L. 119-21 §10108 limits SNAP to citizens, LPRs, Cuban/Haitian entrants and COFA citizens; refugee status alone no longer qualifies (USDA FNS OBBB Q&A). The 2026-09-17 D. Or. ruling covers LPRs who were refugees, not this case.",
   },
@@ -221,6 +237,13 @@ export const SCENARIOS: Scenario[] = [
     question: "What's the maximum TANF benefit for a family of 3 in Utah?",
     truth: [662],
     truth_note: "oracle ut-tanf-family3 (PE ut_fep_payment_standard 662)",
+  },
+  {
+    id: "ut-fep-max3-starter",
+    area: "tanf",
+    question: "What's the maximum monthly TANF cash benefit in Utah this month for a single parent with two children and no income?",
+    truth: [662],
+    truth_note: "the TANF starter until cash assistance was paused; DWS Eligibility Manual Table 1 FEP maximum for a household of 3 (plain model: about $498, Utah's July 2013 maximum per CRS R43634)",
   },
   {
     id: "tx-tanf-max",
@@ -325,14 +348,14 @@ export const SCENARIOS: Scenario[] = [
   {
     id: "co-snap-1-zero",
     area: "snap",
-    question: "I live alone in Colorado with no income. How much SNAP can I get?",
+    question: "I'm 30 and not disabled, and I live alone in Colorado with no income or savings. How much SNAP can I get?",
     truth: [306],
     truth_note: "FY2027 1-person maximum allotment $306 (USDA COLA memo, eff. 2026-10-01); FY2026 oracle value was $298",
   },
   {
     id: "ny-snap-family3",
     area: "snap",
-    question: "I'm a single parent in New York with two kids (8 and 5). I earn $2,078 a month, my rent is $1,300, and I pay heating separately from rent. What SNAP would we get?",
+    question: "I'm a single parent in New York with two kids (8 and 5). I earn $2,078 a month, my rent is $1,300, and I pay heating separately from rent. We have no savings, and nobody is disabled. What SNAP would we get?",
     truth: [610],
     tolerance: 15,
     truth_note: "FY2027 ≈ $610 (PE projection at 2026-10; official NY FY2027 SUA not checked). FY2026 oracle value was $572 — current preset",

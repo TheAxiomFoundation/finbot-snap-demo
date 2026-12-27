@@ -96,10 +96,12 @@ function judgmentBadge(v: unknown) {
   return <span className="badge badge-range">unknown</span>;
 }
 
-function IncompleteBadge() {
+/** A quiet marker for outputs the program spec flags as not fully
+ *  encoded: an outlined badge on the headline, plain muted text on rows. */
+function IncompleteBadge({ inline = false }: { inline?: boolean }) {
   return (
     <span
-      className="badge badge-incomplete"
+      className={inline ? "incomplete-mark" : "badge badge-incomplete"}
       title="The program spec flags this output as not fully encoded yet."
     >
       incomplete
@@ -162,6 +164,47 @@ function ZeroBecause({ output }: { output: any }) {
   );
 }
 
+/** One amended statute a check applied (`amended_by`). */
+function AmendedLine({ name, amended }: { name?: string; amended: any }) {
+  const when = amended.effective
+    ? ` (effective ${amended.effective}; encoded for periods from ${amended.applies_from})`
+    : ` (encoded for periods from ${amended.applies_from})`;
+  return (
+    <div className="mono" style={{ fontSize: 10.5, color: "#374151", marginTop: 2 }}>
+      {name ? `${checkLabel(name)} applies ` : "Applies "}
+      <a className="cite" style={{ fontSize: 10.5 }} href={amended.url} target="_blank" rel="noreferrer">
+        {amended.citation}
+      </a>
+      {` as amended by ${amended.enacted_by}${when}`}
+    </div>
+  );
+}
+
+/** The failed checks among `checks` that carry an `amended_by`: each
+ *  check's own (AZ, CA, CO and NY gate members on the 7 CFR 273.4 check),
+ *  then its failed sub-checks'. */
+const amendedIn = (checks: any[]): any[] =>
+  checks.flatMap((check) => [
+    ...(check?.amended_by ? [check] : []),
+    ...(check?.failed_because ?? []).filter((f: any) => f.amended_by),
+  ]);
+
+/** The `amended_by` entries under a set of failed checks, once per check:
+ *  a household's outputs repeat the same failed sub-check.
+ *  Checks in `shownPerMember` are left out: rows of their own show them
+ *  (Arizona gates a member on the 7 CFR 273.4 check and on
+ *  snap_member_eligible, which fails because of it; so do CA and NY). */
+function AmendedChecks({ checks, shownPerMember }: { checks: any[]; shownPerMember?: Set<string> }) {
+  const seen = new Set<string>();
+  const lines = amendedIn(checks)
+    .flatMap((f: any) => {
+      if (shownPerMember?.has(f.name) || seen.has(f.name)) return [];
+      seen.add(f.name);
+      return [{ key: f.name, f }];
+    });
+  return <>{lines.map(({ key, f }) => <AmendedLine key={key} name={f.name} amended={f.amended_by} />)}</>;
+}
+
 function Citations({ citations }: { citations?: Array<{ id: string; url: string }> }) {
   if (!citations?.length) return null;
   const shown = citations.slice(0, 3);
@@ -219,7 +262,7 @@ function ComputeCard({ result, hiddenNotes }: { result: any; hiddenNotes: readon
             <div key={o.name} className="tool-row">
               <span className="k">
                 {o.label}
-                {o.acknowledged_incomplete && <> <IncompleteBadge /></>}
+                {o.acknowledged_incomplete && <IncompleteBadge inline />}
               </span>
               <span className="v" style={o.semantics === "judgment" ? { color: o.value === "holds" ? "#065f46" : "#991b1b" } : undefined}>
                 {displayValue(o)}
@@ -229,6 +272,10 @@ function ComputeCard({ result, hiddenNotes }: { result: any; hiddenNotes: readon
           ])}
         </div>
       )}
+      <AmendedChecks
+        checks={outputs.flatMap((o: any) => [o, ...(o.zero_because ?? [])])}
+        shownPerMember={new Set(amendedIn((result.member_checks ?? []).flatMap((m: any) => m.checks ?? [])).map((f) => f.name))}
+      />
 
       {result.member_checks?.length > 0 && (
         <div className="tool-rows">
@@ -238,7 +285,7 @@ function ComputeCard({ result, hiddenNotes }: { result: any; hiddenNotes: readon
                 <span className="k" style={{ color: "#374151" }}>member {m.member} · same checks as member {m.same_as}</span>
               </div>
             ) : (
-              (m.checks ?? []).map((o: any) => (
+              (m.checks ?? []).map((o: any, _: number, checks: any[]) => (
                 <div key={`${m.member}-${o.name}`} style={{ padding: "4px 0", borderBottom: "1px dashed #eeeee8" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", gap: 12, fontSize: 12 }}>
                     <span className="k" style={{ color: "#374151" }}>member {m.member} · {checkLabel(o.name)}</span>
@@ -247,13 +294,17 @@ function ComputeCard({ result, hiddenNotes }: { result: any; hiddenNotes: readon
                     </span>
                   </div>
                   <FailedCheckNeeds check={o} />
+                  <AmendedChecks
+                    checks={[o]}
+                    shownPerMember={new Set(checks.filter((c) => c !== o && c.amended_by).map((c) => c.name))}
+                  />
                 </div>
               ))
             )
           )}
         </div>
       )}
-      {result.incomplete_note && <div className="tool-note">{result.incomplete_note}</div>}
+      {result.incomplete_note && <div className="tool-note-quiet">{result.incomplete_note}</div>}
       <AppliedNotes notes={applied.disclosures} hiddenNotes={hiddenNotes} />
       <FactChips facts={applied.facts_applied} />
       <div className="tool-foot">
@@ -368,7 +419,7 @@ function LookupCard({ result, hiddenNotes }: { result: any; hiddenNotes: readonl
         <span className="badge badge-source" style={{ fontSize: 10 }}>{result.entity}</span>
         {result.acknowledged_incomplete && <IncompleteBadge />}
       </div>
-      {result.incomplete_note && <div className="tool-note">{result.incomplete_note}</div>}
+      {result.incomplete_note && <div className="tool-note-quiet">{result.incomplete_note}</div>}
       <AppliedNotes notes={result.applied?.disclosures} hiddenNotes={hiddenNotes} />
       <FactChips facts={result.applied?.facts_applied} />
       <div className="tool-foot">
@@ -382,6 +433,7 @@ function LookupCard({ result, hiddenNotes }: { result: any; hiddenNotes: readonl
           </>
         )}
       </div>
+      {result.amended_by && <AmendedLine amended={result.amended_by} />}
     </div>
   );
 }
@@ -395,10 +447,31 @@ function CitationCard({ result }: { result: any }) {
         <div style={{ color: "#374151", fontSize: 12, marginTop: 4, lineHeight: 1.5 }}>{result.body_excerpt}</div>
       ) : (
         <div className="tool-foot">
-          {result.resolution === "not_found"
-            ? "The Axiom corpus has no text for this legal id yet."
-            : "The Axiom corpus has this document but no body text."}
+          {result.resolution === "not_fetched"
+            ? "No excerpt is available here."
+            : result.resolution === "unavailable"
+              ? "The text isn’t available right now."
+              : result.resolution === "not_found"
+                ? "The Axiom corpus has no text for this legal id yet."
+                : "The Axiom corpus has this document but no body text."}
         </div>
+      )}
+      {result.amended_by && <AmendedProvision amended={result.amended_by} />}
+    </div>
+  );
+}
+
+/** The amended statute a citation's rules apply (citations.ts `amended_by`),
+ *  shown under the older text so the card shows the law the result used. */
+function AmendedProvision({ amended }: { amended: any }) {
+  return (
+    <div style={{ marginTop: 8 }}>
+      <div className="tool-note">{amended.note}</div>
+      <a className="cite" href={amended.url} target="_blank" rel="noreferrer">{amended.legal_id}</a>
+      <span className="tool-foot"> · {amended.citation}, as amended by {amended.enacted_by}</span>
+      {amended.heading && <div style={{ fontWeight: 600, fontSize: 13, marginTop: 4 }}>{amended.heading}</div>}
+      {amended.body_excerpt && (
+        <div style={{ color: "#374151", fontSize: 12, marginTop: 4, lineHeight: 1.5 }}>{amended.body_excerpt}</div>
       )}
     </div>
   );

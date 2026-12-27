@@ -13,12 +13,20 @@ import { spawn } from "node:child_process";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 
+import {
+  type ArtifactLock,
+  loadVerifiedManifest,
+  readVerifiedFile,
+} from "./artifact-integrity";
+
 const ROOT = path.resolve(process.cwd());
 const BINARY =
   process.env.AXIOM_RULES_ENGINE_BINARY ||
   path.join(ROOT, "engine/axiom-rules-engine/target/release/axiom-rules-engine");
 const ARTIFACTS_DIR =
   process.env.AXIOM_ARTIFACTS_DIR || path.join(ROOT, "engine/artifacts");
+const LOCK_PATH =
+  process.env.AXIOM_ARTIFACTS_LOCK_PATH || path.join(ROOT, "artifacts.lock.json");
 
 export type FactScalar = boolean | number | string;
 
@@ -148,6 +156,15 @@ export function monthInterval(period: string): { interval: Interval; period: { p
  *  development path on a machine where `bun run engine:setup` has run. */
 const ENGINE_URL = process.env.AXIOM_ENGINE_URL?.replace(/\/$/, "");
 
+/** A failure the rules engine reported: the local binary's non-zero exit or
+ *  the hosted service's error status. Callers read engine diagnostics
+ *  (a missing formula version or parameter value) only from this class, so
+ *  text the caller supplied, such as a malformed input or output name in a
+ *  builder error, can never pass for one. */
+export class EngineError extends Error {
+  readonly kind = "engine_error";
+}
+
 let cachedBinaryOk: boolean | null = null;
 
 async function ensureBinary(): Promise<void> {
@@ -164,13 +181,27 @@ async function ensureBinary(): Promise<void> {
 }
 
 async function artifactPath(slug: string): Promise<string> {
-  const p = path.join(ARTIFACTS_DIR, `${slug}.compiled.json`);
-  try {
-    await fs.access(p, fs.constants.R_OK);
-    return p;
-  } catch {
-    throw new Error(`compiled artifact not found: ${p}. Run \`bun run engine:build\`.`);
+  const filename = `${slug}.compiled.json`;
+  const p = path.join(ARTIFACTS_DIR, filename);
+  const lock = JSON.parse(await fs.readFile(LOCK_PATH, "utf8")) as ArtifactLock;
+  const manifest = await loadVerifiedManifest(ARTIFACTS_DIR, lock);
+  const program = manifest.programs.find((entry) => entry.artifact === filename);
+  if (!program) {
+    throw new Error(`compiled artifact ${filename} is not listed in verified manifest.json`);
   }
+  try {
+    await readVerifiedFile(p, program.artifact_sha256, filename);
+  } catch (err) {
+    const code =
+      err && typeof err === "object" && "code" in err
+        ? (err as { code?: unknown }).code
+        : undefined;
+    if (code === "ENOENT") {
+      throw new Error(`compiled artifact not found: ${p}. Run \`bun run artifacts:fetch\`.`);
+    }
+    throw err;
+  }
+  return p;
 }
 
 /** Run a compiled artifact against a built request. Throws on engine error.
@@ -198,7 +229,7 @@ async function runViaHttp(slug: string, request: ExecutionRequest): Promise<Exec
   });
   if (!r.ok) {
     const body = await r.text();
-    throw new Error(`axiom-engine ${r.status}: ${body.slice(0, 500)}`);
+    throw new EngineError(`axiom-engine ${r.status}: ${body.slice(0, 500)}`);
   }
   return (await r.json()) as ExecutionResponse;
 }
@@ -220,7 +251,7 @@ async function runViaSubprocess(
     child.on("error", reject);
     child.on("close", (code) => {
       if (code !== 0) {
-        reject(new Error(`axiom-rules-engine exited ${code}: ${stderr.trim()}`));
+        reject(new EngineError(`axiom-rules-engine exited ${code}: ${stderr.trim()}`));
         return;
       }
       try {

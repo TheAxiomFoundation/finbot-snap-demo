@@ -3,58 +3,51 @@
  *
  * Reads artifacts.lock.json (the single pin for the whole app), downloads
  * manifest.json plus every `<slug>.compiled.json` / `<slug>.rulespec.yaml`
- * release asset, and verifies each compiled artifact against the manifest's
- * `artifact_sha256`. Files that already exist with a matching hash are skipped,
- * so re-runs are cheap and idempotent.
+ * release asset, and verifies manifest.json, every compiled artifact, and
+ * every composed rulespec YAML against their pinned SHA-256 digests. Files
+ * that already exist with a matching hash are skipped, so re-runs are cheap
+ * and idempotent.
  *
  * Run: bun run artifacts:fetch   (or: npx tsx scripts/fetch-artifacts.ts)
  */
-import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
+
+import {
+  type ArtifactLock,
+  type Manifest,
+  normalizeSha256,
+  parseVerifiedManifest,
+  sha256Hex,
+  verifyBufferSha256,
+} from "../src/lib/artifact-integrity";
+
+export type { Manifest };
 
 const ROOT = path.resolve(path.join(import.meta.dirname ?? __dirname, ".."));
 const LOCK_PATH = path.join(ROOT, "artifacts.lock.json");
 const ARTIFACTS_DIR = path.join(ROOT, "engine", "artifacts");
 
-interface Lock {
-  repo: string;
-  release_tag: string;
-  corpus_sha: string;
-  engine: { repo: string; ref: string };
-}
-
-interface ManifestProgram {
-  jurisdiction: string;
-  program_id: string;
-  period: string;
-  spec_path: string;
-  spec_sha256: string;
-  outputs: string[];
-  artifact: string;
-  artifact_sha256: string;
-  counts: { derived: number; parameters: number; relations: number };
-}
-
-export interface Manifest {
-  format_version: number;
-  corpus: { repo: string; sha: string; dirty: boolean };
-  programs: ManifestProgram[];
-}
-
-function releaseAssetUrl(lock: Lock, asset: string): string {
+function releaseAssetUrl(lock: ArtifactLock, asset: string): string {
   return `https://github.com/${lock.repo}/releases/download/${lock.release_tag}/${asset}`;
 }
 
-function sha256(buf: Buffer): string {
-  return createHash("sha256").update(buf).digest("hex");
-}
-
-async function fileSha256(p: string): Promise<string | null> {
+async function readFileIfPresent(p: string): Promise<Buffer | null> {
   try {
-    return sha256(await fs.readFile(p));
+    return await fs.readFile(p);
   } catch {
     return null;
+  }
+}
+
+async function writeAtomic(targetPath: string, data: Buffer): Promise<void> {
+  const tmpPath = `${targetPath}.${process.pid}.${Date.now()}.tmp`;
+  await fs.writeFile(tmpPath, data);
+  try {
+    await fs.rename(tmpPath, targetPath);
+  } catch (err) {
+    await fs.unlink(tmpPath).catch(() => {});
+    throw err;
   }
 }
 
@@ -65,54 +58,53 @@ async function download(url: string): Promise<Buffer> {
 }
 
 async function main() {
-  const lock = JSON.parse(await fs.readFile(LOCK_PATH, "utf8")) as Lock;
+  const lock = JSON.parse(await fs.readFile(LOCK_PATH, "utf8")) as ArtifactLock;
   await fs.mkdir(ARTIFACTS_DIR, { recursive: true });
 
   console.log(`==> release ${lock.release_tag} from ${lock.repo}`);
-  const manifestBuf = await download(releaseAssetUrl(lock, "manifest.json"));
-  const manifest = JSON.parse(manifestBuf.toString("utf8")) as Manifest;
-
-  if (manifest.corpus.sha !== lock.corpus_sha) {
-    throw new Error(
-      `corpus sha mismatch: manifest says ${manifest.corpus.sha}, lock pins ${lock.corpus_sha}`
-    );
+  const manifestPath = path.join(ARTIFACTS_DIR, "manifest.json");
+  const expectedManifestSha = normalizeSha256(lock.manifest_sha256, "artifacts.lock.json manifest_sha256");
+  const existingManifest = await readFileIfPresent(manifestPath);
+  let manifest: Manifest;
+  if (existingManifest && sha256Hex(existingManifest) === expectedManifestSha) {
+    manifest = parseVerifiedManifest(existingManifest, lock, "manifest.json");
+  } else {
+    const manifestBuf = await download(releaseAssetUrl(lock, "manifest.json"));
+    manifest = parseVerifiedManifest(manifestBuf, lock, "manifest.json");
+    await writeAtomic(manifestPath, manifestBuf);
   }
-  if (manifest.corpus.dirty) {
-    throw new Error("refusing a release built from a dirty corpus checkout");
-  }
-  await fs.writeFile(path.join(ARTIFACTS_DIR, "manifest.json"), manifestBuf);
 
   let downloaded = 0;
   let skipped = 0;
   for (const program of manifest.programs) {
     const slug = program.artifact.replace(/\.compiled\.json$/, "");
 
-    // Compiled artifact — sha256-verified against the manifest.
+    // Compiled artifact — sha256-verified against the verified manifest.
+    const expectedArtifactSha = normalizeSha256(program.artifact_sha256, program.artifact);
     const artifactPath = path.join(ARTIFACTS_DIR, program.artifact);
-    if ((await fileSha256(artifactPath)) === program.artifact_sha256) {
+    const existingArtifact = await readFileIfPresent(artifactPath);
+    if (existingArtifact && sha256Hex(existingArtifact) === expectedArtifactSha) {
       skipped++;
     } else {
       const buf = await download(releaseAssetUrl(lock, program.artifact));
-      const actual = sha256(buf);
-      if (actual !== program.artifact_sha256) {
-        throw new Error(
-          `sha256 mismatch for ${program.artifact}: expected ${program.artifact_sha256}, got ${actual}`
-        );
-      }
-      await fs.writeFile(artifactPath, buf);
+      verifyBufferSha256(buf, expectedArtifactSha, program.artifact);
+      await writeAtomic(artifactPath, buf);
       downloaded++;
       console.log(`  fetched ${program.artifact}`);
     }
 
-    // Composed rulespec YAML — used by the catalog generator for module.summary.
-    // The manifest doesn't hash it, so presence is the skip criterion.
+    // Composed rulespec YAML — sha256-verified against artifacts.lock.json.
     const yamlName = `${slug}.rulespec.yaml`;
+    const expectedYamlSha = normalizeSha256(
+      lock.rulespec_yaml_sha256?.[yamlName],
+      `artifacts.lock.json rulespec_yaml_sha256[${yamlName}]`
+    );
     const yamlPath = path.join(ARTIFACTS_DIR, yamlName);
-    try {
-      await fs.access(yamlPath);
-    } catch {
+    const existingYaml = await readFileIfPresent(yamlPath);
+    if (!existingYaml || sha256Hex(existingYaml) !== expectedYamlSha) {
       const buf = await download(releaseAssetUrl(lock, yamlName));
-      await fs.writeFile(yamlPath, buf);
+      verifyBufferSha256(buf, expectedYamlSha, yamlName);
+      await writeAtomic(yamlPath, buf);
       console.log(`  fetched ${yamlName}`);
     }
   }

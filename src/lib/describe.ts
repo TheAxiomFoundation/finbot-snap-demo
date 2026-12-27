@@ -8,7 +8,8 @@ import { allowanceDescribeNote, allowanceSlots } from "./added-allowances";
 import { annualUpdateNoticesAt, periodStartDate } from "./annual-updates";
 import { slotDefaultAt, type CatalogProgram } from "./catalog";
 import { programDisclosures } from "./catalog-overlay";
-import { defaultPeriodFor, isMemberCountSlot, memberCountSlotNames } from "./request-builder";
+import { defaultPeriodFor, memberCountSlotNames, synthesizesMembers } from "./request-builder";
+import { shownProgram, withheldReplies } from "./withheld-results";
 
 /** Compact one-token slot description:
  *  `name:dtype`, `=default` when non-zero/false, `{1=joint,2=separate}` for
@@ -43,7 +44,8 @@ function commonPrefix(strings: string[]): string {
   return prefix;
 }
 
-export function describeProgramPayload(program: CatalogProgram, inputsSearch?: string) {
+export function describeProgramPayload(encoded: CatalogProgram, inputsSearch?: string) {
+  const program = shownProgram(encoded);
   const INPUT_CAP = 120;
   const filter = inputsSearch?.toLowerCase();
   const inputs: Record<string, { slots: string[]; omitted: number; aux_hidden?: number }> = {};
@@ -66,7 +68,7 @@ export function describeProgramPayload(program: CatalogProgram, inputsSearch?: s
     }
   }
   const shortName = (name: string) => name.split("#").pop()!.replace(/^relation\./, "");
-  const memberCountSlots = (program.inputs[program.primary_entity] ?? []).filter(isMemberCountSlot).map((slot) => slot.name);
+  const memberCountSlots = (program.inputs[program.primary_entity] ?? []).filter(synthesizesMembers).map((slot) => slot.name);
   // With no member entity, members[] sets the count inputs on any entity.
   const noMemberCountSlots = program.member_entity ? [] : memberCountSlotNames(program);
   return {
@@ -86,6 +88,7 @@ export function describeProgramPayload(program: CatalogProgram, inputsSearch?: s
       ...programDisclosures(program),
       ...annualUpdateNoticesAt(program, periodStart),
     ],
+    ...(program !== encoded && { not_available: withheldReplies(program.slug) }),
     total_outputs: program.outputs.length,
     inputs,
     ...(Object.keys(defaultOverrides).length > 0 && {

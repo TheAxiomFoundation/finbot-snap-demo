@@ -1,0 +1,23 @@
+import { describe, expect, it } from "vitest";
+
+import { getProgram } from "./catalog";
+import { describeProgramPayload } from "./describe";
+import { buildRequest } from "./request-builder";
+
+const NOTE = "Count wages only up to that limit";
+
+describe("Social Security wage limit", () => {
+  const program = getProgram("us-oasdi-wage-tax")!;
+
+  it("is named where the assistant reads what the program covers", () => {
+    expect(describeProgramPayload(program).disclosures.filter((n) => n.includes(NOTE))).toHaveLength(1);
+  });
+
+  it("is disclosed with every result, whatever the wages", () => {
+    for (const wages of [0, 95_000, 184_500, 250_000]) {
+      const { applied } = buildRequest({ program, facts: { wages } });
+      expect(applied.disclosures.filter((n) => n.includes(NOTE))).toHaveLength(1);
+      expect(applied.facts_applied.wages).toBe(wages);
+    }
+  });
+});

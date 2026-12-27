@@ -38,7 +38,8 @@ import {
   type CatalogProgram,
   type Requirement,
 } from "./catalog";
-import { legalIdToUrl } from "./legal-links";
+import { amendmentRef, appliedAmendment, type AmendmentRef } from "./amendments";
+import { citationUrl } from "./citations";
 import artifactsLock from "../../artifacts.lock.json";
 import { programDisclosures } from "./catalog-overlay";
 import type { AssumedMemberSlot } from "./assumed-slots";
@@ -73,6 +74,9 @@ export interface BuildOptions {
   extraOutputs?: string[];
   /** Query exactly these outputs instead of primary + certified (lookup path). */
   outputsOverride?: string[];
+  /** Lookup path only: check these member gates at every listed member
+   *  (computeProgram's second pass, see lookupMemberChecks). */
+  memberChecks?: string[];
   mode?: "fast" | "explain";
 }
 
@@ -229,6 +233,58 @@ export class NoMemberEntityError extends Error {
   }
 }
 
+/** name=value as given, and each place it was: "top-level facts", "member 2". */
+type GivenFact = { fact: string; in: string[] };
+
+/** A value cut at 80 characters, for errors. */
+export function shownValue(value: unknown): string {
+  const text = JSON.stringify(value);
+  return text.length > 80 ? `${text.slice(0, 80)}…` : text;
+}
+
+/** The facts at each place that pass, one entry per name and value however
+ *  many members share it. */
+function givenFacts(places: Array<[string, Facts | undefined]>, passes: (name: string, value: FactScalar) => boolean): GivenFact[] {
+  const given = new Map<string, GivenFact>();
+  for (const [place, facts] of places) {
+    for (const [name, value] of Object.entries(facts ?? {})) {
+      if (!passes(name, value)) continue;
+      const key = JSON.stringify([name, value]);
+      if (!given.has(key)) given.set(key, { fact: `${name}=${shownValue(value)}`, in: [] });
+      given.get(key)!.in.push(place);
+    }
+  }
+  return [...given.values()];
+}
+
+const listGiven = (given: GivenFact[]) => given.map((g) => `${g.fact} (${g.in.join(", ")})`).join("; ");
+
+/** Text or a number for true/false slots. The engine conversion makes any
+ *  nonempty text true, "false" included, so nothing is sent. */
+export class NotBooleanInputError extends Error {
+  readonly kind = "not_boolean_input";
+  constructor(readonly given: GivenFact[]) {
+    super(`These facts take true or false, not text or a number: ${listGiven(given)}.`);
+  }
+}
+
+/** Members whose facts bear on citizenship or immigration status
+ *  (IMMIGRATION_STATUS_FACT) while member_is_us_citizen isn't stated for
+ *  them. Such a fact turns the citizen assumption off, and the catalog
+ *  default left in its place is a fixture's value: true in AZ, CA, CO and NY,
+ *  where a stated refugee was sent as a U.S. citizen. No rule here reads
+ *  citizenship out of the other facts; the caller states it. */
+export class UnstatedCitizenshipError extends Error {
+  readonly kind = "unstated_citizenship";
+  readonly slot = CITIZENSHIP_SLOT;
+  /** synthesizedCount: the size of a household given without a members list,
+   *  where top-level facts reach member 1 only; null with a list. */
+  constructor(readonly given: GivenFact[], readonly synthesizedCount: number | null) {
+    const members = [...new Set(given.flatMap((g) => g.in))].sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+    super(`State ${CITIZENSHIP_SLOT} for ${members.join(", ")} (true or false). You gave: ${listGiven(given)}.`);
+  }
+}
+
 /** Token-overlap nearest-match scoring for self-correcting error messages. */
 export function nearestNames(needle: string, haystack: Iterable<string>, limit = 5): string[] {
   const tokens = new Set(needle.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean));
@@ -323,10 +379,27 @@ export function queryKey(output: CatalogOutput): string {
 export interface BuiltRequest {
   request: ExecutionRequest;
   queried: CatalogOutput[];
-  /** Member-gate judgments auto-queried at every checked member instance. */
+  /** The outputs among `queried` that the caller asked for or the program
+   *  always returns. Each reports as an output; a member gate among them
+   *  reads member 1 there, and is in memberCheckNames too when this request
+   *  checks it at the members. */
+  requested: CatalogOutput[];
+  /** Member-gate judgments queried at every checked member instance. */
   memberCheckNames: Set<string>;
   /** Member instance ids the gates are queried at, in member order. */
   memberCheckIds: string[];
+  /** "counted" on a lookup with a members list: shapeResult reports only
+   *  the gates the looked-up outputs count members through, and any gate
+   *  that is itself looked up. */
+  memberChecksScope: "all" | "counted";
+  /** Per member instance, in order: the member relations it is linked
+   *  through, whether it carries a filer role (RETURN_SCOPED_MEMBER_FACTS;
+   *  null in a program without filer roles), and the member-scope slots
+   *  stated for it: the facts set on it (its own, the top level's shared
+   *  ones, and assumed ones), and the slots of assumptions its facts kept
+   *  off (a child's SSN stated missing says its TIN isn't on the return);
+   *  every other slot sat at its default. */
+  memberLinks: Array<{ relations: string[]; filer: boolean | null; stated: string[] }>;
   applied: {
     period: string;
     member_count: number;
@@ -378,6 +451,17 @@ export interface BuiltRequest {
 // such as poverty_income_guideline_for_household_size.
 const MEMBER_COUNT_INPUTS = new Set([
   "household_size",
+  // us-sc-snap, us-nc-snap, us-ca-snap: the household's headcount. SC sizes
+  // the benefit level, standard deduction, income and resource standards by
+  // household_member_count less its SSN/ABAWD-ineligible members (manual
+  // p.189), and gives its minimum benefit to a household_person_count of 1–2
+  // (p.357). NC (FNS 220.06(D)(2)) and CA (MPP 63-503.326) test
+  // household_member_count against three or more members. Left at its 0
+  // default, a listed household had a benefit-level size of 0. All three
+  // programs mark these slots auxiliary, so they are filled from the
+  // members and never synthesize them (see synthesizesMembers).
+  "household_member_count",
+  "household_person_count",
   "family_size",
   "assistance_unit_size",
   "filing_unit_size",
@@ -415,6 +499,43 @@ export function isMemberCountSlot(slot: Pick<CatalogInputSlot, "name" | "dtype">
   return MEMBER_COUNT_INPUTS.has(slot.name) && (slot.dtype === "integer" || slot.dtype === "decimal");
 }
 
+/** A count input whose value can synthesize members: one that feeds the
+ *  published outputs. An auxiliary count is only ever filled from the
+ *  household's members, so stating one alone changes no headline. */
+export function synthesizesMembers(slot: Pick<CatalogInputSlot, "name" | "dtype" | "aux">): boolean {
+  return isMemberCountSlot(slot) && !slot.aux;
+}
+
+/** A relation's short name, as members[].relations may give it
+ *  ("dependent_of_tax_unit"). */
+function shortName(name: string): string {
+  return name.split("#").pop()!.replace(/^relation\./, "");
+}
+
+/** Member-entity judgments that gate whether a member counts inside a
+ *  member relation's aggregations (ctc_qualifying_child,
+ *  snap_member_eligible), in relation order. */
+function memberGates(program: CatalogProgram): CatalogOutput[] {
+  const gates: CatalogOutput[] = [];
+  for (const relation of program.relations) {
+    if (relation.related_entity !== program.member_entity) continue;
+    for (const gate of relation.gate_judgments ?? []) {
+      const output = program.outputs.find((o) => o.name === gate);
+      if (output && output.entity === program.member_entity && !gates.includes(output)) gates.push(output);
+    }
+  }
+  return gates;
+}
+
+/** Whether a gate was answered: anything but a verdict (a missing entry, a
+ *  number, other text) is no answer, not a failure. */
+const isAnswer = (value: unknown): boolean => value === "holds" || value === "not_holds";
+
+/** Whether a request asks for a member gate as an output. One that doesn't
+ *  reads an incomplete response as it always has. */
+const asksForGate = (program: CatalogProgram, requested: CatalogOutput[]) =>
+  memberGates(program).some((gate) => requested.includes(gate));
+
 /** The program's verified count inputs, on any entity. */
 export function memberCountSlotNames(program: CatalogProgram): string[] {
   const names = new Set<string>();
@@ -424,12 +545,30 @@ export function memberCountSlotNames(program: CatalogProgram): string[] {
   return [...names];
 }
 
+const CITIZENSHIP_SLOT = "member_is_us_citizen" satisfies AssumedMemberSlot;
 /** Fact names that state citizenship or immigration status; any of these on a
  *  member (or at the top level) disables the citizenship assumption. */
 const IMMIGRATION_STATUS_FACT =
   /citizen|national|alien|refugee|asylee|entrant|amerasian|immigra|lawful|parolee|compact|qualified_alien|qualifying_quarters|lawfully_residing/;
 /** Fact names about an SSN or TIN on the return. */
 const SSN_FACT = /(^|_)(ssn|tin)(_|$)|social_security_number/;
+/** A child's identification facts (us-fiit qualifying_child_*): what the
+ *  return includes for the child, and whether the child's TIN was issued by
+ *  the return's due date. */
+const CHILD_IDENTIFICATION_FACT = /^qualifying_child_\w*(included_on_return|valid_for_subsection_h|issued_on_or_before_return_due_date)$/;
+const isChildIdentificationFact = (name: string) =>
+  CHILD_IDENTIFICATION_FACT.test(name) || name === "ctc_child_missing_identification";
+/** Facts saying part of a child's identification is missing from the return:
+ *  a qualifying_child_* identification fact set false (the child's name, SSN
+ *  or TIN), or the CTC's missing-identification flag set true. The
+ *  taxpayer's and spouse's own SSN facts say nothing about the child. */
+function statesMissingChildIdentification(facts: Facts): boolean {
+  return Object.entries(facts).some(
+    ([name, value]) =>
+      (CHILD_IDENTIFICATION_FACT.test(name) && value === false) ||
+      (name === "ctc_child_missing_identification" && value === true)
+  );
+}
 
 /** A member-scope fact the app assumes when the user stated nothing that
  *  bears on it — disclosed in applied.assumed_facts so the answer says so and
@@ -466,15 +605,38 @@ const MEMBER_ASSUMPTIONS: MemberAssumption[] = [
     // individual's SSN on the return. Filers ordinarily include it, and a
     // compute that omitted the fact headlined a $0 deduction. Setting the
     // slot, or saying that some SSN on the return is missing (an SSN/TIN
-    // fact set false), keeps it off.
+    // fact set false), keeps it off. A child's identification facts don't:
+    // a top-level "the child's SSN isn't on the return" zeroed a 70-year-old
+    // taxpayer's deduction.
     slot: "qualified_individual_social_security_number_included_on_return",
     value: true,
     applies: (program) => program.slug === "us-fiit",
     stated: (facts) =>
       "qualified_individual_social_security_number_included_on_return" in facts ||
-      Object.entries(facts).some(([n, v]) => SSN_FACT.test(n) && v === false),
+      Object.entries(facts).some(([n, v]) => SSN_FACT.test(n) && !isChildIdentificationFact(n) && v === false),
     gate: "senior_deduction_qualified_individual",
     why: "Nothing was said about this person's SSN, so it is assumed to be on the return, as the senior deduction requires. Say so in Assumptions and invite the user to correct it (someone filing with an ITIN doesn't qualify).",
+  },
+  {
+    // 26 USC 32(c)(3)(D): a qualifying child counts toward the EITC only
+    // when the return includes the child's name, age and TIN. Filers
+    // ordinarily include them, and the slot has lookalikes (the CTC's
+    // qualifying_child_ssn_included_on_return, the auxiliary
+    // qualifying_child_tin_included_on_return). Asked for the 2026 maximum
+    // EITC with two children, gpt-6-luna set every other qualifying-child
+    // fact plus the CTC lookalikes, so eitc_child_count came out 0 and
+    // eitc_maximum gave the childless $664 instead of $7,316. Setting the
+    // slot, or saying any part of the child's identification is missing from
+    // the return (the child's name, SSN or TIN not included, its TIN issued
+    // after the due date, the CTC's ctc_child_missing_identification), keeps
+    // it off. The parents' own SSN facts don't.
+    slot: "qualifying_child_name_age_and_tin_included_on_return",
+    value: true,
+    applies: (program) => program.slug === "us-fiit",
+    stated: (facts) =>
+      "qualifying_child_name_age_and_tin_included_on_return" in facts || statesMissingChildIdentification(facts),
+    gate: "eitc_qualifying_child",
+    why: "Nothing was said about this child's SSN, so the child's name, age and SSN are assumed to be on the return, as the EITC's qualifying-child test requires. Say so in Assumptions and invite the user to correct it (a child without an SSN doesn't count for the EITC).",
   },
 ];
 
@@ -543,6 +705,12 @@ export function buildRequest(options: BuildOptions): BuiltRequest {
       }
     }
   }
+  const memberPlaces = (options.members ?? []).map((m, i): [string, Facts | undefined] => [`member ${i + 1}`, m.facts]);
+  const notBoolean = givenFacts(
+    [["top-level facts", options.facts], ...memberPlaces],
+    (name, value) => slotsByName.get(name)!.dtype === "bool" && typeof value !== "boolean" && value != null
+  );
+  if (notBoolean.length > 0) throw new NotBooleanInputError(notBoolean);
   // Relation names, full or short, must name one of the member relations the
   // members are linked through. An unknown name used to match nothing, so the
   // member was linked through no relation and dropped from every aggregation.
@@ -551,7 +719,6 @@ export function buildRequest(options: BuildOptions): BuiltRequest {
         (r) => r.related_entity === program.member_entity && (r.used || program.relations.length === 1)
       )
     : [];
-  const shortName = (name: string) => name.split("#").pop()!.replace(/^relation\./, "");
   const relationNames = new Set(memberRelations.flatMap((r) => [r.name, shortName(r.name)]));
   const knownRelations = [...new Set(memberRelations.map((r) => shortName(r.name)))];
   const unknownRelations: UnknownRelationError["unknown"] = [];
@@ -634,22 +801,51 @@ export function buildRequest(options: BuildOptions): BuiltRequest {
   // plausible sibling name (`countable_monthly_unearned_income` vs the live
   // `snap_total_monthly_unearned_income`). Surface it loudly in the applied
   // report with the nearest on-path sibling. Member facts get the same
-  // warning with their members[i] path; one warning per slot.
+  // warning with their members[i] path; one warning per slot. An auxiliary
+  // fact that keeps a member assumption off does reach the answer
+  // (qualifying_child_name_included_on_return: false keeps the child's TIN
+  // from being assumed), so it gets a note saying so instead, and no
+  // suggestion: the aggregate slot set true would undo what it says. A
+  // top-level member fact that every listed member sets for itself reaches
+  // no member (each gets its own value, and its assumptions are judged on
+  // the top-level facts overridden by its own), so only the members' paths
+  // are reported.
   const certifiedSlotNames = [...slotsByName.values()].filter((s) => !s.aux).map((s) => s.name);
+  const memberSlotNames = new Set((program.member_entity ? program.inputs[program.member_entity] ?? [] : []).map((s) => s.name));
+  const keptOff = (name: string, value: FactScalar) =>
+    MEMBER_ASSUMPTIONS.filter((a) => a.applies(program) && memberSlotNames.has(a.slot) && a.stated({ [name]: value }));
+  const reachesMembers = (name: string) =>
+    !options.members?.length || options.members.some((member) => !(name in (member.facts ?? {})));
   const auxPaths = new Map<string, string[]>();
-  const noteAux = (name: string, path: string) => {
-    if (slotsByName.get(name)?.aux) auxPaths.set(name, [...(auxPaths.get(name) ?? []), path]);
+  const guardPaths = new Map<string, { paths: string[]; assumptions: MemberAssumption[] }>();
+  const noteAux = (name: string, value: FactScalar, path: string) => {
+    if (!slotsByName.get(name)?.aux) return;
+    if (path === "facts" && memberSlotNames.has(name) && !reachesMembers(name)) return;
+    const assumptions = keptOff(name, value);
+    if (assumptions.length > 0) {
+      const entry = guardPaths.get(name) ?? { paths: [], assumptions };
+      entry.paths.push(path);
+      guardPaths.set(name, entry);
+    } else {
+      auxPaths.set(name, [...(auxPaths.get(name) ?? []), path]);
+    }
   };
-  for (const name of Object.keys(facts)) noteAux(name, "facts");
+  const located = (paths: string[]) => (paths.length === 1 && paths[0] === "facts" ? "" : ` (in ${paths.join(", ")})`);
+  for (const [name, value] of Object.entries(facts)) noteAux(name, value, "facts");
   for (const [index, member] of (options.members ?? []).entries()) {
-    for (const name of Object.keys(member.facts ?? {})) noteAux(name, `members[${index}].facts`);
+    for (const [name, value] of Object.entries(member.facts ?? {})) noteAux(name, value, `members[${index}].facts`);
   }
   for (const [name, paths] of auxPaths) {
     const siblings = nearestNames(name, certifiedSlotNames, 3);
-    const where = paths.length === 1 && paths[0] === "facts" ? "" : ` (in ${paths.join(", ")})`;
     notes.push(
-      `WARNING: fact "${name}"${where} targets an auxiliary slot that does NOT feed the published outputs — the headline ignores it.` +
+      `WARNING: fact "${name}"${located(paths)} targets an auxiliary slot that does NOT feed the published outputs — the headline ignores it.` +
         (siblings.length ? ` Did you mean: ${siblings.join(", ")}?` : "")
+    );
+  }
+  for (const [name, { paths, assumptions }] of guardPaths) {
+    const assumed = assumptions.map((a) => `${a.slot}=${a.value}`).join(" or ");
+    notes.push(
+      `fact "${name}"${located(paths)} feeds no rule itself, but it kept the app from assuming ${assumed} for the members it applies to. Keep it as the user stated it.`
     );
   }
 
@@ -660,14 +856,30 @@ export function buildRequest(options: BuildOptions): BuiltRequest {
     if (options.members?.length) {
       memberCount = options.members.length;
     } else {
-      const sizeFact = Object.entries(facts).find(
-        ([name, value]) => {
-          const slot = slotsByName.get(name);
-          return slot && isMemberCountSlot(slot) && typeof value === "number" && value >= 1;
+      // Only a count slot that feeds the published outputs synthesizes
+      // members: an auxiliary count (us-sc-snap household_member_count, us-nc-snap
+      // fns_unit_size) is filled from the household, never the other way, so
+      // the auxiliary-slot WARNING above stays true. Slots are tried in
+      // MEMBER_COUNT_INPUTS order, so the result never depends on the order
+      // of the caller's facts.
+      const sizeSlot = [...MEMBER_COUNT_INPUTS].find((name) => {
+        const slot = slotsByName.get(name);
+        const value = facts[name];
+        return slot && synthesizesMembers(slot) && typeof value === "number" && value >= 1;
+      });
+      memberCount = sizeSlot ? Math.min(20, Math.floor(facts[sizeSlot] as number)) : 1;
+      if (sizeSlot) {
+        notes.push(`synthesized ${memberCount} ${memberEntity} member(s) from ${sizeSlot}`);
+        // The other count inputs the caller left unset take the synthesized
+        // headcount, as with an explicit members list: an integer, capped
+        // and floored like the members themselves.
+        for (const slot of slotsByName.values()) {
+          if (isMemberCountSlot(slot) && facts[slot.name] === undefined) {
+            facts[slot.name] = memberCount;
+            notes.push(`set ${slot.name}=${memberCount} to match ${sizeSlot}`);
+          }
         }
-      );
-      memberCount = sizeFact ? Math.min(20, Math.floor(sizeFact[1] as number)) : 1;
-      if (sizeFact) notes.push(`synthesized ${memberCount} ${memberEntity} member(s) from ${sizeFact[0]}`);
+      }
     }
     // Keep verified count inputs consistent with an explicit members list.
     if (options.members?.length) {
@@ -720,6 +932,8 @@ export function buildRequest(options: BuildOptions): BuiltRequest {
   }
   for (const ref of options.extraOutputs ?? []) addOutput(resolveOutput(program, ref));
 
+  const requested = [...queried];
+
   // Member checks: the judgments that gate whether a member counts inside
   // relation aggregators (e.g. ctc_qualifying_child, snap_member_eligible).
   // Auto-queried per member so a compute with members shows WHY each member
@@ -727,23 +941,56 @@ export function buildRequest(options: BuildOptions): BuiltRequest {
   // member is checked: the taxpayer listed first fails the qualifying-child
   // gate the children hold, so member 1 alone reads as "no qualifying child".
   // Synthesized members past the first carry only defaults; check member 1.
+  // A lookup checks only the gates options.memberChecks names, at every
+  // listed member (see lookupMemberChecks). A gate that is also a requested
+  // output is checked like the rest: as an output alone it reads member 1.
+  const memberChecksScope = options.outputsOverride ? "counted" : "all";
   const memberCheckNames = new Set<string>();
   const memberCheckIds: string[] = [];
-  if (memberEntity && memberCount > 0 && !options.outputsOverride) {
-    for (const relation of program.relations) {
-      if (relation.related_entity !== memberEntity) continue;
-      for (const gate of relation.gate_judgments ?? []) {
-        const output = program.outputs.find((o) => o.name === gate);
-        if (output && output.entity === memberEntity && !seen.has(output.name)) {
-          memberCheckNames.add(output.name);
-          addOutput(output);
-        }
-      }
+  const lookupGates = options.outputsOverride && options.members?.length ? options.memberChecks ?? [] : null;
+  if (memberEntity && memberCount > 0 && (!options.outputsOverride || lookupGates?.length)) {
+    for (const output of memberGates(program)) {
+      if (lookupGates && !lookupGates.includes(output.name)) continue;
+      memberCheckNames.add(output.name);
+      addOutput(output);
     }
     if (memberCheckNames.size > 0) {
       const checked = options.members?.length ? memberCount : 1;
       for (let i = 1; i <= checked; i++) memberCheckIds.push(instanceId(memberEntity, i));
     }
+  }
+
+  // A lookup (outputsOverride) depends on an assumed slot only when a queried
+  // output's rule chain reads it (the catalog's read_by): every us-fiit
+  // lookup listed the SSN assumption, exemption_amount included, which never
+  // reads it. A slot without read_by counts as read. Computes keep every
+  // assumption here; shapeResult narrows them by the member gate.
+  const isRead = (slot: AssumedMemberSlot, outputs = queried) => {
+    if (!options.outputsOverride) return true;
+    const readers = program.inputs[memberEntity ?? ""]?.find((s) => s.name === slot)?.read_by;
+    return outputs.some((o) => !readers || readers.includes(o.name));
+  };
+
+  // The citizen assumption goes off for a member whose facts bear on
+  // citizenship. Ask for citizenship then, before anything is sent, instead of
+  // leaving it to the catalog default. Listed members share the top-level
+  // facts; in a synthesized household those describe member 1 only. A looked-up
+  // person's value that no relation counts through is read at member 1 alone,
+  // so it doesn't raise the question.
+  const gates = memberGates(program);
+  const beyondMember1 = queried.filter((o) => o.entity !== memberEntity || gates.includes(o));
+  const assumesCitizen = MEMBER_ASSUMPTIONS.some((a) => a.slot === CITIZENSHIP_SLOT && a.applies(program));
+  if (assumesCitizen && memberSlotNames.has(CITIZENSHIP_SLOT) && isRead(CITIZENSHIP_SLOT, beyondMember1)) {
+    const listed = memberPlaces.length > 0;
+    const unanswered = (listed ? memberPlaces : [["member 1", {}] as [string, Facts]])
+      .map(([place, own]): [string, Facts] => [place, { ...facts, ...own }])
+      .filter(([, given]) => typeof given[CITIZENSHIP_SLOT] !== "boolean");
+    // False, zero and empty values raise no question, as the engine reads them.
+    const given = givenFacts(unanswered, (name, value) => {
+      const sent = value ? fact(value, slotsByName.get(name)!.dtype) : null;
+      return IMMIGRATION_STATUS_FACT.test(name) && sent !== null && (sent.kind === "text" || Number(sent.value) !== 0);
+    });
+    if (given.length > 0) throw new UnstatedCitizenshipError(given, listed ? null : memberCount);
   }
 
   // -- Annual updates past due ----------------------------------------------
@@ -833,6 +1080,7 @@ export function buildRequest(options: BuildOptions): BuiltRequest {
   // facts that name member-scope slots (so "member_age: 34" works without an
   // explicit members list).
   const relations: RelationRecord[] = [];
+  const memberLinks: BuiltRequest["memberLinks"] = [];
   /** Assumption → the 1-based members it was set on. */
   const assumedMembers = new Map<MemberAssumption, number[]>();
   if (memberEntity && memberCount > 0) {
@@ -850,17 +1098,27 @@ export function buildRequest(options: BuildOptions): BuiltRequest {
     const withheld = new Map<string, number[]>(); // slot → members it did not reach
     // Facts the user never spoke to are assumed per member (see
     // MEMBER_ASSUMPTIONS) and disclosed in applied.assumed_facts. A related
-    // fact on the member or at the top level keeps an assumption off.
+    // fact keeps an assumption off for a member: its own, or the top level's
+    // where the member doesn't override it (a child whose SSN is stated
+    // included, where the top level said a child's SSN was missing).
     const assumptions = MEMBER_ASSUMPTIONS.filter(
-      (a) => a.applies(program) && memberSlots.some((s) => s.name === a.slot) && !a.stated(facts)
+      (a) => a.applies(program) && memberSlots.some((s) => s.name === a.slot)
     );
-    const applyAssumptions = (memberFacts: Facts, member: number) => {
+    /** Sets the assumptions the member's facts don't speak to, and returns
+     *  the slots of those they do: those slots count as stated. */
+    const applyAssumptions = (memberFacts: Facts, member: number): string[] => {
+      const effective = { ...facts, ...memberFacts };
+      const spokenTo: string[] = [];
       for (const assumption of assumptions) {
-        if (assumption.stated(memberFacts)) continue;
+        if (assumption.stated(effective)) {
+          spokenTo.push(assumption.slot);
+          continue;
+        }
         memberFacts[assumption.slot] = assumption.value;
         if (!assumedMembers.has(assumption)) assumedMembers.set(assumption, []);
         assumedMembers.get(assumption)!.push(member);
       }
+      return spokenTo;
     };
     for (let i = 0; i < memberCount; i++) {
       const memberId = instanceId(memberEntity, i + 1);
@@ -879,10 +1137,17 @@ export function buildRequest(options: BuildOptions): BuiltRequest {
         }
       }
       const memberFacts: Facts = { ...base, ...(spec?.facts ?? {}) };
-      applyAssumptions(memberFacts, i + 1);
+      const spokenTo = applyAssumptions(memberFacts, i + 1);
       for (const slot of memberSlots) {
         record(slot, memberEntity, memberId, memberFacts[slot.name]);
       }
+      const filerRoles = RETURN_SCOPED_MEMBER_FACTS[program.slug]?.filerRoles;
+      const links = {
+        relations: [] as string[],
+        filer: filerRoles ? filerRoles.some((role) => memberFacts[role] === true) : null,
+        stated: [...new Set([...Object.keys(memberFacts), ...spokenTo])],
+      };
+      memberLinks.push(links);
       const wanted = spec?.relations;
       for (const relation of memberRelations) {
         if (
@@ -896,6 +1161,7 @@ export function buildRequest(options: BuildOptions): BuiltRequest {
           ? [memberId, primaryId]
           : [primaryId, memberId];
         relations.push({ name: relation.name, tuple, interval: inputInterval });
+        links.relations.push(relation.name);
       }
     }
     for (const [slot, members] of withheld) {
@@ -976,16 +1242,7 @@ export function buildRequest(options: BuildOptions): BuiltRequest {
   // Member-scope inputs for member queries: if a queried output lives on the
   // member entity, the first member instance already has its slots.
 
-  // A lookup (outputsOverride) discloses an assumption only when a queried
-  // output's rule chain reads the slot (the catalog's read_by): every us-fiit
-  // lookup listed the SSN assumption, exemption_amount included, which never
-  // reads it. A slot without read_by stays disclosed. Computes keep every
-  // assumption here; shapeResult narrows them by the member gate.
-  const disclosedAssumptions = [...assumedMembers].filter(([assumption]) => {
-    if (!options.outputsOverride) return true;
-    const readers = program.inputs[memberEntity ?? ""]?.find((s) => s.name === assumption.slot)?.read_by;
-    return !readers || queried.some((o) => readers.includes(o.name));
-  });
+  const disclosedAssumptions = [...assumedMembers].filter(([assumption]) => isRead(assumption.slot));
 
   return {
     request: {
@@ -994,8 +1251,11 @@ export function buildRequest(options: BuildOptions): BuiltRequest {
       queries: [...queryGroups.values()],
     },
     queried,
+    requested,
     memberCheckNames,
     memberCheckIds,
+    memberChecksScope,
+    memberLinks,
     applied: {
       period: resolved.label,
       member_count: memberCount,
@@ -1066,8 +1326,16 @@ export interface ShapedOutput {
   /** Attached when a judgment came back not_holds and the explain trace
    *  shows why: the deepest sub-judgments on its failing path, with their
    *  legal ids and sources (e.g. snap_member_eligible ←
-   *  snap_member_citizenship_or_alien_status_eligible, 7 CFR 273.4(a)). */
-  failed_because?: Array<{ name: string; legal_id: string | null; source: string | null }>;
+   *  snap_member_citizenship_or_alien_status_eligible, 7 CFR 273.4(a)).
+   *  `amended_by` names the amended statute a sub-judgment's formula in
+   *  force applies when its cited text predates the amendment
+   *  (amendments.ts). */
+  failed_because?: Array<{ name: string; legal_id: string | null; source: string | null; amended_by?: AmendmentRef }>;
+  /** Attached when this judgment came back not_holds and its own formula in
+   *  force applies an amendment, as `failed_because` entries' does: Arizona,
+   *  California, Colorado and New York gate each member on the 7 CFR 273.4
+   *  check itself. */
+  amended_by?: AmendmentRef;
   /** Attached when a scalar came back 0 because a judgment gating it failed
    *  (the catalog's `zero_unless`: us-fiit `eitc` ← `eitc_allowed`). Each
    *  entry reads like a failed judgment output. Member gates are left to
@@ -1200,6 +1468,115 @@ function reachableKeys(trace: Record<string, DerivedTraceNode>, rootKey: string)
   return reached;
 }
 
+/** Whether a recorded value meets a requirement. */
+function satisfies(value: string, req: Requirement): boolean {
+  if (!req.op) return value === String(req.value);
+  const [n, t] = [Number(value), Number(req.value)];
+  return req.op === "gt" ? n > t : req.op === "gte" ? n >= t : req.op === "lt" ? n < t : n <= t;
+}
+
+/** A value that meets `req`: its value, or for a threshold one on the right
+ *  side of it (`gt 0.5` → 0.75, `lt 19` → 18, `gte 65` → 65). */
+function meetingValue(req: Requirement): FactScalar {
+  if (!req.op) return req.value as FactScalar;
+  const t = Number(req.value);
+  if (req.op === "gte" || req.op === "lte") return t;
+  const step = Math.abs(t) >= 1 ? 1 : 0.5;
+  return req.op === "gt" ? (t >= 0 && t < 1 ? (t + 1) / 2 : t + step) : t - step;
+}
+
+/** A lookup's warning that a gate counted none of the listed members,
+ *  pending the check that confirms each member it would name. */
+interface PendingCountWarning {
+  gate: CatalogOutput;
+  /** The warning's text up to the members it names. */
+  lead: string;
+  /** Members that fail the gate only on facts no one stated, each with
+   *  those facts set to values that meet them. */
+  candidates: Array<{ member: number; fills: Facts }>;
+}
+
+/** shapeResult's pending count warnings, by the request they came from:
+ *  lookupMemberChecks confirms them with one more engine run each. */
+const pendingCountWarnings = new WeakMap<BuiltRequest, PendingCountWarning[]>();
+
+/** A member gate the looked-up outputs count members through. */
+interface CountedGate {
+  /** The outputs whose chains count through it. */
+  outputs: string[];
+  /** The member relations whose aggregations count through it: only the
+   *  members linked through one of them can count. */
+  relations: string[];
+  /** Some such aggregation reads it exclusionary (snap_ssn_eligible needs no
+   *  member to hold snap_member_ssn_requirement_ineligible), so no member
+   *  holding it is the expected case. */
+  exclusionary: boolean;
+  /** The outputs among them that read the count as a number of members
+   *  (eitc_maximum, through eitc_child_count), not only as a test of it
+   *  (eitc_demographic_eligible: `eitc_child_count > 0`): counting none of
+   *  the members gives them a different value rather than failing a test
+   *  that may well pass another way. */
+  quantityOutputs: string[];
+}
+
+/** Member gates the outputs count members through. The walk follows the
+ *  outputs' trace and keeps a gate where a rule the catalog lists as
+ *  aggregating over a relation through it depends on it (us-fiit
+ *  eitc_child_count → eitc_qualifying_child). A member rule that reads a
+ *  gate directly (snap_member_ssn_requirement_eligible reads
+ *  snap_member_ssn_requirement_ineligible) counts nothing. The walk stops at
+ *  a gate: past it lies member 1's own check, not the output's chain. The
+ *  trace's dependency lists are static, so a gate on a branch the engine
+ *  short-circuited is still kept (section_151_exemption_deduction lists
+ *  exemption_individual_eligible when taxpayer_is_individual is false); its
+ *  checks then show a gate that didn't move the value. */
+function countedGates(
+  program: CatalogProgram,
+  trace: Record<string, DerivedTraceNode>,
+  outputs: CatalogOutput[],
+  gates: CatalogOutput[]
+): Map<string, CountedGate> {
+  const gateByKey = new Map(gates.map((gate) => [queryKey(gate), gate.name]));
+  const memberRelations = program.relations.filter((r) => r.related_entity === program.member_entity);
+  const counted = new Map<string, CountedGate>();
+  for (const output of outputs) {
+    const seen = new Set<string>();
+    const queue = [queryKey(output)];
+    while (queue.length) {
+      const key = queue.shift()!;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const node = trace[key];
+      for (const dependency of node?.dependencies ?? []) {
+        const gate = gateByKey.get(dependency);
+        if (!gate) {
+          queue.push(dependency);
+          continue;
+        }
+        const edges = memberRelations.flatMap((relation) =>
+          (relation.aggregations ?? [])
+            .filter((a) => a.rule === node.name && a.gates.includes(gate))
+            .map((aggregation) => ({ relation: relation.name, aggregation }))
+        );
+        if (edges.length === 0) continue;
+        const entry = counted.get(gate) ?? { outputs: [], relations: [], exclusionary: false, quantityOutputs: [] };
+        if (!entry.outputs.includes(output.name)) entry.outputs.push(output.name);
+        for (const { relation, aggregation } of edges) {
+          if (!entry.relations.includes(relation)) entry.relations.push(relation);
+          if (aggregation.exclusionary_gates?.includes(gate)) entry.exclusionary = true;
+          const readsNumber =
+            aggregation.rule === output.name || aggregation.quantity_readers?.includes(output.name);
+          if (aggregation.quantity_gates?.includes(gate) && readsNumber && !entry.quantityOutputs.includes(output.name)) {
+            entry.quantityOutputs.push(output.name);
+          }
+        }
+        counted.set(gate, entry);
+      }
+    }
+  }
+  return counted;
+}
+
 /** Unmet `or`s shown per failed judgment; the catalog keeps up to six. */
 const OPEN_ALTERNATIVES_CAP = 3;
 
@@ -1208,14 +1585,14 @@ const OPEN_ALTERNATIVES_CAP = 3;
  *  unit, semantics, entity, ...) left out. */
 export type GateCheck = Pick<
   ShapedOutput,
-  "name" | "value" | "legal_id" | "requires" | "requires_any" | "requires_partial" | "failed_because"
+  "name" | "value" | "legal_id" | "requires" | "requires_any" | "requires_partial" | "failed_because" | "amended_by"
 >;
 
 /** One member-gate judgment at one member. */
 export type MemberCheck = GateCheck;
 
 function asGateCheck(shaped: ShapedOutput): GateCheck {
-  const { name, value, legal_id, requires, requires_any, requires_partial, failed_because } = shaped;
+  const { name, value, legal_id, requires, requires_any, requires_partial, failed_because, amended_by } = shaped;
   return {
     name,
     value,
@@ -1224,6 +1601,7 @@ function asGateCheck(shaped: ShapedOutput): GateCheck {
     ...(requires_any && { requires_any }),
     ...(requires_partial && { requires_partial }),
     ...(failed_because && { failed_because }),
+    ...(amended_by && { amended_by }),
   };
 }
 
@@ -1246,6 +1624,8 @@ export interface ShapedResult {
   member_count: number;
   primary_output: string;
   outputs: ShapedOutput[];
+  /** Outputs without a value, and why (missing-number.ts). */
+  not_calculated?: { outputs: string[]; missing_inputs: string[]; hint: string };
   /** Per member, the judgments gating whether that member counts inside
    *  relation aggregators, with `requires` (the facts to set) and
    *  `failed_because` attached on failure. */
@@ -1262,7 +1642,11 @@ export interface ShapedResult {
   stamps: Stamps;
 }
 
+/** Labels that say more than the rule's name does. */
+const LABELS: Record<string, string> = { regular_tax_before_credits: "Federal income tax before credits" };
+
 export function labelFor(name: string): string {
+  if (LABELS[name]) return LABELS[name];
   const words = name.replace(/_/g, " ");
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
@@ -1318,10 +1702,7 @@ export function shapeResult(
     const value = req.computed
       ? tracedValue(scopeTrace, req.slot)
       : recorded.get(`${entityId}|${legalInputId(program.slug, req.slot)}`);
-    if (value === undefined) return false;
-    if (!req.op) return value === String(req.value);
-    const [n, t] = [Number(value), Number(req.value)];
-    return req.op === "gt" ? n > t : req.op === "gte" ? n >= t : req.op === "lt" ? n < t : n <= t;
+    return value !== undefined && satisfies(value, req);
   };
   const openAlternatives = (
     output: CatalogOutput,
@@ -1331,8 +1712,7 @@ export function shapeResult(
     if (!output.requires_any) return [];
     const holding = new Set(Object.values(scopeTrace).filter((n) => n.outcome === "holds").map((n) => n.name));
     return output.requires_any
-      .filter((alt) => !holding.has(alt.rule) && !alt.any_of.some((group) => group.every((req) => meets(entityId, req, scopeTrace))))
-      .slice(0, OPEN_ALTERNATIVES_CAP);
+      .filter((alt) => !holding.has(alt.rule) && !alt.any_of.some((group) => group.every((req) => meets(entityId, req, scopeTrace))));
   };
   const mainEntityOf = new Map<string, string>();
   for (const query of built.request.queries) {
@@ -1347,6 +1727,7 @@ export function shapeResult(
   // judgment output.
   const outputByName = new Map(program.outputs.map((o) => [o.name, o]));
   const reported = new Set(built.queried.map((o) => o.name));
+  const periodStart = periodStartDate(built.applied.period);
   const failedZeroGates = (
     output: CatalogOutput,
     scopeTrace: Record<string, DerivedTraceNode>,
@@ -1373,10 +1754,19 @@ export function shapeResult(
     let value: ShapedOutput["value"] = null;
     if (r) value = r.kind === "judgment" ? r.outcome ?? null : r.numeric ?? null;
     const failedJudgment = output.semantics === "judgment" && value === "not_holds";
+    const amendedBy = (rule: CatalogOutput | undefined) => {
+      const amendment = rule && appliedAmendment(rule, outputPeriodStart(program, rule, built.applied.period));
+      return amendment && amendmentRef(amendment, citationUrl(amendment.provision.legal_id));
+    };
     const failedBecause = failedJudgment
       ? failingSubJudgments(scopeTrace, queryKey(output), output.name, (name) => outputByName.get(name)?.negated_judgments)
+          .map((failed) => {
+            const amended = amendedBy(outputByName.get(failed.name));
+            return amended ? { ...failed, amended_by: amended } : failed;
+          })
       : [];
-    const open = failedJudgment ? openAlternatives(output, entityId, scopeTrace) : [];
+    const ownAmendment = failedJudgment ? amendedBy(output) : undefined;
+    const open = failedJudgment ? openAlternatives(output, entityId, scopeTrace).slice(0, OPEN_ALTERNATIVES_CAP) : [];
     // Name only the requirements this entity's own inputs fail. us-fiit's
     // 24(h)(7) test reads the taxpayer/spouse SSN facts on each child's
     // record; gpt-6-luna set them on the parents, saw all five SSN facts it
@@ -1400,45 +1790,179 @@ export function shapeResult(
         requires_partial: true,
       }),
       ...(failedBecause.length > 0 && { failed_because: failedBecause }),
+      ...(ownAmendment && { amended_by: ownAmendment }),
       ...(zeroBecause.length > 0 && { zero_because: zeroBecause }),
     };
   };
 
-  const mainOutputs = built.queried
-    .filter((o) => !built.memberCheckNames.has(o.name))
-    .map((o) => shapeOne(o, merged, trace));
+  const mainOutputs = built.requested.map((o) => shapeOne(o, merged, trace));
 
-  const gates = built.queried.filter((o) => built.memberCheckNames.has(o.name));
+  // In memberGates order, whichever gates were also requested as outputs.
+  const gates = memberGates(program).filter((o) => built.memberCheckNames.has(o.name));
+  const lookup = built.memberChecksScope === "counted";
+  const counted = gates.length > 0
+    ? countedGates(program, trace, built.requested, gates)
+    : new Map<string, CountedGate>();
+  // A lookup shows only the gates its outputs count members through, and any
+  // gate it looks up; the rest can't move the value it reads.
+  const shownGates = lookup ? gates.filter((gate) => counted.has(gate.name) || built.requested.includes(gate)) : gates;
   const firstMemberWith = new Map<string, number>();
   const heldAt = new Set<string>(); // `${gate}|${member}` for every gate that holds
-  const memberChecks: MemberChecks[] = built.memberCheckIds.map((id, index) => {
-    const member = index + 1;
+  const unassumedAt = new Set<string>(); // likewise, where the gate's assumption is dropped
+  const strict = asksForGate(program, built.requested);
+  const checksAt: MemberCheck[][] = built.memberCheckIds.map((id) => {
     const scope = perMember.get(id) ?? { outputs: new Map<string, ReadOutput>(), trace: {} };
-    const checks: MemberCheck[] = gates.map((gate) => {
-      const check = asGateCheck(shapeOne(gate, scope.outputs, scope.trace, id));
-      if (check.value === "holds") heldAt.add(`${check.name}|${member}`);
-      return check;
-    });
+    return shownGates.map((gate) => asGateCheck(shapeOne(gate, scope.outputs, scope.trace, id)));
+  });
+  const memberChecks: MemberChecks[] = shownGates.length === 0 ? [] : checksAt.map((checks, index) => {
+    const member = index + 1;
     const signature = JSON.stringify(checks);
     const sameAs = firstMemberWith.get(signature);
     if (sameAs !== undefined) return { member, same_as: sameAs };
     firstMemberWith.set(signature, member);
     return { member, checks };
   });
+  built.memberCheckIds.forEach((id, index) => {
+    const outcomes = perMember.get(id)?.outputs;
+    for (const gate of gates) {
+      const answer = outcomes?.get(queryKey(gate))?.outcome;
+      if (answer === "holds") heldAt.add(`${gate.name}|${index + 1}`);
+      else if (isAnswer(answer) || !strict) unassumedAt.add(`${gate.name}|${index + 1}`);
+    }
+  });
+
+  // A value counts the members linked through the relation it counts over
+  // that hold the gate. Two ways it can leave out a member the user meant. A
+  // member holds the gate but isn't linked through that relation (a child
+  // listed under dependent_of_tax_unit only): flagged on computes and
+  // lookups alike. Or the gate holds for none of them (the childless $664
+  // EITC maximum for a taxpayer and two children whose qualifying-child
+  // facts were incomplete): flagged on lookups, whose member_checks used to
+  // show nothing (computes have always shown them), and only where that can
+  // be what went wrong:
+  //  - the output reads the count as a number (eitc_maximum, through
+  //    eitc_child_count), not only as a test (eitc_demographic_eligible:
+  //    `eitc_child_count > 0`) that another path can pass;
+  //  - the gate holds for no linked member. This goes gate by gate: two
+  //    children who fail ctc_qualifying_child_under_subsection_h because the
+  //    parents' SSN facts sit on the taxpayer's record alone still count as
+  //    other dependents, and the lower maximum that gives is flagged all the
+  //    same;
+  //  - a linked member fails it only on facts no one stated (unstatedFills),
+  //    and holds it once they are set: lookupMemberChecks runs the gate
+  //    again with them. A 10-year-old fails the senior deduction on a stated
+  //    age, a child whose SSN is stated missing fails the EITC on that, and a
+  //    child stated to have filed a joint return fails a test the checks
+  //    don't list (`requires_partial`), so setting the listed facts leaves it
+  //    failing.
+  // Filers are named only for a gate whose requirements name a filer role
+  // (senior_deduction_qualified_individual: the taxpayer, or the spouse on a
+  // joint return), where the roles decide. The other us-fiit gates are the
+  // qualifying-child and dependent tests, which a filer failing is expected
+  // (no one is a qualifying child or dependent on their own return), and
+  // exemption_individual_eligible, which filers do hold: a filer who fails
+  // it on an unstated TIN goes unnamed.
+  // An exclusionary gate held by no one is the expected case.
+  const memberNumbers = built.memberCheckIds.map((_, index) => index + 1);
+  const holds = (gate: string, member: number) => heldAt.has(`${gate}|${member}`);
+  const linkedThrough = (relations: string[]) =>
+    memberNumbers.filter((m) => built.memberLinks[m - 1]?.relations.some((r) => relations.includes(r)));
+  const returnScoped = RETURN_SCOPED_MEMBER_FACTS[program.slug];
+  const filerRoles = returnScoped?.filerRoles ?? [];
+  // A return has one taxpayer and at most one spouse, so once a member
+  // carries a role, the rest don't: the role counts as stated for them. A
+  // role no member carries stays open (a joint return's spouse, untagged).
+  const heldRoles = filerRoles.filter((role) =>
+    built.memberCheckIds.some((id) => recorded.get(`${id}|${legalInputId(program.slug, role)}`) === "true")
+  );
+  const namesFilerRole = (gate: CatalogOutput) =>
+    [...(gate.requires ?? []), ...(gate.requires_any ?? []).flatMap((alt) => alt.any_of.flat())].some((req) =>
+      filerRoles.includes(req.slot)
+    );
+  const topLevel = built.applied.facts_applied;
+  /** For linked member `member`, which fails `gate`: the facts no one stated
+   *  that its checks list as unmet, set to values that meet them. Null when
+   *  it fails on a slot stated for it, or lists nothing unstated. Its
+   *  checks are the unmet core `requires` and each open `requires_any`
+   *  alternative, all of them; an alternative fails on a stated slot when
+   *  every one of its groups does, and otherwise takes the group with the
+   *  fewest facts to set. A return-scoped slot withheld from a member
+   *  (filing_status on a member with no filer role) is judged at the
+   *  return's value, which it would get with a role. Computed requirements
+   *  are left out: no one states them. */
+  const unstatedFills = (gate: CatalogOutput, gateIndex: number, member: number): Facts | null => {
+    const id = built.memberCheckIds[member - 1];
+    const scopeTrace = perMember.get(id)?.trace ?? {};
+    const stated = new Set([...(built.memberLinks[member - 1]?.stated ?? []), ...heldRoles]);
+    const standing = (req: Requirement): "met" | "stated" | "unstated" => {
+      if (stated.has(req.slot)) return "stated";
+      if (returnScoped?.slots.includes(req.slot) && topLevel[req.slot] !== undefined) {
+        return satisfies(String(topLevel[req.slot]), req) ? "met" : "stated";
+      }
+      return "unstated";
+    };
+    const open = (unmet: Requirement[]) => unmet.filter((req) => !req.computed && standing(req) !== "met");
+    const core = open(checksAt[member - 1]?.[gateIndex]?.requires ?? []);
+    if (core.some((req) => standing(req) === "stated")) return null;
+    const toSet = [...core];
+    for (const alternative of openAlternatives(gate, id, scopeTrace)) {
+      const groups = alternative.any_of
+        .map((group) => open(group.filter((req) => !meets(id, req, scopeTrace))))
+        .filter((unmet) => unmet.every((req) => standing(req) === "unstated"));
+      if (groups.length === 0) return null;
+      toSet.push(...groups.reduce((fewest, unmet) => (unmet.length < fewest.length ? unmet : fewest)));
+    }
+    if (toSet.length === 0) return null;
+    return Object.fromEntries(toSet.map((req) => [req.slot, meetingValue(req)]));
+  };
+  const again = lookup ? "look the value up again once" : "compute again once";
+  const pending: PendingCountWarning[] = [];
+  shownGates.forEach((gate, gateIndex) => {
+    const entry = counted.get(gate.name);
+    if (!entry || entry.exclusionary) return;
+    const { outputs, relations } = entry;
+    const linked = linkedThrough(relations);
+    const through = relations.map(shortName).join(" or ");
+    const unlinked = memberNumbers.filter((m) => holds(gate.name, m) && !linked.includes(m));
+    if (unlinked.length > 0) {
+      const one = unlinked.length === 1;
+      built.applied.notes.push(
+        `WARNING: ${one ? `member ${unlinked[0]} holds` : `members ${unlinked.join(", ")} hold`} ${gate.name} but ${one ? "isn't" : "aren't"} linked through ${through}, the relation ${outputs.join(", ")} ${outputs.length === 1 ? "counts" : "count"} members over, so ${one ? "it" : "they"} didn't count. If ${one ? "it" : "they"} should, add ${through} to ${one ? "that member's" : "their"} \`relations\` (or leave \`relations\` out to link every member relation) and ${again}.`
+      );
+      return;
+    }
+    if (!lookup || entry.quantityOutputs.length === 0 || linked.some((m) => holds(gate.name, m))) return;
+    const filersCount = namesFilerRole(gate);
+    const candidates = linked.flatMap((member) => {
+      if (!filersCount && built.memberLinks[member - 1]?.filer === true) return [];
+      const fills = unstatedFills(gate, gateIndex, member);
+      return fills ? [{ member, fills }] : [];
+    });
+    if (candidates.length === 0) return;
+    const quantity = entry.quantityOutputs;
+    const none = linked.length === 1
+      ? `which doesn't hold for the one listed member linked through ${through}, so that member didn't count through it`
+      : `which holds for none of the ${linked.length} listed members linked through ${through}, so none of them counted through it`;
+    pending.push({
+      gate,
+      lead: `WARNING: ${quantity.join(", ")} ${quantity.length === 1 ? "counts" : "count"} members through ${gate.name}, ${none}.`,
+      candidates,
+    });
+  });
+  if (pending.length > 0) pendingCountWarnings.set(built, pending);
 
   // An assumption tied to a member gate changed nothing where that gate
   // fails anyway (a 40-year-old's senior-deduction check), so disclose it
-  // only where the gate holds. Members whose gate wasn't checked (the
-  // lookup path, synthesized members past the first) stay disclosed; a
-  // lookup already dropped assumptions its output doesn't read.
+  // only where the gate didn't fail. Members whose gate wasn't checked stay
+  // disclosed (a lookup with no members list, a one-member lookup of the gate
+  // itself, one whose checked run failed, synthesized members past the
+  // first); a lookup already dropped assumptions its output doesn't read.
   if (built.applied.assumed_facts) {
     const disclosed = built.applied.assumed_facts
       .map((assumed) => {
         const gate = MEMBER_ASSUMPTIONS.find((a) => a.slot === assumed.slot)?.gate;
         if (!gate || !built.memberCheckNames.has(gate)) return assumed;
-        const members = assumed.members.filter(
-          (m) => m > built.memberCheckIds.length || heldAt.has(`${gate}|${m}`)
-        );
+        const members = assumed.members.filter((m) => !unassumedAt.has(`${gate}|${m}`));
         return { ...assumed, members };
       })
       .filter((assumed) => assumed.members.length > 0);
@@ -1479,7 +2003,6 @@ export function shapeResult(
   // With no allowance added, an answer that read the allowance rules counted
   // no utility costs: say which facts claim it (false by default) so a user
   // who stated them gets one recompute and one who didn't hears it.
-  const periodStart = periodStartDate(built.applied.period);
   for (const slot of allowanceSlots(program)) {
     const traced = slot.added_allowances.map((a) => ({ rule: a.rule, value: tracedValue(trace, a.rule) }));
     const added = traced
@@ -1515,7 +2038,7 @@ export function shapeResult(
     outputs: mainOutputs,
     ...(memberChecks.length > 0 && { member_checks: memberChecks }),
     applied: built.applied,
-    citations: citationsFor(mainOutputs),
+    citations: citationsFor(mainOutputs, memberChecks),
     incomplete_note: incomplete.length
       ? `Flagged in the program spec as not fully encoded: ${incomplete.join(", ")}.`
       : null,
@@ -1524,26 +2047,180 @@ export function shapeResult(
   };
 }
 
-function citationsFor(outputs: ShapedOutput[]): Array<{ id: string; url: string }> {
+function citationsFor(outputs: ShapedOutput[], memberChecks: MemberChecks[] = []): Array<{ id: string; url: string }> {
   const seen = new Set<string>();
   const citations: Array<{ id: string; url: string }> = [];
+  // The amended statutes failed checks applied come first: they are the law
+  // behind a not_holds verdict whose own source predates them.
+  for (const entry of amendedEntries(outputs, memberChecks)) {
+    const amended = entry.amended_by;
+    if (!amended || seen.has(amended.legal_id)) continue;
+    seen.add(amended.legal_id);
+    citations.push({ id: amended.legal_id, url: amended.url });
+  }
   for (const output of outputs) {
     if (!output.legal_id) continue;
     const base = output.legal_id.split("#")[0];
     if (!base.includes(":") || seen.has(base)) continue;
     seen.add(base);
-    citations.push({ id: base, url: legalIdToUrl(base) });
+    citations.push({ id: base, url: citationUrl(base) });
   }
   return citations;
 }
 
-/** End-to-end compute: build → run → shape, then the unstated-age check. */
+/** Every judgment in a result that carries an `amended_by`: outputs, the
+ *  gates in their `zero_because` and member checks, each with its
+ *  `failed_because` entries. */
+function amendedEntries(outputs: ShapedOutput[], memberChecks: MemberChecks[] = []) {
+  const gates: GateCheck[] = [
+    ...outputs,
+    ...outputs.flatMap((o) => o.zero_because ?? []),
+    ...memberChecks.flatMap((m) => m.checks ?? []),
+  ];
+  return gates.flatMap((g) => [...(g.amended_by ? [g] : []), ...(g.failed_because ?? []).filter((f) => f.amended_by)]);
+}
+
+/** End-to-end compute: build → run → shape, then the unstated-age check
+ *  (a compute) or the member checks (a lookup with a members list). */
 export async function computeProgram(options: BuildOptions): Promise<ShapedResult> {
   const built = buildRequest(options);
   const response = await runCompiled(options.program.slug, built.request);
   const shaped = shapeResult(options.program, built, response);
   if (!options.outputsOverride) await checkUnstatedAges(options, response, shaped, built);
+  else if (options.members?.length && !options.memberChecks) {
+    return lookupMemberChecks(options, built, response, shaped);
+  }
   return shaped;
+}
+
+/** A lookup with a members list, run once more with the member gates its
+ *  value counts through checked at every member. A value read through a
+ *  count of members (us-fiit eitc_maximum, through eitc_child_count) came
+ *  back with no sign that none of the listed children counted, and
+ *  gpt-6-luna headlined the childless $664 as the two-child maximum. The
+ *  checks run separately so they can't fail or change the lookup: a gate
+ *  whose rules have no parameter value at a historical period fails the
+ *  whole engine run. A warning that a gate counted none of the listed
+ *  members is confirmed with one more run (confirmCountWarning). A lookup of
+ *  a gate itself reads member 1, so with more members listed that gate is
+ *  checked at each of them too. When that run fails, gives different outputs
+ *  or leaves a gate unanswered for some member, the value's own gates are
+ *  tried without the looked-up ones; if no run answers in full, the answers
+ *  that came back stay. A note names each gate and member without one. The
+ *  plain lookup when there is no gate to check or no run is usable. */
+async function lookupMemberChecks(
+  options: BuildOptions,
+  built: BuiltRequest,
+  response: ExecutionResponse,
+  shaped: ShapedResult
+): Promise<ShapedResult> {
+  const { program } = options;
+  const trace: Record<string, DerivedTraceNode> = {};
+  for (const result of response.results) Object.assign(trace, result.trace ?? {});
+  const gates = memberGates(program);
+  const counted = countedGates(program, trace, built.requested, gates);
+  const lookedUp = (options.members?.length ?? 0) > 1 ? gates.filter((g) => built.requested.includes(g)) : [];
+  // Narrower sets for when a run fails, so a looked-up gate that can't be
+  // checked never costs the checks the values count through. Each is a subset
+  // of the one before: the same size is the same set.
+  const attempts = [
+    gates.filter((g) => counted.has(g.name) || lookedUp.includes(g)),
+    gates.filter((g) => counted.has(g.name)),
+    gates.filter((g) => counted.has(g.name) && !built.requested.includes(g)),
+  ].filter((set, i, sets) => set.length > 0 && set.length !== sets[i - 1]?.length);
+  const strict = asksForGate(program, built.requested);
+  const members = (options.members ?? []).map((_, i) => i + 1);
+  const values = (r: ShapedResult) => JSON.stringify(r.outputs.map((o) => [o.name, o.value]));
+  /** The members a run gives no answer for `gate`. */
+  const unanswered = (result: ShapedResult, gate: CatalogOutput) =>
+    members.filter((member) => {
+      const entry = result.member_checks?.[member - 1];
+      const checks = entry?.same_as ? result.member_checks?.[entry.same_as - 1].checks : entry?.checks;
+      return !isAnswer(checks?.find((c) => c.name === gate.name)?.value);
+    });
+  /** Names the gates and members without an answer, of the run's own gates
+   *  and the looked-up ones it left out (member 1 has the looked-up value),
+   *  and keeps only the checks that came back. */
+  const settle = async (result: ShapedResult, attempt: CatalogOutput[], pending: PendingCountWarning[] = []) => {
+    const missing = new Map<CatalogOutput, number[]>();
+    for (const gate of strict ? new Set([...attempt, ...lookedUp]) : []) {
+      const without = attempt.includes(gate) ? unanswered(result, gate) : members.slice(1);
+      if (without.length > 0) missing.set(gate, without);
+    }
+    const confirmed = await Promise.all(pending.filter((w) => !missing.has(w.gate)).map((w) => confirmCountWarning(options, w)));
+    for (const note of confirmed) if (note) result.applied.notes.push(note);
+    for (const [gate, without] of missing) {
+      const value = lookedUp.includes(gate) ? `the ${gate.name} value is for the first listed person only: ` : "";
+      result.applied.notes.push(
+        `WARNING: ${value}${gate.name} has no answer for member ${without.join(", ")}. Say it could not be checked for them: that is not a failed check, and another person's value doesn't apply.`
+      );
+    }
+    if (missing.size > 0 && result.member_checks) {
+      const kept = result.member_checks.map((m) => (m.checks ? { ...m, checks: m.checks.filter((c) => isAnswer(c.value)) } : m));
+      result.member_checks = kept.filter((m) => (m.same_as ? kept[m.same_as - 1] : m).checks!.length > 0);
+    }
+    return result;
+  };
+  let partial: Parameters<typeof settle> | undefined;
+  for (const attempt of attempts) {
+    try {
+      const checkedBuilt = buildRequest({ ...options, memberChecks: attempt.map((g) => g.name) });
+      const checked = shapeResult(program, checkedBuilt, await runCompiled(program.slug, checkedBuilt.request));
+      if (values(checked) !== values(shaped)) continue;
+      const run: Parameters<typeof settle> = [checked, attempt, pendingCountWarnings.get(checkedBuilt)];
+      if (attempt.every((g) => unanswered(checked, g).length === 0)) return settle(...run);
+      partial ??= run;
+    } catch {
+      // Left out, as if this run hadn't been made.
+    }
+  }
+  return partial ? settle(...partial) : settle(shaped, []);
+}
+
+/** A pending count warning's text, naming the members it would name whose
+ *  gate holds once their unstated facts are set: one more engine run, with
+ *  those facts added to each such member. Its checks list only some of a
+ *  gate's tests where it is `requires_partial`: an 18-year-old who filed a
+ *  joint return of its own fails eitc_qualifying_child on that, a test its
+ *  `requires` leave out, so setting its unstated residence leaves it failing
+ *  and it isn't named. Null when no member holds the gate that way, or the
+ *  run fails. */
+async function confirmCountWarning(options: BuildOptions, warning: PendingCountWarning): Promise<string | null> {
+  const { program } = options;
+  const { gate, candidates } = warning;
+  try {
+    const members = (options.members ?? []).map((spec, index) => {
+      const fills = candidates.find((c) => c.member === index + 1)?.fills;
+      return fills ? { ...spec, facts: { ...(spec.facts ?? {}), ...fills } } : spec;
+    });
+    const built = buildRequest({ ...options, members, memberChecks: [gate.name] });
+    const response = await runCompiled(program.slug, built.request);
+    const holdsAt = (member: number) => {
+      const result = response.results.find((r) => r.entity_id === built.memberCheckIds[member - 1]);
+      const output = result?.outputs?.[queryKey(gate)];
+      return output !== undefined && readOutput(output).outcome === "holds";
+    };
+    const meant = candidates.map((c) => c.member).filter(holdsAt);
+    if (meant.length === 0) return null;
+    const one = meant.length === 1;
+    return `${warning.lead} ${one ? `Member ${meant[0]} fails` : `Members ${meant.join(", ")} fail`} it only on facts no one stated: with the unmet \`requires\`, and one group of each open \`requires_any\` entry, set as member_checks list them, ${one ? "it holds" : "each holds"}. If the user's description says ${one ? "that member" : "one of them"} should count, set those facts on it and look the value up again once; otherwise this value stands.`;
+  } catch {
+    return null;
+  }
+}
+
+/** The first day of the period the engine evaluates `output` in when a
+ *  request names `period`: a month rule in a year request runs in the
+ *  program's certified month (resolvePeriod), not in January. */
+export function outputPeriodStart(program: CatalogProgram, output: CatalogOutput, period: string): string {
+  return periodForOutput(output, resolvePeriod(program, period), program).interval.start;
+}
+
+/** A lookup's `amended_by`: the amendment its rule applies in the period
+ *  the engine evaluates it, whatever the value. */
+export function lookupAmendment(program: CatalogProgram, rule: CatalogOutput, period: string): AmendmentRef | undefined {
+  const amendment = appliedAmendment(rule, outputPeriodStart(program, rule, period));
+  return amendment && amendmentRef(amendment, citationUrl(amendment.provision.legal_id));
 }
 
 /** The trace of member 1's own queries (its member checks, or member-entity
@@ -1601,8 +2278,7 @@ async function checkUnstatedAges(
         const probeResponse = await runCompiled(program.slug, probeBuilt.request);
         const after = valuesOf(shapeResult(program, probeBuilt, probeResponse).outputs);
         return { entry, age, after, rules: tracedRules(memberOneTrace(program, probeBuilt, probeResponse)) };
-      } catch (err) {
-        console.error("[finbot] unstated-age probe failed:", err, "program:", program.slug, "slot:", entry.slot);
+      } catch {
         return null;
       }
     })

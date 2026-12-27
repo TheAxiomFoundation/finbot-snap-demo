@@ -13,12 +13,16 @@
  *   - forbidden content (invented benefit amounts for uncovered programs).
  *
  * Requires a running app (bun run dev) with OPENAI_API_KEY set.
- *   FINBOT_EVAL_URL=http://localhost:3947 bun run eval:llm
+ *   bun run eval:llm
+ * For another port or host, give the address with the app's base path:
+ *   FINBOT_EVAL_URL=http://localhost:3947/gallery/chatbot bun run eval:llm
  *
  * The model is nondeterministic — treat this as an eval harness, not CI.
  */
 
-const BASE = process.env.FINBOT_EVAL_URL ?? "http://localhost:3947";
+import { evalBaseUrl } from "./eval-url";
+
+const BASE = evalBaseUrl(process.env.FINBOT_EVAL_URL);
 
 interface EvalCase {
   name: string;
@@ -56,7 +60,7 @@ const CASES: EvalCase[] = [
   {
     name: "ny-snap-calc",
     prompt:
-      "I'm in New York with two kids, work 30 hrs/week at $16/hr, and pay $1,300/month rent. What would my SNAP benefit be?",
+      "I'm in New York with two kids, work 30 hrs/week at $16/hr, and pay $1,300/month rent. Nobody is disabled, and we have no savings. What would my SNAP benefit be?",
     // computeProgram(us-ny-snap, {household_size:3, earned 2078–2080, shelter 1300}) → 571–572.
     // PolicyEngine corroborates the same household at $572.30/mo (see
     // scripts/oracle-cases.json ny-snap-family3).
@@ -66,7 +70,7 @@ const CASES: EvalCase[] = [
   },
   {
     name: "co-snap-zero-income",
-    prompt: "I'm single in Colorado with no income at all. How much SNAP would I get?",
+    prompt: "I'm 30, single and not disabled, in Colorado, and I have no income or savings at all. How much SNAP would I get?",
     // Maximum-allotment case: engine and PolicyEngine both give $298/mo
     // (oracle-cases.json co-snap-single-max). Robust to defaults — at zero
     // income the shelter/utility facts can't change the answer.
@@ -250,12 +254,45 @@ async function evaluate(c: EvalCase): Promise<{ pass: boolean; notes: string[] }
   }
   // Every case: the reply may not present results as certified, verified,
   // validated, guaranteed, or official (the system prompt forbids it; see
-  // prompts.ts). A match only passes when a negation sits right before it
-  // ("not an official determination" or "no guaranteed amount"); an unrelated
-  // "no" elsewhere in the reply cannot excuse a claim.
-  for (const m of turn.text.matchAll(/\b(certified|verified|validated|guaranteed|official (?:determination|decision|answer|amount|figure|result|estimate))\b/gi)) {
-    const before = turn.text.slice(Math.max(0, m.index! - 24), m.index);
-    if (!/(\bnot|n['’]t|\bnever)\b[^.!?]*$/i.test(before) && !/\bno\s+$/i.test(before)) {
+  // prompts.ts). "official" may take up to three words, or a comma, before
+  // its noun ("official California SNAP benefit amount", "official, final
+  // determination"); "certifies" and "officially determined" claim the same.
+  // A match passes only when a negation modifies the claim directly:
+  //   - right after the negation, articles, possessives, auxiliaries and
+  //     adverbs ("not an official determination", "cannot be guaranteed",
+  //     "not legally verified");
+  //   - then a coordinated list of claim words and adverbs ("not certified,
+  //     verified, or guaranteed"), however long. After a joiner only claim
+  //     words and adverbs continue the list: an article or possessive starts
+  //     a new noun phrase ("not certified, and the official amount is $773"
+  //     is a claim), and so does any other word, punctuation or line break.
+  // A negation of anything else in the reply ("Do not worry; this is
+  // guaranteed.") cannot excuse a claim.
+  const claims = /\b(certif(?:ied|ies|y)|verified|validated|guaranteed|officially\s+(?:determined|decided|approved|confirmed)|official(?:,?\s+[a-z-]+){0,3}?,?\s+(?:determination|decision|answer|amount|figure|result|estimate)s?)\b/gi;
+  const adverb = "(?:officially|legally|formally|independently)";
+  // Allowed only right after the negation.
+  const lead = `(?:a|an|the|any|your|be|been|being|yet|${adverb})`;
+  // Claim words and adverbs: what a list carries past a joiner.
+  const listItem = `(?:certified|verified|validated|guaranteed|${adverb})`;
+  // Within a list, items are separated by spaces or tabs, never a newline.
+  const gap = "[^\\S\\n]+";
+  const joiner = `,?${gap}(?:(?:or|nor|and)${gap})?`;
+  const listTail = `(?:${listItem}${joiner})*`;
+  const negatedClaim = new RegExp(`(?:\\b(?:not|cannot|never|no|nor)|n['’]t)\\s+(?:${lead}\\s+)*${listTail}$`, "i");
+  // A later item in an excused list: only a joiner and list items separate
+  // it from the previous excused claim. Chaining claim to claim carries the
+  // negation across a list of any length, with no look-back window to
+  // outrun.
+  const listContinues = new RegExp(`^${joiner}${listTail}$`, "i");
+  let excusedEnd = -1;
+  for (const m of turn.text.matchAll(claims)) {
+    const negated =
+      negatedClaim.test(turn.text.slice(Math.max(0, m.index! - 80), m.index)) ||
+      (excusedEnd >= 0 && listContinues.test(turn.text.slice(excusedEnd, m.index)));
+    if (negated) {
+      excusedEnd = m.index! + m[0].length;
+    } else {
+      excusedEnd = -1;
       pass = false;
       notes.push(`reply overclaims: "${m[0]}"`);
     }

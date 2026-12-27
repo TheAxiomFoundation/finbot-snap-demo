@@ -12,6 +12,7 @@ import * as coverage from "./coverage";
 import { programCoverageStatuses, summarizeCoverage } from "./coverage";
 import { legalIdToUrl } from "./legal-links";
 import { MODEL_PROVIDER } from "./model-label";
+import { PIN_AS_OF_LINE } from "./pin-stamp";
 import { formatValue } from "./money";
 
 function loadComponent<T>(filename: string, modules: Record<string, unknown>): T {
@@ -63,6 +64,30 @@ describe("catalog coverage in tool cards", () => {
     for (const status of Object.values(statuses)) expect(html).toContain(status);
   });
 
+  it("says of a law without its text only what is known", () => {
+    const card = (resolution: string) => renderToStaticMarkup(ToolCallCard({
+      invocation: {
+        state: "result", toolCallId: "law", toolName: "fetch_citation", args: {},
+        result: { legal_id: "us:statutes/7/2011", url: "https://example.com/us/statute/7/2011", heading: null, body_excerpt: null, resolution },
+      },
+      programCoverage: statuses,
+    }));
+    expect(card("not_fetched")).toContain("No excerpt is available here.");
+    expect(card("not_fetched")).toContain('href="https://example.com/us/statute/7/2011"');
+    expect(card("not_fetched")).not.toContain("corpus");
+    expect(card("not_found")).toContain("The Axiom corpus has no text for this legal id yet.");
+    expect(card("unavailable")).toContain("The text isn’t available right now.");
+    expect(card("unavailable")).not.toContain("corpus");
+    // The line about the step says the same whatever came of it.
+    const { ActivityTrail } = loadComponent<{ ActivityTrail: (props: { invocations: ToolInvocation[] }) => React.ReactElement }>("ActivityTrail.tsx", { "react/jsx-runtime": jsxRuntime });
+    const step = { toolCallId: "law", toolName: "fetch_citation", args: { legal_id: "us:statutes/7/2011" } };
+    const line = (invocation: ToolInvocation) => renderToStaticMarkup(ActivityTrail({ invocations: [invocation] }));
+    expect(line({ ...step, state: "call" })).toContain("looking up us:statutes/7/2011");
+    for (const resolution of ["not_fetched", "unavailable", "not_found", "structural_fallback"]) {
+      expect(line({ ...step, state: "result", result: { resolution } }), resolution).toContain("looked up us:statutes/7/2011");
+    }
+  });
+
   it("shows the failed gate behind a $0 output", () => {
     const gate = {
       name: "eitc_allowed",
@@ -112,17 +137,114 @@ describe("catalog coverage in tool cards", () => {
     expect(html).toContain("Earned income assumption 1");
     expect(html).toContain("Earned income assumption 2");
   });
+
+  it("shows the amended statute a compute's failed check applied, in the card and in Sources", () => {
+    // The shape computeProgram returns for the Florida refugee starter.
+    const statute = "https://app.axiom-foundation.org/us/statute/7/2015/f";
+    const amended = {
+      legal_id: "us:statutes/7/2015/f", citation: "7 U.S.C. 2015(f)", enacted_by: "P.L. 119-21, §10108",
+      effective: "2025-07-04", applies_from: "2025-08-01", url: statute, note: "…",
+    };
+    const failed = () => [{
+      name: "snap_member_citizenship_or_alien_status_eligible", source: "7 CFR 273.4(a), 7 CFR 273.4(b)(2)",
+      legal_id: "us:regulations/7-cfr/273/4#snap_member_citizenship_or_alien_status_eligible", amended_by: amended,
+    }];
+    const compute = (member_checks?: unknown[]): ToolInvocation => ({
+      state: "result", toolCallId: "compute", toolName: "compute", args: { program: "us-fl-snap" },
+      result: {
+        program: "us-fl-snap", primary_output: "snap_benefit", applied: {}, member_count: 2,
+        outputs: [
+          { name: "snap_benefit", label: "Snap benefit", value: 0, unit: "USD", semantics: "scalar" },
+          { name: "snap_eligible", label: "Snap eligible", value: "not_holds", semantics: "judgment", failed_because: failed() },
+          { name: "snap_eligible_core", label: "Snap eligible core", value: "not_holds", semantics: "judgment", failed_because: failed() },
+        ],
+        ...(member_checks && { member_checks }),
+        citations: [{ id: "us:statutes/7/2015/f", url: statute }],
+      },
+    });
+    const line = "Snap member citizenship or alien status eligible applies";
+    const invocation = compute([
+      { member: 1, checks: [{ name: "snap_member_eligible", value: "not_holds", failed_because: failed() }] },
+      { member: 2, checks: [{ name: "snap_member_eligible", value: "not_holds", failed_because: failed() }] },
+    ]);
+    const html = renderToStaticMarkup(ToolCallCard({ invocation, programCoverage: statuses }));
+    expect(html).toContain(`href="${statute}"`);
+    expect(html).toContain("as amended by P.L. 119-21, §10108 (effective 2025-07-04; encoded for periods from 2025-08-01)");
+    // Once per member: the member rows carry it, so the household line,
+    // which would repeat them, is left out.
+    expect(html.split(line)).toHaveLength(3);
+    // It names the law applied, never an outcome of the amendment.
+    expect(html).not.toMatch(/changed this|same result|earlier formula/);
+
+    // With no member check carrying it, the household shows it once.
+    const household = renderToStaticMarkup(ToolCallCard({ invocation: compute(), programCoverage: statuses }));
+    expect(household.split(line)).toHaveLength(2);
+
+    // AZ, CA, CO and NY gate members on the check itself, which carries
+    // its own amended_by; all but CO also on snap_member_eligible, which fails
+    // because of it. Still one line per member, and none for the household.
+    const gate = { name: "snap_member_citizenship_or_alien_status_eligible", value: "not_holds", amended_by: amended };
+    const gated = renderToStaticMarkup(ToolCallCard({
+      invocation: compute([
+        { member: 1, checks: [gate, { name: "snap_member_eligible", value: "not_holds", failed_because: failed() }] },
+        { member: 2, checks: [gate] },
+      ]),
+      programCoverage: statuses,
+    }));
+    expect(gated.split(line)).toHaveLength(3);
+
+    const turn = renderToStaticMarkup(AssistantTurn({ toolInvocations: [invocation], programCoverage: statuses }));
+    expect(turn.split("Sources:")[1]).toContain(`href="${statute}"`);
+  });
+
+  it("shows the amended statute a lookup applied", () => {
+    const invocation: ToolInvocation = {
+      state: "result", toolCallId: "lookup", toolName: "lookup_value", args: { program: "us-fl-snap" },
+      result: {
+        program: "us-fl-snap", name: "snap_member_citizenship_or_alien_status_eligible", value: "not_holds", entity: "Person",
+        legal_id: "us:regulations/7-cfr/273/4#snap_member_citizenship_or_alien_status_eligible",
+        url: "https://app.axiom-foundation.org/us/regulation/7/273/4", applied: {},
+        amended_by: {
+          legal_id: "us:statutes/7/2015/f", citation: "7 U.S.C. 2015(f)", enacted_by: "P.L. 119-21, §10108",
+          applies_from: "2025-08-01", url: "https://app.axiom-foundation.org/us/statute/7/2015/f",
+        },
+      },
+    };
+    const html = renderToStaticMarkup(ToolCallCard({ invocation, programCoverage: statuses }));
+    expect(html).toContain("Applies <a");
+    expect(html).toContain("as amended by P.L. 119-21, §10108 (encoded for periods from 2025-08-01)</div>");
+  });
+});
+
+describe("the activity trail", () => {
+  const { ActivityTrail } = loadComponent<{ ActivityTrail: (props: { invocations: ToolInvocation[] }) => React.ReactElement }>("ActivityTrail.tsx", { "react/jsx-runtime": jsxRuntime });
+
+  it("says of a calculation whether it gave its headline, other results or none", () => {
+    const call = { toolCallId: "a", toolName: "compute", args: { program: "us-ct-tanf" } };
+    const trail = (invocation: ToolInvocation) => renderToStaticMarkup(ActivityTrail({ invocations: [invocation] }));
+    const result = (value: number | null, other: string | null = "holds") => ({ primary_output: "ct_tfa", outputs: [{ name: "ct_tfa", value }, { name: "ct_tfa_resources_eligible", value: other }] });
+    expect(trail({ ...call, state: "call" })).toContain("running us-ct-tanf in the rules engine");
+    expect(trail({ ...call, state: "result", result: result(0) })).toContain("computed us-ct-tanf in the rules engine");
+    const part = trail({ ...call, state: "result", result: result(null) });
+    expect(part).toContain("computed us-ct-tanf, amount not available");
+    expect(part).not.toContain("no result");
+    for (const without of [result(null, null), { error: "calculation failed", hint: "" }]) {
+      const text = trail({ ...call, state: "result", result: without });
+      expect(text).toContain("no result for us-ct-tanf");
+      expect(text).not.toContain("computed");
+    }
+  });
 });
 
 describe("compact session notice", () => {
-  const { SessionNotice } = loadComponent<{ SessionNotice: (props: { modelLabel: string; coverage: ReturnType<typeof summarizeCoverage> }) => React.ReactElement }>("SessionNotice.tsx", {
+  const { SessionNotice } = loadComponent<{ SessionNotice: (props: { modelLabel: string; coverage: ReturnType<typeof summarizeCoverage>; pinAsOf: string }) => React.ReactElement }>("SessionNotice.tsx", {
     "react/jsx-runtime": jsxRuntime,
     "next/link": { default: ({ href, children }: { href: string; children: React.ReactNode }) => jsxRuntime.jsx("a", { href, children }) },
     "@/lib/coverage": coverage, "@/lib/model-label": { MODEL_PROVIDER },
   });
 
   it("keeps the AI and estimate disclosure visible and analytics details collapsed", () => {
-    const html = renderToStaticMarkup(SessionNotice({ modelLabel: "GPT-5.5", coverage: summarizeCoverage(getCatalog().programs) }));
+    const html = renderToStaticMarkup(SessionNotice({ modelLabel: "GPT-6 Luna", coverage: summarizeCoverage(getCatalog().programs), pinAsOf: PIN_AS_OF_LINE }));
     const visible = html.split("<details")[0];
     expect(visible).toContain("Replies come from an AI (OpenAI");
     expect(visible).toContain("not a person or a government agency");
@@ -136,6 +258,11 @@ describe("compact session notice", () => {
     expect(html).toContain("Google Analytics measures page views, scrolling");
     expect(html).toContain("chat errors masked");
     expect(html).toContain("console recording is disabled");
-    expect(html).toContain("may appear in server error logs");
+    // True only as long as chat-privacy.test.ts holds.
+    expect(html).toContain("the facts used in a calculation go to Axiom’s engine on Modal; if a calculation takes too long, an error there can name the program. Our own code on this website writes nothing about your question or the answer to the server log.");
+    // layout.tsx sends link.href with the outbound_click event.
+    expect(html).toContain("When you click a link to another website, Google Analytics gets the link’s full address, also if the assistant wrote the link.");
+    expect(html).toContain("If you open a link that already contains a question, its address can appear in our hosting company’s logs.");
+    expect(html).toContain(PIN_AS_OF_LINE);
   });
 });

@@ -476,6 +476,14 @@
      "primary_slot": 1,
      "gate_judgments": [
       "snap_member_eligible"
+     ],
+     "aggregations": [
+      {
+       "rule": "snap_eligible_core",
+       "gates": [
+        "snap_member_eligible"
+       ]
+      }
      ]
     },
     {
@@ -1114,6 +1122,15 @@
         ]
        ]
       }
+     ],
+     "versions": [
+      {
+       "effective_from": "0001-01-01",
+       "effective_to": "2025-06-30"
+      },
+      {
+       "effective_from": "2025-08-01"
+      }
      ]
     },
     {
@@ -1133,7 +1150,16 @@
        "value": true
       }
      ],
-     "requires_partial": true
+     "requires_partial": true,
+     "versions": [
+      {
+       "effective_from": "0001-01-01",
+       "effective_to": "2025-06-30"
+      },
+      {
+       "effective_from": "2025-08-01"
+      }
+     ]
     },
     {
      "name": "snap_member_citizenship_or_alien_status_eligible",
@@ -1145,7 +1171,16 @@
      "period": "Month",
      "source": "7 CFR 273.4(a), 7 CFR 273.4(b)(2)",
      "certified": false,
-     "acknowledged_incomplete": false
+     "acknowledged_incomplete": false,
+     "versions": [
+      {
+       "effective_from": "0001-01-01",
+       "effective_to": "2025-06-30"
+      },
+      {
+       "effective_from": "2025-08-01"
+      }
+     ]
     },
     {
      "name": "longer_absence_residency_interruption_presumed",
@@ -12038,6 +12073,47 @@
       "snap_member_ssn_requirement_ineligible",
       "snap_member_student_ineligible",
       "snap_member_work_requirement_ineligible"
+     ],
+     "aggregations": [
+      {
+       "rule": "snap_household_member_eligible",
+       "gates": [
+        "snap_member_eligible"
+       ]
+      },
+      {
+       "rule": "snap_household_residency_and_citizenship_eligible",
+       "gates": [
+        "snap_member_citizenship_or_alien_status_eligible"
+       ]
+      },
+      {
+       "rule": "snap_ssn_eligible",
+       "gates": [
+        "snap_member_ssn_requirement_ineligible"
+       ],
+       "exclusionary_gates": [
+        "snap_member_ssn_requirement_ineligible"
+       ]
+      },
+      {
+       "rule": "snap_student_eligible",
+       "gates": [
+        "snap_member_student_ineligible"
+       ],
+       "exclusionary_gates": [
+        "snap_member_student_ineligible"
+       ]
+      },
+      {
+       "rule": "snap_work_requirement_eligible",
+       "gates": [
+        "snap_member_work_requirement_ineligible"
+       ],
+       "exclusionary_gates": [
+        "snap_member_work_requirement_ineligible"
+       ]
+      }
      ]
     },
     {
@@ -12048,6 +12124,14 @@
      "primary_slot": 1,
      "gate_judgments": [
       "participant_receives_bce_qualifying_benefit_or_status"
+     ],
+     "aggregations": [
+      {
+       "rule": "all_budgetary_unit_participants_receive_listed_bce_benefit_or_status",
+       "gates": [
+        "participant_receives_bce_qualifying_benefit_or_status"
+       ]
+      }
      ]
     }
    ],
@@ -12762,6 +12846,15 @@
         ]
        ]
       }
+     ],
+     "versions": [
+      {
+       "effective_from": "0001-01-01",
+       "effective_to": "2025-06-30"
+      },
+      {
+       "effective_from": "2025-08-01"
+      }
      ]
     },
     {
@@ -12781,7 +12874,16 @@
        "value": true
       }
      ],
-     "requires_partial": true
+     "requires_partial": true,
+     "versions": [
+      {
+       "effective_from": "0001-01-01",
+       "effective_to": "2025-06-30"
+      },
+      {
+       "effective_from": "2025-08-01"
+      }
+     ]
     },
     {
      "name": "snap_member_citizenship_or_alien_status_eligible",
@@ -12793,7 +12895,16 @@
      "period": "Month",
      "source": "7 CFR 273.4(a), 7 CFR 273.4(b)(2)",
      "certified": false,
-     "acknowledged_incomplete": false
+     "acknowledged_incomplete": false,
+     "versions": [
+      {
+       "effective_from": "0001-01-01",
+       "effective_to": "2025-06-30"
+      },
+      {
+       "effective_from": "2025-08-01"
+      }
+     ]
     },
     {
      "name": "longer_absence_residency_interruption_presumed",
@@ -21405,6 +21516,47 @@
       "snap_member_ssn_requirement_ineligible",
       "snap_member_student_ineligible",
       "snap_member_work_requirement_ineligible"
+     ],
+     "aggregations": [
+      {
+       "rule": "snap_household_member_eligible",
+       "gates": [
+        "snap_member_eligible"
+       ]
+      },
+      {
+       "rule": "snap_household_residency_and_citizenship_eligible",
+       "gates": [
+        "snap_member_citizenship_or_alien_status_eligible"
+       ]
+      },
+      {
+       "rule": "snap_ssn_eligible",
+       "gates": [
+        "snap_member_ssn_requirement_ineligible"
+       ],
+       "exclusionary_gates": [
+        "snap_member_ssn_requirement_ineligible"
+       ]
+      },
+      {
+       "rule": "snap_student_eligible",
+       "gates": [
+        "snap_member_student_ineligible"
+       ],
+       "exclusionary_gates": [
+        "snap_member_student_ineligible"
+       ]
+      },
+      {
+       "rule": "snap_work_requirement_eligible",
+       "gates": [
+        "snap_member_work_requirement_ineligible"
+       ],
+       "exclusionary_gates": [
+        "snap_member_work_requirement_ineligible"
+       ]
+      }
      ]
     },
     {
@@ -21416,6 +21568,20 @@
      "gate_judgments": [
       "calfresh_mce_member_eligible",
       "calfresh_mce_member_household_exclusion_applies"
+     ],
+     "aggregations": [
+      {
+       "rule": "calfresh_mce_household_exclusion_applies",
+       "gates": [
+        "calfresh_mce_member_household_exclusion_applies"
+       ]
+      },
+      {
+       "rule": "calfresh_mce_status_conferred",
+       "gates": [
+        "calfresh_mce_member_eligible"
+       ]
+      }
      ]
     }
    ],
@@ -22163,6 +22329,15 @@
         ]
        ]
       }
+     ],
+     "versions": [
+      {
+       "effective_from": "0001-01-01",
+       "effective_to": "2025-06-30"
+      },
+      {
+       "effective_from": "2025-08-01"
+      }
      ]
     },
     {
@@ -22182,7 +22357,16 @@
        "value": true
       }
      ],
-     "requires_partial": true
+     "requires_partial": true,
+     "versions": [
+      {
+       "effective_from": "0001-01-01",
+       "effective_to": "2025-06-30"
+      },
+      {
+       "effective_from": "2025-08-01"
+      }
+     ]
     },
     {
      "name": "snap_member_citizenship_or_alien_status_eligible",
@@ -22194,7 +22378,16 @@
      "period": "Month",
      "source": "7 CFR 273.4(a), 7 CFR 273.4(b)(2)",
      "certified": false,
-     "acknowledged_incomplete": false
+     "acknowledged_incomplete": false,
+     "versions": [
+      {
+       "effective_from": "0001-01-01",
+       "effective_to": "2025-06-30"
+      },
+      {
+       "effective_from": "2025-08-01"
+      }
+     ]
     },
     {
      "name": "longer_absence_residency_interruption_presumed",
@@ -35625,6 +35818,36 @@
       "snap_member_student_eligible",
       "snap_member_work_requirement_eligible",
       "snap_member_work_requirement_ineligible"
+     ],
+     "aggregations": [
+      {
+       "rule": "snap_residency_citizenship_eligible",
+       "gates": [
+        "snap_member_citizenship_or_alien_status_eligible"
+       ]
+      },
+      {
+       "rule": "snap_ssn_eligible",
+       "gates": [
+        "snap_member_ssn_requirement_eligible"
+       ]
+      },
+      {
+       "rule": "snap_student_eligible",
+       "gates": [
+        "snap_member_student_eligible"
+       ]
+      },
+      {
+       "rule": "snap_work_requirement_eligible",
+       "gates": [
+        "snap_member_work_requirement_eligible",
+        "snap_member_work_requirement_ineligible"
+       ],
+       "exclusionary_gates": [
+        "snap_member_work_requirement_ineligible"
+       ]
+      }
      ]
     },
     {
@@ -35642,6 +35865,17 @@
      "primary_slot": 1,
      "gate_judgments": [
       "payment_considered_earned_income"
+     ],
+     "aggregations": [
+      {
+       "rule": "household_has_no_earned_income_at_certification",
+       "gates": [
+        "payment_considered_earned_income"
+       ],
+       "exclusionary_gates": [
+        "payment_considered_earned_income"
+       ]
+      }
      ]
     },
     {
@@ -35652,6 +35886,14 @@
      "primary_slot": 1,
      "gate_judgments": [
       "person_receives_pa_benefit"
+     ],
+     "aggregations": [
+      {
+       "rule": "pa_household",
+       "gates": [
+        "person_receives_pa_benefit"
+       ]
+      }
      ]
     }
    ],
@@ -36401,6 +36643,15 @@
         ]
        ]
       }
+     ],
+     "versions": [
+      {
+       "effective_from": "0001-01-01",
+       "effective_to": "2025-06-30"
+      },
+      {
+       "effective_from": "2025-08-01"
+      }
      ]
     },
     {
@@ -36420,7 +36671,16 @@
        "value": true
       }
      ],
-     "requires_partial": true
+     "requires_partial": true,
+     "versions": [
+      {
+       "effective_from": "0001-01-01",
+       "effective_to": "2025-06-30"
+      },
+      {
+       "effective_from": "2025-08-01"
+      }
+     ]
     },
     {
      "name": "snap_member_citizenship_or_alien_status_eligible",
@@ -36432,7 +36692,16 @@
      "period": "Month",
      "source": "7 CFR 273.4(a), 7 CFR 273.4(b)(2)",
      "certified": false,
-     "acknowledged_incomplete": false
+     "acknowledged_incomplete": false,
+     "versions": [
+      {
+       "effective_from": "0001-01-01",
+       "effective_to": "2025-06-30"
+      },
+      {
+       "effective_from": "2025-08-01"
+      }
+     ]
     },
     {
      "name": "longer_absence_residency_interruption_presumed",
@@ -71130,6 +71399,39 @@
      "gate_judgments": [
       "ctc_other_dependent_under_subsection_h",
       "ctc_qualifying_child_under_subsection_h"
+     ],
+     "aggregations": [
+      {
+       "rule": "ctc_other_dependents_under_subsection_h",
+       "gates": [
+        "ctc_other_dependent_under_subsection_h"
+       ],
+       "quantity_gates": [
+        "ctc_other_dependent_under_subsection_h"
+       ],
+       "quantity_readers": [
+        "ctc_after_advance_payments",
+        "ctc_before_advance_payments",
+        "ctc_maximum_before_phase_out_under_subsection_h",
+        "ctc_maximum_before_phaseout"
+       ]
+      },
+      {
+       "rule": "ctc_qualifying_children_under_subsection_h",
+       "gates": [
+        "ctc_qualifying_child_under_subsection_h"
+       ],
+       "quantity_gates": [
+        "ctc_qualifying_child_under_subsection_h"
+       ],
+       "quantity_readers": [
+        "ctc_after_advance_payments",
+        "ctc_before_advance_payments",
+        "ctc_maximum_before_phase_out_under_subsection_h",
+        "ctc_maximum_before_phaseout",
+        "ctc_refundable_maximum_under_subsection_h"
+       ]
+      }
      ]
     },
     {
@@ -71140,6 +71442,22 @@
      "primary_slot": 1,
      "gate_judgments": [
       "ctc_qualifying_child"
+     ],
+     "aggregations": [
+      {
+       "rule": "ctc_qualifying_children_count",
+       "gates": [
+        "ctc_qualifying_child"
+       ],
+       "quantity_gates": [
+        "ctc_qualifying_child"
+       ],
+       "quantity_readers": [
+        "ctc_after_advance_payments",
+        "ctc_before_advance_payments",
+        "ctc_maximum_before_phaseout"
+       ]
+      }
      ]
     },
     {
@@ -71150,6 +71468,36 @@
      "primary_slot": 1,
      "gate_judgments": [
       "exemption_individual_eligible"
+     ],
+     "aggregations": [
+      {
+       "rule": "section_151_exemption_deduction",
+       "gates": [
+        "exemption_individual_eligible"
+       ],
+       "quantity_gates": [
+        "exemption_individual_eligible"
+       ],
+       "quantity_readers": [
+        "alternative_minimum_tax",
+        "amt_base_tax",
+        "amt_exemption",
+        "amt_exemption_before_kiddie_tax_limit",
+        "amt_exemption_phaseout",
+        "amt_higher_base_tax",
+        "amt_income",
+        "amt_income_for_exemption_offset",
+        "amt_income_less_exemptions",
+        "amt_lower_base_tax",
+        "amt_separate_addition",
+        "amt_tax_before_foreign_tax_credit",
+        "income_tax_before_credits",
+        "income_tax_before_refundable_credits",
+        "income_tax_capped_non_refundable_credits",
+        "income_tax_unavailable_non_refundable_credits",
+        "tentative_minimum_tax_after_amtftc"
+       ]
+      }
      ]
     },
     {
@@ -71160,6 +71508,36 @@
      "primary_slot": 1,
      "gate_judgments": [
       "senior_deduction_qualified_individual"
+     ],
+     "aggregations": [
+      {
+       "rule": "senior_deduction",
+       "gates": [
+        "senior_deduction_qualified_individual"
+       ],
+       "quantity_gates": [
+        "senior_deduction_qualified_individual"
+       ],
+       "quantity_readers": [
+        "alternative_minimum_tax",
+        "amt_base_tax",
+        "amt_exemption",
+        "amt_exemption_before_kiddie_tax_limit",
+        "amt_exemption_phaseout",
+        "amt_higher_base_tax",
+        "amt_income",
+        "amt_income_for_exemption_offset",
+        "amt_income_less_exemptions",
+        "amt_lower_base_tax",
+        "amt_separate_addition",
+        "amt_tax_before_foreign_tax_credit",
+        "income_tax_before_credits",
+        "income_tax_before_refundable_credits",
+        "income_tax_capped_non_refundable_credits",
+        "income_tax_unavailable_non_refundable_credits",
+        "tentative_minimum_tax_after_amtftc"
+       ]
+      }
      ]
     },
     {
@@ -71170,6 +71548,14 @@
      "primary_slot": 1,
      "gate_judgments": [
       "living_apart_child_has_required_abode_and_deduction"
+     ],
+     "aggregations": [
+      {
+       "rule": "taxpayer_not_considered_married_when_living_apart",
+       "gates": [
+        "living_apart_child_has_required_abode_and_deduction"
+       ]
+      }
      ]
     },
     {
@@ -71180,6 +71566,29 @@
      "primary_slot": 1,
      "gate_judgments": [
       "eitc_qualifying_child"
+     ],
+     "aggregations": [
+      {
+       "rule": "eitc_child_count",
+       "gates": [
+        "eitc_qualifying_child"
+       ],
+       "quantity_gates": [
+        "eitc_qualifying_child"
+       ],
+       "quantity_readers": [
+        "eitc",
+        "eitc_before_eligibility",
+        "eitc_capped_child_count",
+        "eitc_earned_income_amount",
+        "eitc_maximum",
+        "eitc_phase_in_rate",
+        "eitc_phase_out_rate",
+        "eitc_phase_out_start",
+        "eitc_phased_in",
+        "eitc_reduction"
+       ]
+      }
      ]
     }
    ],
@@ -71199,7 +71608,7 @@
     "alternative_minimum_tax",
     "income_tax_before_credits"
    ],
-   "primary_output": "income_tax_before_refundable_credits",
+   "primary_output": "regular_tax_before_credits",
    "outputs": [
     {
      "name": "capital_gains_zero_rate_threshold",
@@ -73584,6 +73993,12 @@
        "slot": "section_57_a_7_small_business_stock_preference_is_zero",
        "value": true
       }
+     ],
+     "versions": [
+      {
+       "effective_from": "2026-01-01",
+       "effective_to": "2026-12-31"
+      }
      ]
     },
     {
@@ -73599,6 +74014,12 @@
      "acknowledged_incomplete": false,
      "zero_unless": [
       "no_other_section_57_preference"
+     ],
+     "versions": [
+      {
+       "effective_from": "2026-01-01",
+       "effective_to": "2026-12-31"
+      }
      ]
     },
     {
@@ -73629,6 +74050,12 @@
        "slot": "section_58_c_2_completed_disposition_domain_is_satisfied",
        "value": true
       }
+     ],
+     "versions": [
+      {
+       "effective_from": "2026-01-01",
+       "effective_to": "2026-12-31"
+      }
      ]
     },
     {
@@ -73644,6 +74071,12 @@
      "acknowledged_incomplete": false,
      "zero_unless": [
       "section_58_completed_loss_domain_is_satisfied"
+     ],
+     "versions": [
+      {
+       "effective_from": "2026-01-01",
+       "effective_to": "2026-12-31"
+      }
      ]
     },
     {
@@ -73659,6 +74092,12 @@
      "acknowledged_incomplete": false,
      "zero_unless": [
       "section_58_completed_loss_domain_is_satisfied"
+     ],
+     "versions": [
+      {
+       "effective_from": "2026-01-01",
+       "effective_to": "2026-12-31"
+      }
      ]
     },
     {
@@ -73698,6 +74137,12 @@
        "slot": "no_other_section_59_special_rule_affects_completed_individual_amt",
        "value": true
       }
+     ],
+     "versions": [
+      {
+       "effective_from": "2026-01-01",
+       "effective_to": "2026-12-31"
+      }
      ]
     },
     {
@@ -73713,6 +74158,12 @@
      "acknowledged_incomplete": false,
      "zero_unless": [
       "section_59_completed_special_rule_domain_is_satisfied"
+     ],
+     "versions": [
+      {
+       "effective_from": "2026-01-01",
+       "effective_to": "2026-12-31"
+      }
      ]
     },
     {
@@ -73728,6 +74179,12 @@
      "acknowledged_incomplete": false,
      "zero_unless": [
       "section_59_completed_special_rule_domain_is_satisfied"
+     ],
+     "versions": [
+      {
+       "effective_from": "2026-01-01",
+       "effective_to": "2026-12-31"
+      }
      ]
     },
     {
@@ -73743,6 +74200,12 @@
      "acknowledged_incomplete": false,
      "zero_unless": [
       "section_59_completed_special_rule_domain_is_satisfied"
+     ],
+     "versions": [
+      {
+       "effective_from": "2026-01-01",
+       "effective_to": "2026-12-31"
+      }
      ]
     },
     {
@@ -73758,6 +74221,12 @@
      "acknowledged_incomplete": false,
      "zero_unless": [
       "section_59_completed_special_rule_domain_is_satisfied"
+     ],
+     "versions": [
+      {
+       "effective_from": "2026-01-01",
+       "effective_to": "2026-12-31"
+      }
      ]
     },
     {
@@ -73785,6 +74254,12 @@
      "acknowledged_incomplete": false,
      "negated_judgments": [
       "section_59_j_kiddie_exemption_limit_applies"
+     ],
+     "versions": [
+      {
+       "effective_from": "2026-01-01",
+       "effective_to": "2026-12-31"
+      }
      ]
     },
     {
@@ -73800,6 +74275,12 @@
      "acknowledged_incomplete": false,
      "zero_unless": [
       "section_55_verified_domain_is_satisfied"
+     ],
+     "versions": [
+      {
+       "effective_from": "2026-01-01",
+       "effective_to": "2026-12-31"
+      }
      ]
     },
     {
@@ -73815,6 +74296,12 @@
      "acknowledged_incomplete": false,
      "zero_unless": [
       "section_55_verified_domain_is_satisfied"
+     ],
+     "versions": [
+      {
+       "effective_from": "2026-01-01",
+       "effective_to": "2026-12-31"
+      }
      ]
     },
     {
@@ -73830,6 +74317,12 @@
      "acknowledged_incomplete": false,
      "zero_unless": [
       "section_55_verified_domain_is_satisfied"
+     ],
+     "versions": [
+      {
+       "effective_from": "2026-01-01",
+       "effective_to": "2026-12-31"
+      }
      ]
     },
     {
@@ -73845,6 +74338,12 @@
      "acknowledged_incomplete": false,
      "zero_unless": [
       "section_55_verified_domain_is_satisfied"
+     ],
+     "versions": [
+      {
+       "effective_from": "2026-01-01",
+       "effective_to": "2026-12-31"
+      }
      ]
     },
     {
@@ -73860,6 +74359,12 @@
      "acknowledged_incomplete": false,
      "zero_unless": [
       "section_55_verified_domain_is_satisfied"
+     ],
+     "versions": [
+      {
+       "effective_from": "2026-01-01",
+       "effective_to": "2026-12-31"
+      }
      ]
     },
     {
@@ -73875,6 +74380,12 @@
      "acknowledged_incomplete": false,
      "zero_unless": [
       "section_55_verified_domain_is_satisfied"
+     ],
+     "versions": [
+      {
+       "effective_from": "2026-01-01",
+       "effective_to": "2026-12-31"
+      }
      ]
     },
     {
@@ -73890,6 +74401,12 @@
      "acknowledged_incomplete": false,
      "zero_unless": [
       "section_55_verified_domain_is_satisfied"
+     ],
+     "versions": [
+      {
+       "effective_from": "2026-01-01",
+       "effective_to": "2026-12-31"
+      }
      ]
     },
     {
@@ -73905,6 +74422,12 @@
      "acknowledged_incomplete": false,
      "zero_unless": [
       "section_55_verified_domain_is_satisfied"
+     ],
+     "versions": [
+      {
+       "effective_from": "2026-01-01",
+       "effective_to": "2026-12-31"
+      }
      ]
     },
     {
@@ -73920,6 +74443,12 @@
      "acknowledged_incomplete": false,
      "zero_unless": [
       "section_55_verified_domain_is_satisfied"
+     ],
+     "versions": [
+      {
+       "effective_from": "2026-01-01",
+       "effective_to": "2026-12-31"
+      }
      ]
     },
     {
@@ -73935,6 +74464,12 @@
      "acknowledged_incomplete": false,
      "zero_unless": [
       "section_55_verified_domain_is_satisfied"
+     ],
+     "versions": [
+      {
+       "effective_from": "2026-01-01",
+       "effective_to": "2026-12-31"
+      }
      ]
     },
     {
@@ -73950,6 +74485,12 @@
      "acknowledged_incomplete": false,
      "zero_unless": [
       "section_55_verified_domain_is_satisfied"
+     ],
+     "versions": [
+      {
+       "effective_from": "2026-01-01",
+       "effective_to": "2026-12-31"
+      }
      ]
     },
     {
@@ -73965,6 +74506,12 @@
      "acknowledged_incomplete": false,
      "zero_unless": [
       "section_55_verified_domain_is_satisfied"
+     ],
+     "versions": [
+      {
+       "effective_from": "2026-01-01",
+       "effective_to": "2026-12-31"
+      }
      ]
     },
     {
@@ -73980,6 +74527,12 @@
      "acknowledged_incomplete": false,
      "zero_unless": [
       "section_55_verified_domain_is_satisfied"
+     ],
+     "versions": [
+      {
+       "effective_from": "2026-01-01",
+       "effective_to": "2026-12-31"
+      }
      ]
     },
     {
@@ -73995,6 +74548,12 @@
      "acknowledged_incomplete": false,
      "zero_unless": [
       "section_55_verified_domain_is_satisfied"
+     ],
+     "versions": [
+      {
+       "effective_from": "2026-01-01",
+       "effective_to": "2026-12-31"
+      }
      ]
     },
     {
@@ -74010,6 +74569,12 @@
      "acknowledged_incomplete": true,
      "zero_unless": [
       "section_55_verified_domain_is_satisfied"
+     ],
+     "versions": [
+      {
+       "effective_from": "2026-01-01",
+       "effective_to": "2026-12-31"
+      }
      ]
     },
     {
@@ -74025,6 +74590,12 @@
      "acknowledged_incomplete": true,
      "zero_unless": [
       "section_55_verified_domain_is_satisfied"
+     ],
+     "versions": [
+      {
+       "effective_from": "2026-01-01",
+       "effective_to": "2026-12-31"
+      }
      ]
     }
    ],
@@ -74240,7 +74811,23 @@
      {
       "name": "qualifying_child_name_age_and_tin_included_on_return",
       "dtype": "bool",
-      "default": false
+      "default": false,
+      "read_by": [
+       "eitc",
+       "eitc_allowed",
+       "eitc_before_eligibility",
+       "eitc_capped_child_count",
+       "eitc_child_count",
+       "eitc_demographic_eligible",
+       "eitc_earned_income_amount",
+       "eitc_maximum",
+       "eitc_phase_in_rate",
+       "eitc_phase_out_rate",
+       "eitc_phase_out_start",
+       "eitc_phased_in",
+       "eitc_qualifying_child",
+       "eitc_reduction"
+      ]
      },
      {
       "name": "qualifying_child_name_included_on_return",
@@ -75100,6 +75687,14 @@
      "primary_slot": 1,
      "gate_judgments": [
       "snap_member_eligible"
+     ],
+     "aggregations": [
+      {
+       "rule": "snap_eligible_core",
+       "gates": [
+        "snap_member_eligible"
+       ]
+      }
      ]
     },
     {
@@ -75847,6 +76442,15 @@
         ]
        ]
       }
+     ],
+     "versions": [
+      {
+       "effective_from": "0001-01-01",
+       "effective_to": "2025-06-30"
+      },
+      {
+       "effective_from": "2025-08-01"
+      }
      ]
     },
     {
@@ -75866,7 +76470,16 @@
        "value": true
       }
      ],
-     "requires_partial": true
+     "requires_partial": true,
+     "versions": [
+      {
+       "effective_from": "0001-01-01",
+       "effective_to": "2025-06-30"
+      },
+      {
+       "effective_from": "2025-08-01"
+      }
+     ]
     },
     {
      "name": "snap_member_citizenship_or_alien_status_eligible",
@@ -75878,7 +76491,16 @@
      "period": "Month",
      "source": "7 CFR 273.4(a), 7 CFR 273.4(b)(2)",
      "certified": false,
-     "acknowledged_incomplete": false
+     "acknowledged_incomplete": false,
+     "versions": [
+      {
+       "effective_from": "0001-01-01",
+       "effective_to": "2025-06-30"
+      },
+      {
+       "effective_from": "2025-08-01"
+      }
+     ]
     },
     {
      "name": "longer_absence_residency_interruption_presumed",
@@ -114917,6 +115539,14 @@
      "primary_slot": 1,
      "gate_judgments": [
       "snap_member_eligible"
+     ],
+     "aggregations": [
+      {
+       "rule": "snap_eligible_core",
+       "gates": [
+        "snap_member_eligible"
+       ]
+      }
      ]
     },
     {
@@ -114941,6 +115571,14 @@
      "primary_slot": 1,
      "gate_judgments": [
       "assistance_unit_member_receives_tanf_wsp_or_ssi"
+     ],
+     "aggregations": [
+      {
+       "rule": "categorically_eligible_for_snap",
+       "gates": [
+        "assistance_unit_member_receives_tanf_wsp_or_ssi"
+       ]
+      }
      ]
     },
     {
@@ -115681,6 +116319,15 @@
         ]
        ]
       }
+     ],
+     "versions": [
+      {
+       "effective_from": "0001-01-01",
+       "effective_to": "2025-06-30"
+      },
+      {
+       "effective_from": "2025-08-01"
+      }
      ]
     },
     {
@@ -115700,7 +116347,16 @@
        "value": true
       }
      ],
-     "requires_partial": true
+     "requires_partial": true,
+     "versions": [
+      {
+       "effective_from": "0001-01-01",
+       "effective_to": "2025-06-30"
+      },
+      {
+       "effective_from": "2025-08-01"
+      }
+     ]
     },
     {
      "name": "snap_member_citizenship_or_alien_status_eligible",
@@ -115712,7 +116368,16 @@
      "period": "Month",
      "source": "7 CFR 273.4(a), 7 CFR 273.4(b)(2)",
      "certified": false,
-     "acknowledged_incomplete": false
+     "acknowledged_incomplete": false,
+     "versions": [
+      {
+       "effective_from": "0001-01-01",
+       "effective_to": "2025-06-30"
+      },
+      {
+       "effective_from": "2025-08-01"
+      }
+     ]
     },
     {
      "name": "longer_absence_residency_interruption_presumed",
@@ -125609,6 +126274,14 @@
      "primary_slot": 1,
      "gate_judgments": [
       "snap_member_eligible"
+     ],
+     "aggregations": [
+      {
+       "rule": "snap_eligible_core",
+       "gates": [
+        "snap_member_eligible"
+       ]
+      }
      ]
     },
     {
@@ -126247,6 +126920,15 @@
         ]
        ]
       }
+     ],
+     "versions": [
+      {
+       "effective_from": "0001-01-01",
+       "effective_to": "2025-06-30"
+      },
+      {
+       "effective_from": "2025-08-01"
+      }
      ]
     },
     {
@@ -126266,7 +126948,16 @@
        "value": true
       }
      ],
-     "requires_partial": true
+     "requires_partial": true,
+     "versions": [
+      {
+       "effective_from": "0001-01-01",
+       "effective_to": "2025-06-30"
+      },
+      {
+       "effective_from": "2025-08-01"
+      }
+     ]
     },
     {
      "name": "snap_member_citizenship_or_alien_status_eligible",
@@ -126278,7 +126969,16 @@
      "period": "Month",
      "source": "7 CFR 273.4(a), 7 CFR 273.4(b)(2)",
      "certified": false,
-     "acknowledged_incomplete": false
+     "acknowledged_incomplete": false,
+     "versions": [
+      {
+       "effective_from": "0001-01-01",
+       "effective_to": "2025-06-30"
+      },
+      {
+       "effective_from": "2025-08-01"
+      }
+     ]
     },
     {
      "name": "longer_absence_residency_interruption_presumed",
@@ -141160,6 +141860,14 @@
      "primary_slot": 1,
      "gate_judgments": [
       "snap_member_eligible"
+     ],
+     "aggregations": [
+      {
+       "rule": "snap_eligible_core",
+       "gates": [
+        "snap_member_eligible"
+       ]
+      }
      ]
     },
     {
@@ -141184,6 +141892,14 @@
      "primary_slot": 1,
      "gate_judgments": [
       "individual_disqualified_or_ineligible_for_snap_case_termination"
+     ],
+     "aggregations": [
+      {
+       "rule": "snap_case_requires_adverse_action_notice_to_terminate",
+       "gates": [
+        "individual_disqualified_or_ineligible_for_snap_case_termination"
+       ]
+      }
      ]
     }
    ],
@@ -141815,6 +142531,15 @@
         ]
        ]
       }
+     ],
+     "versions": [
+      {
+       "effective_from": "0001-01-01",
+       "effective_to": "2025-06-30"
+      },
+      {
+       "effective_from": "2025-08-01"
+      }
      ]
     },
     {
@@ -141834,7 +142559,16 @@
        "value": true
       }
      ],
-     "requires_partial": true
+     "requires_partial": true,
+     "versions": [
+      {
+       "effective_from": "0001-01-01",
+       "effective_to": "2025-06-30"
+      },
+      {
+       "effective_from": "2025-08-01"
+      }
+     ]
     },
     {
      "name": "snap_member_citizenship_or_alien_status_eligible",
@@ -141846,7 +142580,16 @@
      "period": "Month",
      "source": "7 CFR 273.4(a), 7 CFR 273.4(b)(2)",
      "certified": false,
-     "acknowledged_incomplete": false
+     "acknowledged_incomplete": false,
+     "versions": [
+      {
+       "effective_from": "0001-01-01",
+       "effective_to": "2025-06-30"
+      },
+      {
+       "effective_from": "2025-08-01"
+      }
+     ]
     },
     {
      "name": "longer_absence_residency_interruption_presumed",
@@ -184791,7 +185534,13 @@
      "period": "Year",
      "source": "Tax Law § 601, completed-return New York taxable income",
      "certified": true,
-     "acknowledged_incomplete": false
+     "acknowledged_incomplete": false,
+     "versions": [
+      {
+       "effective_from": "2026-01-01",
+       "effective_to": "2026-12-31"
+      }
+     ]
     },
     {
      "name": "ny_pit_pilot_main_income_tax",
@@ -184803,7 +185552,13 @@
      "period": "Year",
      "source": "Tax Law § 601(a)(1)(B)(vii), (b)(1)(B)(vii), and (c)(1)(B)(vii), complete 2026 main tax",
      "certified": true,
-     "acknowledged_incomplete": true
+     "acknowledged_incomplete": true,
+     "versions": [
+      {
+       "effective_from": "2026-01-01",
+       "effective_to": "2026-12-31"
+      }
+     ]
     },
     {
      "name": "ny_pit_pilot_joint_or_surviving_bracket_selector",
@@ -184815,7 +185570,13 @@
      "period": "Year",
      "source": "Tax Law § 601(a)(1)(B)(vii), joint and surviving-spouse bracket selection",
      "certified": false,
-     "acknowledged_incomplete": false
+     "acknowledged_incomplete": false,
+     "versions": [
+      {
+       "effective_from": "2026-01-01",
+       "effective_to": "2026-12-31"
+      }
+     ]
     },
     {
      "name": "ny_pit_pilot_head_of_household_bracket_selector",
@@ -184827,7 +185588,13 @@
      "period": "Year",
      "source": "Tax Law § 601(b)(1)(B)(vii), head-of-household bracket selection",
      "certified": false,
-     "acknowledged_incomplete": false
+     "acknowledged_incomplete": false,
+     "versions": [
+      {
+       "effective_from": "2026-01-01",
+       "effective_to": "2026-12-31"
+      }
+     ]
     },
     {
      "name": "ny_pit_pilot_single_or_separate_bracket_selector",
@@ -184839,7 +185606,13 @@
      "period": "Year",
      "source": "Tax Law § 601(c)(1)(B)(vii), single and married-separate bracket selection",
      "certified": false,
-     "acknowledged_incomplete": false
+     "acknowledged_incomplete": false,
+     "versions": [
+      {
+       "effective_from": "2026-01-01",
+       "effective_to": "2026-12-31"
+      }
+     ]
     }
    ],
    "inputs": {
@@ -184907,6 +185680,47 @@
       "snap_member_ssn_requirement_ineligible",
       "snap_member_student_ineligible",
       "snap_member_work_requirement_ineligible"
+     ],
+     "aggregations": [
+      {
+       "rule": "snap_household_member_eligible",
+       "gates": [
+        "snap_member_eligible"
+       ]
+      },
+      {
+       "rule": "snap_household_residency_and_citizenship_eligible",
+       "gates": [
+        "snap_member_citizenship_or_alien_status_eligible"
+       ]
+      },
+      {
+       "rule": "snap_ssn_eligible",
+       "gates": [
+        "snap_member_ssn_requirement_ineligible"
+       ],
+       "exclusionary_gates": [
+        "snap_member_ssn_requirement_ineligible"
+       ]
+      },
+      {
+       "rule": "snap_student_eligible",
+       "gates": [
+        "snap_member_student_ineligible"
+       ],
+       "exclusionary_gates": [
+        "snap_member_student_ineligible"
+       ]
+      },
+      {
+       "rule": "snap_work_requirement_eligible",
+       "gates": [
+        "snap_member_work_requirement_ineligible"
+       ],
+       "exclusionary_gates": [
+        "snap_member_work_requirement_ineligible"
+       ]
+      }
      ]
     },
     {
@@ -184924,6 +185738,14 @@
      "primary_slot": 1,
      "gate_judgments": [
       "member_has_family_assistance_nonemergency_safety_net_or_ssi_categorical_status"
+     ],
+     "aggregations": [
+      {
+       "rule": "ny_snap_all_members_public_assistance_categorical_path_satisfied",
+       "gates": [
+        "member_has_family_assistance_nonemergency_safety_net_or_ssi_categorical_status"
+       ]
+      }
      ]
     }
    ],
@@ -185671,6 +186493,15 @@
         ]
        ]
       }
+     ],
+     "versions": [
+      {
+       "effective_from": "0001-01-01",
+       "effective_to": "2025-06-30"
+      },
+      {
+       "effective_from": "2025-08-01"
+      }
      ]
     },
     {
@@ -185690,7 +186521,16 @@
        "value": true
       }
      ],
-     "requires_partial": true
+     "requires_partial": true,
+     "versions": [
+      {
+       "effective_from": "0001-01-01",
+       "effective_to": "2025-06-30"
+      },
+      {
+       "effective_from": "2025-08-01"
+      }
+     ]
     },
     {
      "name": "snap_member_citizenship_or_alien_status_eligible",
@@ -185702,7 +186542,16 @@
      "period": "Month",
      "source": "7 CFR 273.4(a), 7 CFR 273.4(b)(2)",
      "certified": false,
-     "acknowledged_incomplete": false
+     "acknowledged_incomplete": false,
+     "versions": [
+      {
+       "effective_from": "0001-01-01",
+       "effective_to": "2025-06-30"
+      },
+      {
+       "effective_from": "2025-08-01"
+      }
+     ]
     },
     {
      "name": "longer_absence_residency_interruption_presumed",
@@ -194090,6 +194939,14 @@
      "primary_slot": 1,
      "gate_judgments": [
       "snap_member_eligible"
+     ],
+     "aggregations": [
+      {
+       "rule": "snap_eligible_core",
+       "gates": [
+        "snap_member_eligible"
+       ]
+      }
      ]
     },
     {
@@ -194107,6 +194964,14 @@
      "primary_slot": 1,
      "gate_judgments": [
       "person_at_least_esap_elderly_age"
+     ],
+     "aggregations": [
+      {
+       "rule": "esap_household",
+       "gates": [
+        "person_at_least_esap_elderly_age"
+       ]
+      }
      ]
     }
    ],
@@ -194738,6 +195603,15 @@
         ]
        ]
       }
+     ],
+     "versions": [
+      {
+       "effective_from": "0001-01-01",
+       "effective_to": "2025-06-30"
+      },
+      {
+       "effective_from": "2025-08-01"
+      }
      ]
     },
     {
@@ -194757,7 +195631,16 @@
        "value": true
       }
      ],
-     "requires_partial": true
+     "requires_partial": true,
+     "versions": [
+      {
+       "effective_from": "0001-01-01",
+       "effective_to": "2025-06-30"
+      },
+      {
+       "effective_from": "2025-08-01"
+      }
+     ]
     },
     {
      "name": "snap_member_citizenship_or_alien_status_eligible",
@@ -194769,7 +195652,16 @@
      "period": "Month",
      "source": "7 CFR 273.4(a), 7 CFR 273.4(b)(2)",
      "certified": false,
-     "acknowledged_incomplete": false
+     "acknowledged_incomplete": false,
+     "versions": [
+      {
+       "effective_from": "0001-01-01",
+       "effective_to": "2025-06-30"
+      },
+      {
+       "effective_from": "2025-08-01"
+      }
+     ]
     },
     {
      "name": "longer_absence_residency_interruption_presumed",
@@ -245895,6 +246787,14 @@
      "primary_slot": 1,
      "gate_judgments": [
       "snap_member_eligible"
+     ],
+     "aggregations": [
+      {
+       "rule": "snap_eligible_core",
+       "gates": [
+        "snap_member_eligible"
+       ]
+      }
      ]
     },
     {
@@ -245912,6 +246812,14 @@
      "primary_slot": 1,
      "gate_judgments": [
       "person_considered_striker"
+     ],
+     "aggregations": [
+      {
+       "rule": "household_contains_striking_member",
+       "gates": [
+        "person_considered_striker"
+       ]
+      }
      ]
     }
    ],
@@ -246543,6 +247451,15 @@
         ]
        ]
       }
+     ],
+     "versions": [
+      {
+       "effective_from": "0001-01-01",
+       "effective_to": "2025-06-30"
+      },
+      {
+       "effective_from": "2025-08-01"
+      }
      ]
     },
     {
@@ -246562,7 +247479,16 @@
        "value": true
       }
      ],
-     "requires_partial": true
+     "requires_partial": true,
+     "versions": [
+      {
+       "effective_from": "0001-01-01",
+       "effective_to": "2025-06-30"
+      },
+      {
+       "effective_from": "2025-08-01"
+      }
+     ]
     },
     {
      "name": "snap_member_citizenship_or_alien_status_eligible",
@@ -246574,7 +247500,16 @@
      "period": "Month",
      "source": "7 CFR 273.4(a), 7 CFR 273.4(b)(2)",
      "certified": false,
-     "acknowledged_incomplete": false
+     "acknowledged_incomplete": false,
+     "versions": [
+      {
+       "effective_from": "0001-01-01",
+       "effective_to": "2025-06-30"
+      },
+      {
+       "effective_from": "2025-08-01"
+      }
+     ]
     },
     {
      "name": "longer_absence_residency_interruption_presumed",
@@ -280740,7 +281675,16 @@
      "period": "Day",
      "source": "Chapter 99 subchapter III IEEPA overlay headings composition",
      "certified": false,
-     "acknowledged_incomplete": false
+     "acknowledged_incomplete": false,
+     "versions": [
+      {
+       "effective_from": "2026-02-15",
+       "effective_to": "2026-02-19"
+      },
+      {
+       "effective_from": "2026-02-20"
+      }
+     ]
     },
     {
      "name": "ieepa_component_rate_with_declared_exceptions",
@@ -280752,7 +281696,16 @@
      "period": "Day",
      "source": "Chapter 99 subchapter III IEEPA overlay composition with declared exception and potash entry facts",
      "certified": false,
-     "acknowledged_incomplete": false
+     "acknowledged_incomplete": false,
+     "versions": [
+      {
+       "effective_from": "2026-02-15",
+       "effective_to": "2026-02-19"
+      },
+      {
+       "effective_from": "2026-02-20"
+      }
+     ]
     },
     {
      "name": "section_122_component_rate",
@@ -280764,7 +281717,20 @@
      "period": "Day",
      "source": "Section 122 temporary import surcharge composition under heading 9903.03.01",
      "certified": false,
-     "acknowledged_incomplete": false
+     "acknowledged_incomplete": false,
+     "versions": [
+      {
+       "effective_from": "2026-02-15",
+       "effective_to": "2026-02-23"
+      },
+      {
+       "effective_from": "2026-02-24",
+       "effective_to": "2026-07-23"
+      },
+      {
+       "effective_from": "2026-07-24"
+      }
+     ]
     },
     {
      "name": "section_201_component_rate",
@@ -280791,7 +281757,16 @@
      "period": "Day",
      "source": "Historical heading 9903.85.08 duty on the declared value of aluminum content in beer under HTS 2203.00.00, terminated April 6, 2026",
      "certified": false,
-     "acknowledged_incomplete": false
+     "acknowledged_incomplete": false,
+     "versions": [
+      {
+       "effective_from": "2026-02-15",
+       "effective_to": "2026-04-05"
+      },
+      {
+       "effective_from": "2026-04-06"
+      }
+     ]
     },
     {
      "name": "section_232_aluminum_component_rate",
@@ -280803,7 +281778,16 @@
      "period": "Day",
      "source": "Flat ad-valorem section 232 aluminum overlay composition for HTS 7601.10.30.00, with the historical HTS 2203.00.00 aluminum-content-basis duty exposed separately and not misstated as a full-value rate",
      "certified": false,
-     "acknowledged_incomplete": false
+     "acknowledged_incomplete": false,
+     "versions": [
+      {
+       "effective_from": "2026-02-15",
+       "effective_to": "2026-07-20"
+      },
+      {
+       "effective_from": "2026-07-21"
+      }
+     ]
     },
     {
      "name": "section_338_component_rate",
@@ -280815,7 +281799,16 @@
      "period": "Day",
      "source": "Section 338 heading 9903.03.12 Canada alcohol additional duty under Proclamation 11046 (explicitly non-exempt panel projection on full customs value; the U.S. note 51(a) accompanied-baggage and chapter 98 exclusions and 9802 reduced duty bases are applied by section_338_entry_component_rate)",
      "certified": false,
-     "acknowledged_incomplete": false
+     "acknowledged_incomplete": false,
+     "versions": [
+      {
+       "effective_from": "2026-02-15",
+       "effective_to": "2026-08-18"
+      },
+      {
+       "effective_from": "2026-08-19"
+      }
+     ]
     },
     {
      "name": "section_338_chapter_98_exclusion_applies",
@@ -280838,7 +281831,16 @@
        "value": true
       }
      ],
-     "requires_partial": true
+     "requires_partial": true,
+     "versions": [
+      {
+       "effective_from": "2026-02-15",
+       "effective_to": "2026-08-18"
+      },
+      {
+       "effective_from": "2026-08-19"
+      }
+     ]
     },
     {
      "name": "section_338_reduced_duty_base_applies",
@@ -280873,7 +281875,16 @@
        "value": true
       }
      ],
-     "requires_partial": true
+     "requires_partial": true,
+     "versions": [
+      {
+       "effective_from": "2026-02-15",
+       "effective_to": "2026-08-18"
+      },
+      {
+       "effective_from": "2026-08-19"
+      }
+     ]
     },
     {
      "name": "section_338_entry_component_rate",
@@ -280885,7 +281896,16 @@
      "period": "Day",
      "source": "Legally complete section 338 alcohol component under U.S. note 51(a) at entry level (accompanied baggage and chapter 98 exclusions applied; 9802 reduced-base entries exposed by section_338_reduced_duty_base_applies and not misstated as a full-customs-value rate; not consumed by the panel total)",
      "certified": false,
-     "acknowledged_incomplete": false
+     "acknowledged_incomplete": false,
+     "versions": [
+      {
+       "effective_from": "2026-02-15",
+       "effective_to": "2026-08-18"
+      },
+      {
+       "effective_from": "2026-08-19"
+      }
+     ]
     },
     {
      "name": "china_section_301_component_rate",
@@ -280909,7 +281929,16 @@
      "period": "Day",
      "source": "Brazil section 301 overlay composition under heading 9903.05.01",
      "certified": false,
-     "acknowledged_incomplete": false
+     "acknowledged_incomplete": false,
+     "versions": [
+      {
+       "effective_from": "2026-02-15",
+       "effective_to": "2026-07-21"
+      },
+      {
+       "effective_from": "2026-07-22"
+      }
+     ]
     },
     {
      "name": "forced_labor_section_301_component_rate",
@@ -280921,7 +281950,16 @@
      "period": "Day",
      "source": "Forced labor section 301 overlay composition under headings 9903.05.20 through 9903.05.84 (non-exempt panel projection; transaction-dependent exceptions applied by forced_labor_section_301_entry_component_rate)",
      "certified": false,
-     "acknowledged_incomplete": false
+     "acknowledged_incomplete": false,
+     "versions": [
+      {
+       "effective_from": "2026-02-15",
+       "effective_to": "2026-07-23"
+      },
+      {
+       "effective_from": "2026-07-24"
+      }
+     ]
     },
     {
      "name": "forced_labor_in_transit_safe_harbor_applies",
@@ -280933,7 +281971,20 @@
      "period": "Day",
      "source": "HTS 9903.05.85 in-transit entries before July 28, 2026",
      "certified": false,
-     "acknowledged_incomplete": false
+     "acknowledged_incomplete": false,
+     "versions": [
+      {
+       "effective_from": "2026-02-15",
+       "effective_to": "2026-07-23"
+      },
+      {
+       "effective_from": "2026-07-24",
+       "effective_to": "2026-07-27"
+      },
+      {
+       "effective_from": "2026-07-28"
+      }
+     ]
     },
     {
      "name": "forced_labor_usmca_exception_applies",
@@ -280970,6 +282021,15 @@
         ]
        ]
       }
+     ],
+     "versions": [
+      {
+       "effective_from": "2026-02-15",
+       "effective_to": "2026-07-23"
+      },
+      {
+       "effective_from": "2026-07-24"
+      }
      ]
     },
     {
@@ -280993,7 +282053,16 @@
        "value": true
       }
      ],
-     "requires_partial": true
+     "requires_partial": true,
+     "versions": [
+      {
+       "effective_from": "2026-02-15",
+       "effective_to": "2026-07-23"
+      },
+      {
+       "effective_from": "2026-07-24"
+      }
+     ]
     },
     {
      "name": "forced_labor_section_301_entry_component_rate",
@@ -281005,7 +282074,16 @@
      "period": "Day",
      "source": "Legally complete forced labor section 301 component under U.S. note 52 and headings 9903.05.85 and 9903.05.91–9903.05.92 (entry-level; not consumed by the panel total)",
      "certified": false,
-     "acknowledged_incomplete": false
+     "acknowledged_incomplete": false,
+     "versions": [
+      {
+       "effective_from": "2026-02-15",
+       "effective_to": "2026-07-23"
+      },
+      {
+       "effective_from": "2026-07-24"
+      }
+     ]
     },
     {
      "name": "us_tariff_total_ad_valorem_rate",
@@ -281029,7 +282107,20 @@
      "period": "Day",
      "source": "EO 14388 section 3(b) postal flat duty window",
      "certified": false,
-     "acknowledged_incomplete": false
+     "acknowledged_incomplete": false,
+     "versions": [
+      {
+       "effective_from": "2026-02-15",
+       "effective_to": "2026-02-23"
+      },
+      {
+       "effective_from": "2026-02-24",
+       "effective_to": "2026-07-23"
+      },
+      {
+       "effective_from": "2026-07-24"
+      }
+     ]
     },
     {
      "name": "us_tariff_duty",
@@ -281041,7 +282132,20 @@
      "period": "Day",
      "source": "Composition duty on customs value or postal flat duty on shipment value",
      "certified": true,
-     "acknowledged_incomplete": true
+     "acknowledged_incomplete": true,
+     "versions": [
+      {
+       "effective_from": "2026-02-15",
+       "effective_to": "2026-02-23"
+      },
+      {
+       "effective_from": "2026-02-24",
+       "effective_to": "2026-07-23"
+      },
+      {
+       "effective_from": "2026-07-24"
+      }
+     ]
     }
    ],
    "inputs": {
