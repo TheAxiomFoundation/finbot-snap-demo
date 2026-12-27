@@ -9,8 +9,8 @@
  *   that the part can't be calculated yet, and whom to ask.
  * - Under every federal tax result it prints that no credit is in it
  *   (withheld-results.ts).
- * - An answer about a result that no tool gives (a credit, the alternative
- *   minimum tax) ends with its reply. Where nothing was calculated, a line that
+ * - An answer in which a tool refused a credit or the alternative minimum tax
+ *   ends with its reply. Where nothing was calculated beside it, a line that
  *   names one and holds a dollar amount is taken out.
  * - In an answer in which a tool refused a paused State's SNAP, a line with a
  *   SNAP word and a dollar amount is taken out. No other answer's text is
@@ -244,8 +244,6 @@ const MEMBER_REFUSAL = "member_cannot_get_snap";
  *  still refuse; any other chat streams as before. */
 export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], history: ToolOutcome[] = []): StreamTextTransform<TOOLS> {
   const aboutSnap = chat.some((turn) => turn.role === "user" && SNAP.test(turn.text));
-  const last = chat.findLast((turn) => turn.role === "user")?.text ?? "";
-  const askedFor = Object.keys(REASONS).filter((reason) => REASONS[reason].words.test(last));
   return () => {
     const outcomes: ToolOutcome[] = [];
     const paused = new Set<string>();
@@ -282,11 +280,9 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
         else if (result.startsWith("$") && result !== "$0") month.full = true;
       }
     };
-    /** The results whose reply ends the answer: the visitor's message names one,
-     *  or a tool refused it. The line under a federal tax says it for the
-     *  credits, and names the minimum tax for somebody who didn't ask. */
-    const withheld = () =>
-      Object.keys(REASONS).filter((reason) => (creditsLine(outcomes) ? reason !== "credits" && askedFor.includes(reason) : askedFor.includes(reason) || refused.has(reason)));
+    /** The results whose reply ends the answer: a tool refused one in it. The line
+     *  under a federal tax says it for all of them. */
+    const withheld = () => (creditsLine(outcomes) ? [] : Object.keys(REASONS).filter((reason) => refused.has(reason)));
     /** The refusals to show. Once the chat has a result for a program, only a
      *  paused State's, a member's and the question are; the model reads the
      *  others. */

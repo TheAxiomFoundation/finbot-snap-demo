@@ -274,61 +274,73 @@ describe("the answer", () => {
     expect(await shown([...result(slug, { outputs: [{ name: headline, value: 0 }], applied: { notes: [], facts_applied: { pension_or_annuity_amount: 60000 } } }), text("I need your taxable income."), ...END], "My federal tax on a pension of $60,000?")).toBe("I need your taxable income.");
   });
 
-  it("ends with the reply for a credit, with and without a tool call, and without an amount for it", async () => {
+  it("ends with the reply for a credit once a tool refused it, and without an amount for it", async () => {
     for (const question of ["What's my EITC?", "How much child tax credit do I get for two kids?", "Earned income credit on $20,000?", "EIC on $20,000 wages?", "ACTC?", "Can I get the additional child tax credit?"]) {
-      for (const parts of [[], refused]) {
-        for (const amount of ["**Your child tax credit is $4,400.**", "The EIC is $900.", "Your CTC: $2,200"]) {
-          expect(await shown([...parts, text(`${amount}\nAnything else?`), ...END], question), question).toBe(`Anything else?\n\n${CREDITS_ANSWER}`);
-        }
-        expect(await shown([...parts, text(""), ...END], question), question).toBe(CREDITS_ANSWER);
-        for (const own of [CREDITS_REPLY, CREDITS_ANSWER, CREDITS_REPLY.replaceAll("'", "\u2019")]) expect(await shown([...parts, text(own), ...END], question), question).toBe(own);
+      for (const amount of ["**Your child tax credit is $4,400.**", "The EIC is $900.", "Your CTC: $2,200"]) {
+        expect(await shown([...refused, text(`${amount}\nAnything else?`), ...END], question), question).toBe(`Anything else?\n\n${CREDITS_ANSWER}`);
       }
+      expect(await shown([...refused, ...refused, text(""), ...END], question), question).toBe(CREDITS_ANSWER);
+      for (const own of [CREDITS_REPLY, CREDITS_ANSWER, CREDITS_REPLY.replaceAll("'", "\u2019")]) expect(await shown([...refused, text(own), ...END], question), question).toBe(own);
     }
-    // Other words for it: the reply comes when a tool refuses.
     expect(await shown([...refused, ...END], "What's the tax credit for my kids?")).toBe(CREDITS_ANSWER);
-    expect(await shown([text("Hello."), ...END], "Hello")).toBe("Hello.");
+  });
+
+  it("stays as the model wrote it where no tool refused a credit, whatever the question names", async () => {
+    for (const [question, answer, ...parts] of [
+      ["I got a $3,000 EITC refund. Does it count as income for CalFresh?", "No. Your $3,000 EITC refund doesn't count as income for CalFresh."],
+      ["Is my EITC refund counted as savings for food stamps in Colorado?", "Your EITC refund doesn't count for a year, so it isn't part of the $3,000 limit."],
+      ["CalFresh for me and my son? We got the EITC in March.", "**$546 a month.**\nThe EITC of $4,000 doesn't change the $546.", ...snap],
+      ["Does getting food stamps lower my EITC?", "No. An EITC of $4,000 stays $4,000."],
+      ["How much Social Security tax on $50,000? I also get the EITC.", "**$3,100**\nThe EITC doesn't lower the $3,100.", ...payroll],
+      ["How much is the California EITC?", "California's own EITC goes up to about $3,700."],
+      ["What does the law say about the amount of the child tax credit?", "26 USC 24(h) sets the child tax credit at $2,200 for each child."],
+      ["What's my alternative minimum tax?", "The alternative minimum tax starts above $90,100."],
+      ["What's my EITC?", CREDITS_REPLY], ["Hello", "Hello."],
+    ] as Array<[string, string, ...object[]]>) {
+      expect(await shown([...parts, text(answer), ...END], question), question).toBe(parts.includes(snap[0]) ? `${answer}\n\n${SNAP_LINE}` : answer);
+    }
   });
 
   it("puts nothing between two pieces of the answer", async () => {
     const step = { type: "step-finish", finishReason: "tool-calls" };
-    expect(await shown([text("Your filing sta"), { type: "tool-result", toolCallId: "d", toolName: "describe_program", args: { program: slug }, result: {} }, step, text("tus matters."), ...END], "What's my EITC?")).toBe(`Your filing status matters.\n\n${CREDITS_ANSWER}`);
+    expect(await shown([...refused, text("Your filing sta"), { type: "tool-result", toolCallId: "d", toolName: "describe_program", args: { program: slug }, result: {} }, step, text("tus matters."), ...END], "What's my EITC?")).toBe(`Your filing status matters.\n\n${CREDITS_ANSWER}`);
     // The page stops reading at an error, so what was written comes before it.
     const parts: object[] = [];
     const stream = answerStream(chat("What's my EITC?"))({ tools: {}, stopStream() {} } as never) as unknown as TransformStream<object, object>;
-    const reader = convertArrayToReadableStream<object>([text("Your filing status matters."), { type: "error", error: "x" }]).pipeThrough(stream).getReader();
+    const reader = convertArrayToReadableStream<object>([...refused, text("Your filing status matters."), { type: "error", error: "x" }]).pipeThrough(stream).getReader();
     for (let next = await reader.read(); !next.done; next = await reader.read()) parts.push(next.value);
-    expect(parts.slice(0, 2)).toEqual([text("Your filing status matters."), { type: "error", error: "x" }]);
+    expect(parts.slice(refused.length, refused.length + 2)).toEqual([text("Your filing status matters."), { type: "error", error: "x" }]);
   });
 
   it("holds it beside another program's result, question or refusal, without losing that one", async () => {
-    // With and without a lookup of the credit.
     for (const words of ["**$298** in SNAP. The EITC isn't in the $298.", "SNAP is $571 a month. EITC is separate."]) {
-      for (const parts of [snap, [...snap, ...refused], [...refused, ...snap]]) {
+      for (const parts of [[...snap, ...refused], [...refused, ...snap]]) {
         expect(await shown([...parts, text(words), ...END], "What's my SNAP and EITC?")).toBe(`${words}\n\n${SNAP_LINE}\n\n${CREDITS_ANSWER}`);
       }
     }
-    expect(await shown([...payroll, text("**$3,720**"), ...END], "Social Security tax on $60,000 and my EITC?")).toBe(`**$3,720**\n\n${CREDITS_ANSWER}`);
+    expect(await shown([...payroll, ...refused, text("**$3,720**"), ...END], "Social Security tax on $60,000 and my EITC?")).toBe(`**$3,720**\n\n${CREDITS_ANSWER}`);
     const question = result("us-ny-snap", { error: "How much money ...?", kind: "household_facts_missing", program: "us-ny-snap" });
-    expect(await shown([...question, text("Tell me more."), ...END], "SNAP and EITC in New York City?")).toBe(`How much money ...?\n\n${CREDITS_ANSWER}`);
-    // The next message names no credit, so the reply isn't said again.
+    expect(await shown([...question, ...refused, text("Tell me more."), ...END], "SNAP and EITC in New York City?")).toBe(`How much money ...?\n\n${CREDITS_ANSWER}`);
+    // The next answer has no refusal, so the reply isn't said again.
     expect(await shown([...snap, text("**$298**"), ...END], "SNAP and EITC in New York City?", CREDITS_ANSWER, "No savings.")).toBe(`**$298**\n\n${SNAP_LINE}`);
     const georgia = result("us-ga-snap", { error: pausedReply("us-ga-snap"), kind: "program_paused", program: "us-ga-snap" });
-    expect(await shown([...georgia, text("SNAP: $485."), ...END], "SNAP and EITC in Georgia?")).toBe(`${pausedReply("us-ga-snap")}\n\n${CREDITS_ANSWER}`);
+    expect(await shown([...georgia, ...refused, text("SNAP: $485."), ...END], "SNAP and EITC in Georgia?")).toBe(`${pausedReply("us-ga-snap")}\n\n${CREDITS_ANSWER}`);
     // SNAP's first month is spoken of as without it.
     const first = result("us-ca-snap", { outputs: [{ name: "snap_benefit", value: null }], not_calculated: { outputs: ["snap_benefit"] }, taken_as_given: { result: "The first month", facts: "A" } });
-    const applied = await shown([...first, text("**$298**"), ...END], "I just applied for CalFresh. How much, and do I get the EITC?");
+    const applied = await shown([...first, ...refused, text("**$298**"), ...END], "I just applied for CalFresh. How much, and do I get the EITC?");
     expect(applied).toMatch(/^\*\*\$298\*\*\n\nAxiom can't calculate the part of the first month yet\. /);
     expect(applied.endsWith(`\n\n${CREDITS_ANSWER}`)).toBe(true);
   });
 
-  it("ends with the reply for the alternative minimum tax, beside the tax only when asked", async () => {
+  it("ends with the reply for the alternative minimum tax once a tool refused it, and beside the tax with the line alone", async () => {
     const minimum = result(slug, { error: MINIMUM_TAX_REPLY, kind: "result_withheld", reason: "minimum_tax", program: slug }, "lookup_value");
     const question = "What's my alternative minimum tax?";
-    for (const parts of [[], minimum]) {
-      expect(await shown([...parts, text("Your alternative minimum tax is $58,760.\nAnything else?"), ...END], question)).toBe(`Anything else?\n\n${MINIMUM_TAX_REPLY}`);
-      expect(await shown([...parts, text(MINIMUM_TAX_REPLY), ...END], question)).toBe(MINIMUM_TAX_REPLY);
+    expect(await shown([...minimum, text("Your alternative minimum tax is $58,760.\nAnything else?"), ...END], question)).toBe(`Anything else?\n\n${MINIMUM_TAX_REPLY}`);
+    expect(await shown([...minimum, text(MINIMUM_TAX_REPLY), ...END], question)).toBe(MINIMUM_TAX_REPLY);
+    expect(await shown([...minimum, ...refused, ...END], question)).toBe(`${CREDITS_ANSWER}\n\n${MINIMUM_TAX_REPLY}`);
+    for (const parts of [tax, [...tax, ...minimum]]) {
+      expect(await shown([...parts, text("**$5,020** without the alternative minimum tax"), ...END], question)).toBe(`**$5,020** without the alternative minimum tax\n\n${LINKED}`);
     }
-    expect(await shown([...tax, text("**$5,020** without the alternative minimum tax"), ...END], question)).toBe(`**$5,020** without the alternative minimum tax\n\n${LINKED}\n\n${MINIMUM_TAX_REPLY}`);
     const extra = result(slug, { outputs: [{ name: headline, value: 5020 }], ...STATED, extra_outputs_errors: [{ name: "alternative_minimum_tax", kind: "result_withheld", reason: "minimum_tax", error: MINIMUM_TAX_REPLY }] });
     expect(await shown([...extra, text("**$5,020**"), ...END], "My federal income tax?")).toBe(`**$5,020**\n\n${LINKED}`);
   });

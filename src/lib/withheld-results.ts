@@ -31,9 +31,8 @@ export const CREDITS_ANSWER = `${CREDITS_REPLY} See its pages on the [child tax 
 
 export const MINIMUM_TAX_REPLY = "Axiom can't calculate the alternative minimum tax yet. The IRS can tell you whether you owe it.";
 
-/** The names of the credits, in a question and in an answer. Other words for
- *  them ("tax credit for my kids") can mean another credit: there the reply
- *  comes when a tool refuses. */
+/** The names of the credits, in a line of an answer. Other words for them ("tax
+ *  credit for my kids") can mean another credit. */
 const CREDITS = /\b((additional )?child tax credits?|a?ctc|earned[- ]income (tax )?credits?|eitc|eic)\b/i;
 
 /** For each reason in the list: what the tools say, what the app writes into an
