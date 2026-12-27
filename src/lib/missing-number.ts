@@ -4,9 +4,8 @@
  *
  * - Cash assistance in Arizona, Connecticut and Delaware, whose rules measure
  *   against the poverty level.
- * - SNAP for the month of the application in California and New York, which
- *   counts from the day of the application: the rules take that share as an
- *   input.
+ * - SNAP's first month in California and New York, when a household may get
+ *   only a part: the rules take that share as an input.
  *
  * Such an output goes out without a value, and with the reason. Every other
  * output of the same calculation goes out as it is. Which outputs rest on a
@@ -66,23 +65,27 @@ function cashGap(slug: string, facts: Facts, outputs: ShapedOutput[]): Gap | nul
   const missing = numbers.filter(({ input, when }) => (amount(facts[input]) ?? 0) <= 0 && (!when || facts[when] === true) && resting(input).length > 0);
   if (missing.length === 0) return null;
   const inputs = missing.map(({ input }) => input);
+  // Here only the grant before that test has no value, and the benefit is settled.
+  const [what, then] = facts[CHILD] === false
+    ? [`${state}'s grant before the test for a child or a pregnant member`, "Without a child or a pregnant member the benefit is $0 all the same."]
+    : [`cash assistance in ${state}`, "The State's cash assistance office can say whether a family qualifies and for how much."];
   return {
     outputs: [...new Set(inputs.flatMap(resting))],
     inputs,
     reason:
-      `Axiom can't calculate cash assistance in ${state} yet. ${missing.map(({ basis }) => basis).join(". ")}, and Axiom's rules don't have ${missing.length > 1 ? "these numbers" : "that number"}. ` +
-      "The State's cash assistance office can say whether a family qualifies and for how much.",
+      `Axiom can't calculate ${what} yet. ${missing.map(({ basis }) => basis).join(". ")}, and Axiom's rules don't have ${missing.length > 1 ? "these numbers" : "that number"}. ${then}`,
     hint:
       `The outputs listed here have no value: No amount above 0 was given for ${inputs.join(" or ")}. Say so in your own words, with the reason from applied.disclosures, and name the State's office. ` +
       `Give no amount and no eligibility verdict for them, also not from the other outputs, and send ${inputs.join(" or ")} only with a figure that the user stated.`,
   };
 }
 
-/** California's rules have two more inputs that can say that the first month
- *  comes to nothing: a share under $10, which isn't issued, and a yes. */
+/** California's rules have three more inputs that can say that the first month
+ *  comes to nothing: a share under $10, which isn't issued, and two by a yes. */
+const NOTHING = ["zero_benefit_level_due_to_proration", "household_not_entitled_to_benefits_in_initial_month_under_section_63_503_324"];
 function statedNothing(facts: Facts): boolean {
   const share = amount(facts.determined_prorated_allotment);
-  return (share !== null && share >= 0 && share < 10) || facts.zero_benefit_level_due_to_proration === true;
+  return (share !== null && share >= 0 && share < 10) || NOTHING.some((input) => facts[input] === true);
 }
 
 /** The $0 of a household that the engine found eligible, for a first month whose
@@ -99,7 +102,7 @@ function firstMonthGap(slug: string, facts: Facts, { outputs, provenance }: Shap
   return {
     outputs: names,
     inputs: [share],
-    reason: "The first month counts from the day of the application, and Axiom can't calculate that part yet.",
+    reason: "Axiom can't calculate the part of the first month yet.",
     hint:
       "snap_benefit has no value for the first month: No share of $0 or more was given for that month. Say so in your own words, with the reason from applied.disclosures, and give no amount for the first month. " +
       `For a full month's amount, calculate again without ${flag}, and say that it is a full month's.`,
