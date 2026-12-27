@@ -94,7 +94,8 @@ describe("the address of a citation", () => {
 
   it("is the same as before for every id in the catalog and those above them", async () => {
     // Before, an id went to its declared path, then to its own, whatever they were.
-    const ids = [...new Set(Object.keys(allCorpusPaths()).flatMap((id) => id.split("/").map((_, i, parts) => parts.slice(0, i + 1).join("/"))))];
+    // 7 USC 2015(f) goes first: 7 CFR 273.4 fetches it too, as the law that amended it, and it stays in the cache.
+    const ids = [...new Set(["us:statutes/7/2015/f", ...Object.keys(allCorpusPaths()).flatMap((id) => id.split("/").map((_, i, parts) => parts.slice(0, i + 1).join("/")))])];
     expect(ids.length).toBeGreaterThan(6_000);
     const requested = stubCorpus({});
     const { fetchCitation } = await load();
@@ -103,8 +104,7 @@ describe("the address of a citation", () => {
       requested.length = 0;
       await fetchCitation(id);
       const declared = allCorpusPaths()[id];
-      // The amended statute behind 7 CFR 273.4 is fetched after it.
-      if (JSON.stringify(requested.slice(0, declared ? 2 : 1)) !== JSON.stringify([...(declared ? [declared] : []), corpusPathOf(legalIdToUrl(id))])) wrong.push(id);
+      if (JSON.stringify(requested) !== JSON.stringify([...(declared ? [declared] : []), corpusPathOf(legalIdToUrl(id))])) wrong.push(id);
     }
     expect(wrong).toEqual([]);
   });
