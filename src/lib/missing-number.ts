@@ -25,6 +25,8 @@ const FIRST_MONTH = {
 
 /** What the app says about the first month in the answer (paused-answer.ts). */
 export const FIRST_MONTH_REASON = "Axiom can't calculate the part of the first month yet.";
+export const FIRST_MONTH_OFFICE = "Your State's SNAP office can tell you what you get for it.";
+export const FULL_MONTH_ONLY = "What's calculated here is for a full month.";
 /** Whether the first month of this program rests on a share that nobody has. */
 export const firstMonthOpen = (slug: string): boolean => FIRST_MONTH.programs.includes(slug);
 

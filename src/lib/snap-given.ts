@@ -205,22 +205,13 @@ export interface Given {
 /** The result of a first month whose amount is withheld. */
 export const FIRST_MONTH = "The first month";
 
-/** Whether a result is an amount for a full month, and more than $0. */
-export const isFullMonth = ({ result, facts }: Given): boolean => /^\$(?!0$)/.test(result) && !/initial (application )?month: yes/.test(facts);
-
-/** The line under an answer: one for each calculation whose facts differ.
- *  Beside a first month without an amount, or once the household has just
- *  applied (`applied`), a full month's amount says that it is one. */
-export function givenLines(given: readonly Given[], applied = false): string {
+/** The line under an answer: one for each calculation whose facts differ. */
+export function givenLines(given: readonly Given[]): string {
   const byFacts = new Map<string, string[]>();
-  const first = applied || given.some(({ result }) => result === FIRST_MONTH);
-  for (const one of given) {
-    const shown = first && isFullMonth(one) ? `${one.result} for a full month` : one.result;
-    byFacts.set(one.facts, [...new Set([...(byFacts.get(one.facts) ?? []), shown])]);
-  }
-  const lines = byFacts.size === 1 && !(first && given.some(isFullMonth))
+  for (const { result, facts } of given) byFacts.set(facts, [...new Set([...(byFacts.get(facts) ?? []), result])]);
+  const lines = byFacts.size === 1
     ? [...byFacts.keys()].map((facts) => `This takes as given: ${facts}.`)
-    : [...byFacts].map(([facts, results]) => `${listed(results.length > 1 ? results.filter((result) => result !== FIRST_MONTH) : results, "and")} takes as given: ${facts}.`);
+    : [...byFacts].map(([facts, results]) => `${listed(results, "and")} takes as given: ${facts}.`);
   return lines.length > 0 ? `${lines.join("\n\n")} If one of these is wrong, tell me.` : "";
 }
 
