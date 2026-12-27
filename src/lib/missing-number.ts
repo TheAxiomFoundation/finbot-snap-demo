@@ -1,9 +1,13 @@
 /**
- * Results that rest on a number which the pinned release doesn't have. It is an
- * input that stands at 0 when nobody states it, so they came out as $0:
+ * Results that rest on a number which the pinned release doesn't have, or has
+ * in a table that the calculation doesn't read. It is an input that nobody
+ * states, and its default makes them wrong:
  *
  * - Cash assistance in Arizona, Connecticut and Delaware, whose rules measure
- *   against the poverty level.
+ *   against the poverty level, and in California, Florida, Indiana and Utah,
+ *   whose payment or income test leaves out a figure of the State.
+ * - Cash assistance in Alaska and Georgia for a family with income: the rules
+ *   take the deductions from earnings as an input.
  * - SNAP's first month in California and New York, when a household may get
  *   only a part: the rules take that share as an input.
  *
@@ -17,7 +21,24 @@ import { formatValue } from "./money";
 import { computeProgram as calculate, type BuildOptions, type Facts, type ShapedOutput, type ShapedResult } from "./request-builder";
 
 const OUTPUTS: Record<string, Record<string, string[]>> = lists;
-const CASH: Record<string, { state: string; numbers: Array<{ input: string; basis: string; when?: string }> }> = {
+interface Missing {
+  input: string;
+  /** What the rules need the number for. */
+  basis?: string;
+  /** Or the whole reason, where "don't have that number" wouldn't be true. */
+  says?: string;
+  /** Only when one of these facts is stated as yes or above 0. */
+  when?: string[];
+}
+const CASH: Record<string, { state: string; office?: string; numbers: Missing[] }> = {
+  "us-ak-tanf": {
+    state: "Alaska",
+    numbers: [{
+      input: "applicable_deductions_and_disregards_from_income_under_7_aac_45_475_to_45_500",
+      says: "Axiom can't calculate cash assistance in Alaska for a family with income yet. Axiom's rules don't have the deductions from wages, so the amount could come out too low.",
+      when: ["total_gross_monthly_income", "total_nonexempt_gross_monthly_income"],
+    }],
+  },
   "us-az-tanf": {
     state: "Arizona",
     numbers: [
@@ -30,10 +51,47 @@ const CASH: Record<string, { state: string; numbers: Array<{ input: string; basi
     numbers: [
       { input: "federal_poverty_level", basis: "The need standard is 55 percent of the poverty level" },
       // The rules read it for such a family only.
-      { input: "payment_standard_for_family", basis: "In subsidized housing, 8 percent of the payment standard counts as income. That calculation needs a figure of its own", when: "family_living_in_subsidized_housing" },
+      { input: "payment_standard_for_family", basis: "In subsidized housing, 8 percent of the payment standard counts as income. That calculation needs a figure of its own", when: ["family_living_in_subsidized_housing"] },
+    ],
+  },
+  "us-ca-tanf": {
+    state: "California",
+    office: "The county's CalWORKs office",
+    numbers: [
+      { input: "cost_of_living_adjustment_to_monthly_aid_payment_under_section_11453_and_paragraph_2", says: "Axiom can't calculate cash assistance in California yet. The calculation leaves out the cost-of-living adjustments to the payment." },
+      { input: "maximum_aid_payment_under_section_11450", says: "Axiom's income test for new applicants leaves out the State's maximum aid payment." },
+      { input: "income_reporting_threshold_under_sections_11265_3_and_11265_47", says: "Axiom's income test for families already on aid leaves out the State's reporting threshold." },
     ],
   },
   "us-de-tanf": { state: "Delaware", numbers: [{ input: "applicable_tanf_standard_of_need", basis: "The need standard is 75 percent of the poverty level" }] },
+  "us-fl-tca": {
+    state: "Florida",
+    numbers: [
+      { input: "applicable_budget_standard", says: "Axiom can't calculate cash assistance in Florida yet. The payment depends on what the family pays for housing, and the calculation leaves that out." },
+      { input: "appropriate_eligibility_standard", says: "Axiom's gross income test for Florida leaves out the State's limit." },
+    ],
+  },
+  "us-ga-tanf": {
+    state: "Georgia",
+    numbers: [{
+      input: "allowable_earned_income_deductions",
+      says: "Axiom can't calculate cash assistance in Georgia for a family with income yet. The calculation leaves out the deduction for earnings, so the amount could come out too low.",
+      when: ["assistance_unit_included_income", "income_deemed_from_non_assistance_unit_members", "assistance_unit_has_employed_individual", "individual_is_employed", "earned_income_from_primary_job", "earned_income_from_additional_jobs"],
+    }],
+  },
+  "us-in-tanf": {
+    state: "Indiana",
+    numbers: [
+      // Taken as unstated too for a size that the table lacks (withoutSize).
+      { input: "participating_members", says: "Axiom can't calculate cash assistance in Indiana yet. Its payment table in Axiom's rules leaves out most family sizes." },
+      { input: "monthly_work_expense_disregard_amount", says: "Axiom's calculation for Indiana leaves out the deduction for work expenses, so an amount for a family with earnings could come out too low.", when: ["non_exempt_gross_earned_income", "gross_income"] },
+      { input: "federal_income_poverty_level", says: "Axiom's income test for Indiana leaves out the State's limit." },
+    ],
+  },
+  "us-ut-tanf": {
+    state: "Utah",
+    numbers: [{ input: "standard_needs_budget_for_household_size", says: "Axiom's income test for Utah leaves out the State's limit, so it can't say yet whether a family with income passes.", when: ["household_gross_countable_income"] }],
+  },
 };
 /** Stated facts that settle cash assistance whatever the missing number is, so
  *  it stays as calculated, unless one of the other groups is stated too. */
@@ -94,23 +152,27 @@ const settled = (slug: string, facts: Facts): boolean => {
 
 function cashGap(slug: string, facts: Facts, outputs: ShapedOutput[]): Gap | null {
   if (!CASH[slug]) return null;
-  const { state, numbers } = CASH[slug];
+  const { state, office = "The State's cash assistance office", numbers } = CASH[slug];
   const open = settled(slug, facts) ? STILL_OPEN[slug] : null;
   const resting = (input: string) =>
     outputs.map((o) => o.name).filter((name) => OUTPUTS[slug][input].includes(name) && (!open || open.outputs.includes(name)));
-  const missing = numbers.filter(({ input, when }) => (amount(facts[input]) ?? 0) <= 0 && (!when || facts[when] === true) && resting(input).length > 0);
+  const above0 = (name: string) => (amount(facts[name]) ?? 0) > 0;
+  const missing = numbers.filter(({ input, when }) => !above0(input) && (!when || when.some((name) => facts[name] === true || above0(name))) && resting(input).length > 0);
   if (missing.length === 0) return null;
   const inputs = missing.map(({ input }) => input);
+  const says = missing.flatMap((number) => number.says ?? []);
   return {
     outputs: [...new Set(inputs.flatMap(resting))],
     inputs,
     // Beside a result that holds, the sentence names no figure: another one may stand on the same card.
     reason: open
       ? `Axiom can't calculate ${open.what} yet, because a number for it is missing in Axiom's rules. ${open.then}`
-      : `Axiom can't calculate cash assistance in ${state} yet. ${missing.map(({ basis }) => basis).join(". ")}, and Axiom's rules don't have ${missing.length > 1 ? "these numbers" : "that number"}. ` +
-        "The State's cash assistance office can say whether a family qualifies and for how much.",
+      : (says.length > 0
+          ? says.join(" ")
+          : `Axiom can't calculate cash assistance in ${state} yet. ${missing.map(({ basis }) => basis).join(". ")}, and Axiom's rules don't have ${missing.length > 1 ? "these numbers" : "that number"}.`) +
+        ` ${office} can say whether a family qualifies and for how much.`,
     hint:
-      `The outputs listed here have no value: No amount above 0 was given for ${inputs.join(" or ")}. Say so in your own words, with the reason from applied.disclosures, ` +
+      `The outputs listed here have no value${says.length > 0 ? "" : `: No amount above 0 was given for ${inputs.join(" or ")}`}. Say so in your own words, with the reason from applied.disclosures, ` +
       (open
         ? "and give no amount for them. The other outputs hold: answer with those. "
         : "and name the State's office. Give no amount and no eligibility verdict for them, also not from the other outputs. ") +
@@ -157,8 +219,18 @@ function withoutAmounts({ unstated_ages, notes }: ShapedResult["applied"], names
   };
 }
 
+/** Indiana's table for a parent with children has the amounts for one and for
+ *  six people. At any other size the engine stops, so the calculation goes on
+ *  without the size, and the amounts are withheld. */
+function withoutSize(options: BuildOptions): BuildOptions {
+  const { participating_members: size, ...facts } = options.facts ?? {};
+  if (options.program.slug !== "us-in-tanf" || facts.assistance_group_has_recipient_parent_children_only === true || [1, 6].includes(amount(size) ?? 1)) return options;
+  return { ...options, facts };
+}
+
 /** The request builder's calculation, for the tools. */
-export async function computeProgram(options: BuildOptions): Promise<ShapedResult> {
+export async function computeProgram(asked: BuildOptions): Promise<ShapedResult> {
+  const options = withoutSize(asked);
   return withholdMissing(options, await calculate(options));
 }
 

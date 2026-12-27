@@ -1,4 +1,16 @@
 {
+  "us-ak-tanf": {
+    "applicable_deductions_and_disregards_from_income_under_7_aac_45_475_to_45_500": [
+      "ak_atap",
+      "ak_atap_countable_income_for_income_eligibility",
+      "ak_atap_eligible",
+      "ak_atap_gross_income_eligible",
+      "atap_income_excess_requires_denial_suspension_or_termination",
+      "atap_income_excess_requires_denial_suspension_or_termination_under_gross_income_rule",
+      "atap_payment_calculation_required_after_income_eligibility",
+      "countable_income_under_7_aac_45_470_b"
+    ]
+  },
   "us-az-tanf": {
     "federal_poverty_level_for_payment_standard_base_year": [
       "az_tanf",
@@ -31,6 +43,22 @@
       "needy_family_criteria_met"
     ]
   },
+  "us-ca-tanf": {
+    "cost_of_living_adjustment_to_monthly_aid_payment_under_section_11453_and_paragraph_2": [
+      "adjusted_monthly_aid_payment_schedule_amount",
+      "calworks_monthly_aid_payment",
+      "monthly_aid_payment",
+      "monthly_aid_payment_cap_including_special_needs"
+    ],
+    "maximum_aid_payment_under_section_11450": [
+      "applicant_family_satisfies_maximum_aid_payment_income_test",
+      "calworks_applicant_income_eligible"
+    ],
+    "income_reporting_threshold_under_sections_11265_3_and_11265_47": [
+      "calworks_recipient_income_eligible",
+      "recipient_family_satisfies_income_reporting_threshold_for_further_aid"
+    ]
+  },
   "us-ct-tanf": {
     "federal_poverty_level": [
       "benefit_after_high_earnings_reduction",
@@ -59,6 +87,72 @@
       "de_tanf",
       "de_tanf_annual_benefit",
       "de_tanf_monthly_benefit"
+    ]
+  },
+  "us-fl-tca": {
+    "applicable_budget_standard": [
+      "fl_tca",
+      "fl_tca_eligible",
+      "fl_tca_net_income_eligible",
+      "tca_assistance_group_eligible_after_budget",
+      "tca_budget_deficit",
+      "tca_budget_has_surplus",
+      "tca_cash_benefit_to_issue"
+    ],
+    "appropriate_eligibility_standard": [
+      "fl_tca_gross_income_eligible",
+      "tca_assistance_group_financially_eligible_under_gross_and_net_tests",
+      "tca_eligibility_standard_formula_satisfied",
+      "tca_initial_eligibility_standard_test_satisfied"
+    ]
+  },
+  "us-ga-tanf": {
+    "allowable_earned_income_deductions": [
+      "cash_assistance_benefit_amount_after_financial_eligibility",
+      "cash_assistance_financial_eligibility_established",
+      "financially_eligible_under_standard_of_need",
+      "ga_tanf_annual_benefit",
+      "ga_tanf_monthly_benefit",
+      "net_countable_income"
+    ]
+  },
+  "us-in-tanf": {
+    "participating_members": [
+      "cash_assistance_maximum_monthly_benefit_for_recipient_parent_children_only_ag",
+      "cash_assistance_maximum_monthly_benefit_for_recipient_parent_or_caretaker_ag",
+      "in_tanf_new_application_monthly_benefit",
+      "in_tanf_ongoing_monthly_benefit",
+      "tanf_benefit_total_grant_amount_for_participating_ag_members",
+      "tanf_new_application_financially_eligible_for_benefit_calculation",
+      "tanf_new_application_monthly_benefit_entitlement",
+      "tanf_ongoing_adjusted_net_income_equals_or_exceeds_adjusted_needs",
+      "tanf_ongoing_monthly_benefit_entitlement"
+    ],
+    "monthly_work_expense_disregard_amount": [
+      "in_tanf_new_application_monthly_benefit",
+      "in_tanf_ongoing_monthly_benefit",
+      "tanf_applicable_earned_income_deductions",
+      "tanf_net_countable_income_for_benefit_calculation",
+      "tanf_new_application_financially_eligible_for_benefit_calculation",
+      "tanf_new_application_monthly_benefit_entitlement",
+      "tanf_ongoing_adjusted_net_income_equals_or_exceeds_adjusted_needs",
+      "tanf_ongoing_countable_income_below_100_percent_fpl",
+      "tanf_ongoing_monthly_benefit_entitlement"
+    ],
+    "federal_income_poverty_level": [
+      "in_tanf_gross_income_eligible",
+      "tanf_gross_income_limit",
+      "tanf_gross_income_test_met"
+    ]
+  },
+  "us-ut-tanf": {
+    "standard_needs_budget_for_household_size": [
+      "financial_assistance_gross_countable_income_eligible",
+      "financial_assistance_gross_countable_income_limit",
+      "ut_fep_eligible",
+      "ut_fep_gross_income_eligible",
+      "ut_fep_work_expense_allowance",
+      "work_expense_allowance_deduction"
     ]
   },
   "us-ca-snap": {

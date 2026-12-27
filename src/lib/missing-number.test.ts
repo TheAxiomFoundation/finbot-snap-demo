@@ -50,11 +50,11 @@ const PARENT = {
 const EARNS_500 = { total_gross_earnings: 500, ct_tfa_countable_income_at_application: 500 };
 const HOUSED = { family_living_in_subsidized_housing: true };
 
-it("names inputs that the rules have and that stand at 0", () => {
+it("names inputs that the rules have, with a default that isn't an answer", () => {
   for (const [slug, inputs] of Object.entries(lists)) {
     const slots = Object.values(getProgram(slug)!.inputs).flat();
     for (const [input, outputs] of Object.entries(inputs)) {
-      expect(slots.find((slot) => slot.name === input)?.default, `${slug} ${input}`).toBe(0);
+      expect(slots.find((slot) => slot.name === input)?.default, `${slug} ${input}`).toBe(input === "participating_members" ? 1 : 0);
       expect(outputs.length, `${slug} ${input}`).toBeGreaterThan(0);
     }
   }
@@ -268,6 +268,108 @@ describe.skipIf(!hasEngine)("on the compiled rules", () => {
     expect(await compute(CT, { family_asets: 100 })).toHaveProperty("suggestions");
     const tanf = await compute("us-ut-tanf", { household_size: 3 });
     expect(tanf).not.toHaveProperty("not_calculated");
+  });
+});
+
+describe.skipIf(!hasEngine)("cash assistance whose calculation leaves out a figure of the State, on the compiled rules", () => {
+  // Indiana's tables start in March 2026.
+  const period = "2026-12";
+  const compute = async (program: string, facts: Facts) => (await run("compute", { program, facts, period })).result;
+  const look = async (program: string, output: string, facts: Facts) => (await run("lookup_value", { program, output, facts, period })).result;
+  const OFFICE = " can say whether a family qualifies and for how much.";
+  const TEST = {
+    ca: "Axiom's income test for new applicants leaves out the State's maximum aid payment. ",
+    onAid: "Axiom's income test for families already on aid leaves out the State's reporting threshold. ",
+    indiana: "Axiom's income test for Indiana leaves out the State's limit. ",
+  };
+  const CALIFORNIA = "Axiom can't calculate cash assistance in California yet. The calculation leaves out the cost-of-living adjustments to the payment. ";
+  const INDIANA = "Axiom can't calculate cash assistance in Indiana yet. Its payment table in Axiom's rules leaves out most family sizes. ";
+  const ALASKA = "Axiom can't calculate cash assistance in Alaska for a family with income yet. Axiom's rules don't have the deductions from wages, so the amount could come out too low. ";
+  const GEORGIA = "Axiom can't calculate cash assistance in Georgia for a family with income yet. The calculation leaves out the deduction for earnings, so the amount could come out too low. ";
+  const UTAH = "Axiom's income test for Utah leaves out the State's limit, so it can't say yet whether a family with income passes. ";
+  // A mother with two children, all of them on aid.
+  const ca = { eligible_needy_person_count_in_same_home: 3, eligible_needy_person_count_in_family: 3 };
+  const fl = { filing_unit_size: 3 };
+  const ga = { assistance_unit_member_count: 3, household_has_minor_or_pregnant_member: true };
+  const ak = { assistance_unit_size: 3, resources_within_limits_under_7_aac_45_280: true };
+  const applicants = { assistance_group_is_tanf_or_refugee_cash_assistance_applicant: true };
+  const ut = {
+    household_size: 3, qualifying_minor_dependent_child_count: 2, application_completion_requirement_met: true,
+    household_satisfies_other_fep_and_r986_100_eligibility_requirements: true, school_age_minor_children_attend_school_or_are_exempt: true,
+  };
+
+  it.each<[string, string, Facts, Record<string, unknown>, string]>([
+    ["California", "us-ca-tanf", ca, { calworks_monthly_aid_payment: 663, calworks_applicant_income_eligible: "not_holds", calworks_recipient_income_eligible: "holds" }, `${CALIFORNIA}${TEST.ca}${TEST.onAid}The county's CalWORKs office`],
+    ["Florida", "us-fl-tca", fl, { fl_tca: 0, fl_tca_eligible: "holds", fl_tca_net_income_eligible: "holds", fl_tca_gross_income_eligible: "holds" },
+      "Axiom can't calculate cash assistance in Florida yet. The payment depends on what the family pays for housing, and the calculation leaves that out. Axiom's gross income test for Florida leaves out the State's limit. The State's cash assistance office"],
+    ["Utah", "us-ut-tanf", { ...ut, household_gross_countable_income: 400 }, { ut_fep_gross_income_eligible: "not_holds", ut_fep_eligible: "not_holds", ut_fep_work_expense_allowance: 0 }, `${UTAH}The State's cash assistance office`],
+    ["Georgia", "us-ga-tanf", { ...ga, assistance_unit_included_income: 400 }, { ga_tanf_annual_benefit: 288 }, `${GEORGIA}The State's cash assistance office`],
+    ["Alaska", "us-ak-tanf", { ...ak, total_gross_monthly_income: 1_500, total_nonexempt_gross_monthly_income: 1_500 }, { ak_atap: 279, ak_atap_eligible: "holds" }, `${ALASKA}The State's cash assistance office`],
+    ["Indiana", "us-in-tanf", { assistance_group_size: 3, gross_income: 0, ...applicants }, { in_tanf_ongoing_monthly_benefit: 248, in_tanf_new_application_monthly_benefit: 248, in_tanf_gross_income_eligible: "holds" }, `${INDIANA}${TEST.indiana}The State's cash assistance office`],
+  ])("%s: gives a mother with two children no value where the calculation goes wrong, and everything else as calculated", async (_state, slug, facts, wrong, why) => {
+    const live = await calculate({ program: getProgram(slug)!, period, facts });
+    expect(values(live.outputs)).toMatchObject(wrong);
+    const result = await compute(slug, facts);
+    expect(values(result.outputs!)).toEqual({ ...values(live.outputs), ...Object.fromEntries(Object.keys(wrong).map((name) => [name, null])) });
+    expect(new Set(result.not_calculated!.outputs)).toEqual(new Set(Object.keys(wrong)));
+    expect(result.applied.disclosures.filter((text) => text.startsWith("Axiom"))).toEqual([why + OFFICE]);
+    expect(result.applied.notes.join("\n")).not.toMatch(/\$0/);
+    expect(result.not_calculated!.hint).not.toContain("No amount above 0");
+    for (const name of Object.keys(wrong)) expect((await look(slug, name, facts)).value, name).toBeNull();
+  }, 60_000);
+
+  it.each<[string, string, Facts, Record<string, unknown>]>([
+    ["California, by the maximum aid that was stated", "us-ca-tanf", { ...ca, maximum_aid_payment_under_section_11450: 1_175, reasonably_anticipated_income: 1_500, family_income: 1_500 }, { calworks_applicant_income_eligible: "not_holds" }],
+    ["Florida, over the asset limit", "us-fl-tca", { ...fl, tca_sfu_total_countable_assets_excluding_tca_deemed_individual_assets: 5_000 }, { fl_tca_resources_eligible: "not_holds" }],
+    ["Florida, with the State's figures", "us-fl-tca", { ...fl, applicable_budget_standard: 303, appropriate_eligibility_standard: 4_109 }, { fl_tca: 303, fl_tca_eligible: "holds", fl_tca_gross_income_eligible: "holds" }],
+    ["Utah, without income", "us-ut-tanf", ut, { ut_fep_payment_standard_amount: 662, ut_fep_gross_income_eligible: "holds", ut_fep_eligible: "holds" }],
+    ["Georgia, without income", "us-ga-tanf", ga, { ga_tanf_annual_benefit: 3_360 }],
+    ["Georgia, with the deduction", "us-ga-tanf", { ...ga, assistance_unit_included_income: 400, allowable_earned_income_deductions: 250 }, { ga_tanf_annual_benefit: 3_288 }],
+    ["Alaska, without income", "us-ak-tanf", ak, { ak_atap_maximum_payment: 923, ak_atap: 924, ak_atap_eligible: "holds" }],
+    ["Indiana, six people", "us-in-tanf", { assistance_group_size: 6, participating_members: 6 }, { in_tanf_ongoing_monthly_benefit: 825, in_tanf_new_application_monthly_benefit: 825 }],
+    ["Indiana, three children with a relative", "us-in-tanf", { assistance_group_size: 3, participating_members: 3, assistance_group_has_recipient_parent_children_only: true }, { in_tanf_ongoing_monthly_benefit: 513 }],
+  ])("%s: keeps what holds", async (_case, slug, facts, holds) => {
+    const result = await compute(slug, facts);
+    expect(values(result.outputs!)).toMatchObject(holds);
+    expect(result.not_calculated?.outputs ?? []).not.toEqual(expect.arrayContaining([expect.stringMatching(new RegExp(`^(${Object.keys(holds).join("|")})$`))]));
+    const live = await calculate({ program: getProgram(slug)!, period, facts });
+    for (const name of Object.keys(holds)) expect(outputOf(result, name), name).toEqual(live.outputs.find((o) => o.name === name));
+  }, 60_000);
+
+  it("counts every way in which income is stated, and no fact that says there is none", async () => {
+    for (const [slug, facts, output, ways] of [
+      ["us-ga-tanf", ga, "ga_tanf_annual_benefit", [
+        { assistance_unit_included_income: "400" }, { income_deemed_from_non_assistance_unit_members: 400 }, { assistance_unit_has_employed_individual: true },
+        { individual_is_employed: true }, { earned_income_from_primary_job: 400 }, { earned_income_from_additional_jobs: 400 },
+      ]],
+      ["us-ak-tanf", ak, "ak_atap", [{ total_gross_monthly_income: 400 }, { total_nonexempt_gross_monthly_income: 400 }]],
+      ["us-ut-tanf", ut, "ut_fep_eligible", [{ household_gross_countable_income: 400 }]],
+      ["us-in-tanf", { assistance_group_size: 6, participating_members: 6 }, "in_tanf_ongoing_monthly_benefit", [{ gross_income: 400 }, { non_exempt_gross_earned_income: 400 }]],
+    ] as Array<[string, Facts, string, Facts[]]>) {
+      for (const way of ways) {
+        expect((await look(slug, output, { ...facts, ...way })).value, JSON.stringify(way)).toBeNull();
+        const none = Object.fromEntries(Object.entries(way).map(([name, value]) => [name, value === true ? false : 0]));
+        expect((await look(slug, output, { ...facts, ...none })).value, JSON.stringify(none)).not.toBeNull();
+      }
+    }
+  }, 60_000);
+
+  it("Indiana: gives the reason for a size that its table lacks, where the engine stops", async () => {
+    for (const size of [2, 3, 5, 7]) {
+      const facts = { assistance_group_size: size, participating_members: size };
+      await expect(calculate({ program: getProgram("us-in-tanf")!, period, facts }), String(size)).rejects.toThrow("has no value for key");
+      const result = await compute("us-in-tanf", facts);
+      expect(result, String(size)).not.toHaveProperty("error");
+      expect(result.outputs!.map((o) => o.value), String(size)).toEqual([null, null, null]);
+      expect(result.applied.disclosures).toContain(`${INDIANA}${TEST.indiana}The State's cash assistance office${OFFICE}`);
+    }
+  }, 60_000);
+
+  it("California: the State's own tables stay to be looked up", async () => {
+    for (const [region, amount] of [[1, 1_175], [2, 1_115]]) {
+      const looked = await look("us-ca-tanf", `calworks_region_${region}_maximum_aid_payment`, { persons_on_aid: 3 });
+      expect([looked.value, looked.not_calculated]).toEqual([amount, undefined]);
+    }
   });
 });
 
