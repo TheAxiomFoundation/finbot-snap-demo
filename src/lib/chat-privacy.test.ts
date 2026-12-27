@@ -302,9 +302,49 @@ describe("the server log", () => {
       const cite = tools.fetch_citation.execute as unknown as (args: object, options: object) => Promise<object>;
       const { result, calls } = await written(() => cite({ legal_id }, { toolCallId: "t", messages: [] }));
       expect(fetch).toHaveBeenCalled();
-      expect(result).toMatchObject({ resolved: false, resolution: "not_found" });
+      expect(result).toMatchObject({ resolved: false, resolution: "unavailable" });
       expect(calls).toEqual([]);
     }
+  });
+
+  it("holds nothing when an answer breaks off in the middle, on the provider's side or the reader's", async () => {
+    const words = ["You ", "earn ", "$1,373 ", "a ", "month."];
+    const broken = new ai.APICallError({
+      message: "Lost: I earn $1,373 a month.", url: "https://example.com", statusCode: 500, isRetryable: false,
+      requestBodyValues: { messages: ["I earn $1,373 a month."] }, responseBody: "I earn $1,373 a month.",
+    });
+    /** One word after the other. After `most` words the connection breaks. */
+    const slowly = (most = Infinity) => {
+      let sent = 0;
+      return new MockLanguageModelV1({
+        doStream: async () => ({
+          stream: new ReadableStream<Part>({
+            async pull(controller) {
+              await new Promise((resolve) => setTimeout(resolve, 5));
+              if (sent >= most) return controller.error(broken);
+              if (sent < words.length) return controller.enqueue({ type: "text-delta", textDelta: words[sent++] });
+              controller.enqueue({ type: "finish", finishReason: "stop", usage: { promptTokens: 1, completionTokens: 1 } });
+              controller.close();
+            },
+          }),
+          rawCall: { rawPrompt: null, rawSettings: {} },
+        }),
+      });
+    };
+    const lost = await post("chat", slowly(2), asking("I earn $1,373 a month."));
+    expect(lost.result.text).toContain('0:"You "');
+    expect(lost.result.text).toContain('3:"AI_APICallError: Lost: I earn $1,373 a month."');
+    expect(lost.calls).toEqual([]);
+    const left = await written(async () => {
+      const response = await loadRoute("chat", slowly())(new Request("http://localhost/api", { method: "POST", body: asking("I earn $1,373 a month.") }));
+      const reader = response.body!.getReader();
+      const first = await reader.read();
+      await reader.cancel();
+      // Longer than the rest of the answer takes.
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      return first.done;
+    });
+    expect(left).toEqual({ result: false, calls: [] });
   });
 
   it("holds nothing when only the check beside a calculation fails, which depends on the household", async () => {

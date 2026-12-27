@@ -92,6 +92,25 @@ describe("the address of a citation", () => {
     expect(requested).toEqual([session, "us-ga/statute/48/48-7-20"]);
   });
 
+  it("says that there is no text only when our site says so, and otherwise that it can't be had now", async () => {
+    const answers: Record<string, () => Response> = {
+      none: () => new Response("{}", { status: 404 }), down: () => new Response("", { status: 503 }), busy: () => new Response("", { status: 429 }),
+      broken: () => new Response("<html>"), away: () => { throw new TypeError("fetch failed"); }, found: () => Response.json({ data: { heading: "Found", body: "Text" } }),
+    };
+    // 7 CFR 273.9 is asked for at its path in the catalog first, then at its own.
+    for (const [first, second, resolution] of [
+      ["none", "none", "not_found"], ["down", "down", "unavailable"], ["busy", "busy", "unavailable"], ["broken", "broken", "unavailable"], ["away", "away", "unavailable"],
+      ["down", "none", "unavailable"], ["none", "away", "unavailable"], ["down", "found", "structural_fallback"], ["found", "down", "rulespec_declared"],
+    ]) {
+      vi.resetModules();
+      const turns = [first, second];
+      vi.stubGlobal("fetch", vi.fn(async () => answers[turns.shift()!]()));
+      const { fetchCitation } = await load();
+      const found = resolution !== "not_found" && resolution !== "unavailable";
+      expect(await fetchCitation("us:regulations/7-cfr/273/9"), `${first}, ${second}`).toMatchObject({ resolution, resolved: found, body_excerpt: found ? "Text" : null });
+    }
+  });
+
   it("is the same as before for every id in the catalog and those above them", async () => {
     // Before, an id went to its declared path, then to its own, whatever they were.
     // 7 USC 2015(f) goes first: 7 CFR 273.4 fetches it too, as the law that amended it, and it stays in the cache.

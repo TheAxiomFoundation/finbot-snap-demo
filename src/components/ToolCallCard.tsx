@@ -449,9 +449,11 @@ function CitationCard({ result }: { result: any }) {
         <div className="tool-foot">
           {result.resolution === "not_fetched"
             ? "No excerpt is available here."
-            : result.resolution === "not_found"
-              ? "The Axiom corpus has no text for this legal id yet."
-              : "The Axiom corpus has this document but no body text."}
+            : result.resolution === "unavailable"
+              ? "The text isn’t available right now."
+              : result.resolution === "not_found"
+                ? "The Axiom corpus has no text for this legal id yet."
+                : "The Axiom corpus has this document but no body text."}
         </div>
       )}
       {result.amended_by && <AmendedProvision amended={result.amended_by} />}

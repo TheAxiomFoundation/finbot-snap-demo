@@ -64,7 +64,7 @@ describe("catalog coverage in tool cards", () => {
     for (const status of Object.values(statuses)) expect(html).toContain(status);
   });
 
-  it("says of a law that wasn't fetched only that no excerpt is available", () => {
+  it("says of a law without its text only what is known", () => {
     const card = (resolution: string) => renderToStaticMarkup(ToolCallCard({
       invocation: {
         state: "result", toolCallId: "law", toolName: "fetch_citation", args: {},
@@ -76,6 +76,16 @@ describe("catalog coverage in tool cards", () => {
     expect(card("not_fetched")).toContain('href="https://example.com/us/statute/7/2011"');
     expect(card("not_fetched")).not.toContain("corpus");
     expect(card("not_found")).toContain("The Axiom corpus has no text for this legal id yet.");
+    expect(card("unavailable")).toContain("The text isn’t available right now.");
+    expect(card("unavailable")).not.toContain("corpus");
+    // The line about the step says the same whatever came of it.
+    const { ActivityTrail } = loadComponent<{ ActivityTrail: (props: { invocations: ToolInvocation[] }) => React.ReactElement }>("ActivityTrail.tsx", { "react/jsx-runtime": jsxRuntime });
+    const step = { toolCallId: "law", toolName: "fetch_citation", args: { legal_id: "us:statutes/7/2011" } };
+    const line = (invocation: ToolInvocation) => renderToStaticMarkup(ActivityTrail({ invocations: [invocation] }));
+    expect(line({ ...step, state: "call" })).toContain("looking up us:statutes/7/2011");
+    for (const resolution of ["not_fetched", "unavailable", "not_found", "structural_fallback"]) {
+      expect(line({ ...step, state: "result", result: { resolution } }), resolution).toContain("looked up us:statutes/7/2011");
+    }
   });
 
   it("shows the failed gate behind a $0 output", () => {
