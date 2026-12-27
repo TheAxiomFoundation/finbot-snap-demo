@@ -6,7 +6,7 @@ import { answerStream, chatTurns, withoutPausedResults } from "@/lib/paused-answ
 import { prefetchSection } from "@/lib/prefetch";
 import { buildSystemPrompt } from "@/lib/prompts";
 import { enforceRateLimit } from "@/lib/rate-limit";
-import { forLog } from "@/lib/server-log";
+import { answering, forLog } from "@/lib/server-log";
 import { createTools } from "@/lib/tools";
 
 export const runtime = "nodejs"; // we need child_process to spawn axiom-rules-engine
@@ -14,7 +14,7 @@ export const runtime = "nodejs"; // we need child_process to spawn axiom-rules-e
 // finish multi-tool turns without being cut off mid-stream.
 export const maxDuration = 300;
 
-export async function POST(req: Request) {
+export const POST = answering("/api/chat", async (req) => {
   const limited = enforceRateLimit(req);
   if (limited) return limited;
   if (!process.env.OPENAI_API_KEY) {
@@ -165,4 +165,4 @@ export async function POST(req: Request) {
       result.mergeIntoDataStream(dataStream);
     },
   });
-}
+});

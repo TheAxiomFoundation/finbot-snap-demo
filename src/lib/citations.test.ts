@@ -48,6 +48,31 @@ const load = () => import("./citations");
 const EARLIER =
   "For periods that end before 2025-07-04, the law then in force was 7 CFR 273.4 as it stood before P.L. 119-21, §10108; this result does not establish which version of the text it returns.";
 
+describe("the address of a citation", () => {
+  it("is fetched for the catalog's ids only, without what follows a question mark", async () => {
+    const requested = stubCorpus({ "us/statute/7/2015/f": STATUTE_2015_F });
+    const { fetchCitation } = await load();
+    expect(await fetchCitation("us:statutes/7/2015/f?rent=2846")).toMatchObject({ legal_id: "us:statutes/7/2015/f", resolved: true });
+    for (const id of ["us:statutes/7/2015/f/rent/2846", "us:statutes/7/2015/f&rent=2846", "us:statutes/99/1", "rent $2846", ""]) {
+      expect(await fetchCitation(id), id).toMatchObject({ resolved: false, resolution: "not_found", body_excerpt: null });
+    }
+    expect(requested).toEqual(["us/statute/7/2015/f"]);
+    const known = allCorpusPaths();
+    await fc.assert(fc.asyncProperty(fc.string(), async (text) => {
+      const id = `us:statutes/${text}`;
+      fc.pre(!known[id.split(/[#?]/)[0]]);
+      await fetchCitation(id);
+    }), { numRuns: 200, seed: 98 });
+    expect(requested).toHaveLength(1);
+  });
+
+  it("has a path in the catalog for every id that a result can cite", () => {
+    const known = allCorpusPaths();
+    const cited = getCatalog().programs.flatMap((program) => program.outputs.flatMap((output) => (output.id ? [output.id.split("#")[0]] : [])));
+    expect(cited.filter((id) => !known[id])).toEqual([]);
+  });
+});
+
 describe("fetchCitation on an amended module", () => {
   it("returns the CFR text with the amended statute it applies, at the declared corpus paths", async () => {
     const requested = stubCorpus({ "us/regulation/7/273/4": REGULATION_273_4, "us/statute/7/2015/f": STATUTE_2015_F });

@@ -12,12 +12,12 @@ import { RAW_SYSTEM } from "@/lib/copy";
 import { finbotModel, REASONING_EFFORT } from "@/lib/model";
 import { chatTurns, pausedComparison } from "@/lib/paused-answer";
 import { enforceRateLimit } from "@/lib/rate-limit";
-import { forLog } from "@/lib/server-log";
+import { answering, forLog } from "@/lib/server-log";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
 
-export async function POST(req: Request) {
+export const POST = answering("/api/raw", async (req) => {
   const limited = enforceRateLimit(req);
   if (limited) return limited;
   if (!process.env.OPENAI_API_KEY) {
@@ -43,4 +43,4 @@ export async function POST(req: Request) {
       { status: 500 }
     );
   }
-}
+});
