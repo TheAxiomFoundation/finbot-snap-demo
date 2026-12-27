@@ -202,10 +202,18 @@ export interface Given {
   facts: string;
 }
 
-/** The line under an answer: one for each calculation whose facts differ. */
+/** The result of a first month whose amount is withheld. */
+export const FIRST_MONTH = "The first month";
+
+/** The line under an answer: one for each calculation whose facts differ. An
+ *  amount beside a first month without one is a full month's, and says so. */
 export function givenLines(given: readonly Given[]): string {
   const byFacts = new Map<string, string[]>();
-  for (const { result, facts } of given) byFacts.set(facts, [...new Set([...(byFacts.get(facts) ?? []), result])]);
+  const first = given.some(({ result }) => result === FIRST_MONTH);
+  for (const { result, facts } of given) {
+    const shown = first && result.startsWith("$") && !/initial (application )?month: yes/.test(facts) ? `${result} for a full month` : result;
+    byFacts.set(facts, [...new Set([...(byFacts.get(facts) ?? []), shown])]);
+  }
   const lines = byFacts.size === 1
     ? [...byFacts.keys()].map((facts) => `This takes as given: ${facts}.`)
     : [...byFacts].map(([facts, results]) => `${listed(results, "and")} takes as given: ${facts}.`);

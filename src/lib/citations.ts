@@ -13,6 +13,11 @@
  *   2. Fall back to the structural rewrite (statutes→statute etc.) for
  *      jurisdictions where it happens to line up.
  *
+ * Only the catalog's own addresses are fetched, and those above them (a section
+ * whose paragraphs are encoded), without a query and however the id is spelled.
+ * Any other was written by the model and can hold a household's facts, and the
+ * address reaches our own site's host. We haven't looked at what it records.
+ *
  * When a statute amended the law the cited text states (amendments.ts), the
  * citation also carries the amended provision's text as `amended_by`.
  */
@@ -24,6 +29,27 @@ const CORPUS_API_BASE =
   process.env.AXIOM_CORPUS_API ?? "https://axiom-foundation.org/api/axiom";
 
 const CORPUS_PATH_BY_FILE = allCorpusPaths();
+const documentUrl = (citationPath: string) => new URL(`${CORPUS_API_BASE}/documents/${encodeURI(citationPath)}`);
+
+/** The document that a request for this path would reach (`.` and `..`
+ *  resolved, the query dropped), without what a spelling may change too: case,
+ *  empty parts. Null when it leads elsewhere. */
+function documentOf(citationPath: string): string | null {
+  try {
+    const [root, { pathname }] = [documentUrl("").pathname, documentUrl(citationPath)];
+    if (!pathname.startsWith(root)) return null;
+    return decodeURI(pathname.slice(root.length)).toLowerCase().split("/").map((part) => part.trim()).filter(Boolean).join("/");
+  } catch {
+    return null; // half a character: no request could be sent for it either
+  }
+}
+const CATALOG_ADDRESSES = new Map(
+  [...new Set(
+    Object.entries(CORPUS_PATH_BY_FILE)
+      .flatMap(([id, declared]) => [declared, structuralCorpusPath(id)])
+      .flatMap((path) => path.split("/").map((_, i, parts) => parts.slice(0, i + 1).join("/")))
+  )].map((path) => [documentOf(path), path])
+);
 
 export interface Citation {
   legal_id: string;
@@ -34,7 +60,7 @@ export interface Citation {
   source_url: string | null;
   /** Whether axiom-corpus actually returned body text. */
   resolved: boolean;
-  resolution: "rulespec_declared" | "structural_fallback" | "not_found";
+  resolution: "rulespec_declared" | "structural_fallback" | "not_found" | "unavailable" | "not_fetched";
   /** The provision as amended, when a statute changed the law this text
    *  states and Axiom's encoded rules apply the amendment. */
   amended_by?: AmendedProvision;
@@ -106,13 +132,14 @@ interface Fetched {
   source_url: string | null;
 }
 
-async function tryFetch(citationPath: string): Promise<Fetched | null> {
+/** Only a 404 says that there is no such document. */
+async function tryFetch(citationPath: string): Promise<Fetched | "not_found" | "unavailable"> {
   try {
     const r = await fetch(
       `${CORPUS_API_BASE}/documents/${encodeURI(citationPath)}`,
       { next: { revalidate: 86_400 } }
     );
-    if (!r.ok) return null;
+    if (!r.ok) return r.status === 404 ? "not_found" : "unavailable";
     const json = (await r.json()) as {
       rule?: { heading?: string; body?: string; source_url?: string };
       data?: { heading?: string; body?: string; source_url?: string };
@@ -128,7 +155,7 @@ async function tryFetch(citationPath: string): Promise<Fetched | null> {
       source_url: checkedSourceUrl(citationPath, typeof doc?.source_url === "string" ? doc.source_url : null),
     };
   } catch {
-    return null;
+    return "unavailable";
   }
 }
 
@@ -193,22 +220,24 @@ async function amendedProvision(amendment: StatutoryAmendment, citedBody: string
 
 async function doFetch(base: string): Promise<Citation> {
   const declared = CORPUS_PATH_BY_FILE[base];
+  const structural = CATALOG_ADDRESSES.get(documentOf(structuralCorpusPath(base)));
+  if (!structural) return citationFrom(base, structuralCorpusPath(base), "not_fetched", null);
   let citation: Citation;
   let body: string | null;
 
   // 1) Authoritative path from the source rulespec, if any.
-  const fromDeclared = declared ? await tryFetch(declared) : null;
-  if (declared && fromDeclared) {
+  const fromDeclared = declared ? await tryFetch(declared) : "not_found";
+  if (declared && typeof fromDeclared === "object") {
     citation = citationFrom(base, declared, "rulespec_declared", fromDeclared);
     body = fromDeclared.body;
   } else {
     // 2) Structural fallback (works for statutes/regulations).
-    const structural = structuralCorpusPath(base);
     const fromStructural = await tryFetch(structural);
-    citation = fromStructural
-      ? citationFrom(base, structural, "structural_fallback", fromStructural)
-      : citationFrom(base, declared ?? structural, "not_found", null);
-    body = fromStructural?.body ?? null;
+    const found = typeof fromStructural === "object" ? fromStructural : null;
+    citation = found
+      ? citationFrom(base, structural, "structural_fallback", found)
+      : citationFrom(base, declared ?? structural, [fromDeclared, fromStructural].includes("unavailable") ? "unavailable" : "not_found", null);
+    body = found?.body ?? null;
   }
 
   const amendment = amendmentForModule(base);

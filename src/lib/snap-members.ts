@@ -38,9 +38,16 @@ export function memberRules(program: CatalogProgram): CatalogOutput[] {
   return program.outputs.filter((o) => o.entity === program.member_entity && gates.has(o.name) && Object.hasOwn(MEMBER_RULES, o.name));
 }
 
+/** Somebody counts in another SNAP household too, which only residents of such a
+ *  shelter may (7 CFR 273.3). */
+const COUNTED_TWICE = "household_contains_individual_participating_in_more_than_one_household_or_project_area";
+const IN_SHELTER = "resident_of_battered_women_and_children_shelter_and_prior_abusive_household_member";
+
 /** Facts that say by themselves that somebody in the household can't get SNAP.
  *  The four rules don't read them; most of Colorado's reach no result at all. */
 export const BARRED_MEMBER_FACTS: ReadonlySet<string> = new Set([
+  // All three
+  COUNTED_TWICE,
   // New York
   "household_member_ineligible_to_participate_in_snap",
   "household_member_disqualified_for_intentional_program_violation",
@@ -237,7 +244,7 @@ export async function memberRefusal(options: BuildOptions): Promise<MemberRefusa
     };
   }
   const barred = everyone.some((own) =>
-    Object.entries(own).some(([name, value]) => BARRED_MEMBER_FACTS.has(name) && (value === true || (typeof value === "number" && value > 0)))
+    Object.entries(own).some(([name, value]) => BARRED_MEMBER_FACTS.has(name) && !(name === COUNTED_TWICE && own[IN_SHELTER] === true) && (value === true || (typeof value === "number" && value > 0)))
   );
   if (!barred && (await everybodyPasses(options, size)) === true) return null;
   if (size === null) {
