@@ -1,12 +1,12 @@
 import { NoSuchToolError, createDataStreamResponse, generateObject, jsonSchema, streamText, type CoreMessage } from "ai";
 
+import { answering } from "@/lib/answering";
 import { checkGrounding } from "@/lib/grounding";
 import { FINBOT_MODEL_NAME, finbotModel, REASONING_EFFORT } from "@/lib/model";
 import { answerStream, chatTurns, withoutPausedResults } from "@/lib/paused-answer";
 import { prefetchSection } from "@/lib/prefetch";
 import { buildSystemPrompt } from "@/lib/prompts";
 import { enforceRateLimit } from "@/lib/rate-limit";
-import { answering, logFailure } from "@/lib/server-log";
 import { createTools } from "@/lib/tools";
 
 export const runtime = "nodejs"; // we need child_process to spawn axiom-rules-engine
@@ -115,9 +115,9 @@ export const POST = answering(async (req) => {
             return null;
           }
         },
-        onError() {
-          logFailure("answer");
-        },
+        // The stream carries the error to the page. Without this the SDK would
+        // print it, with the whole request.
+        onError() {},
         // Phase 0 runtime claim verifier — the eval harness's `grounded`
         // predicate (every dollar figure traces to a tool result or the
         // user's own prompt), ported to run on every real response instead

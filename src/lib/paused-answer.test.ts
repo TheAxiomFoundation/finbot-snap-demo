@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { mockRun, passing } from "../../scripts/mock-engine";
 import { answers } from "../../scripts/snap-scenarios";
+import * as answeringRoutes from "./answering";
 import * as copy from "./copy";
 import { runCompiled } from "./engine";
 import * as grounding from "./grounding";
@@ -16,7 +17,6 @@ import { answerStream, chatTurns, pausedComparison, withoutPausedResults, type T
 import { PAUSED_PROGRAMS, pausedReply } from "./paused-programs";
 import * as prefetch from "./prefetch";
 import * as prompts from "./prompts";
-import * as serverLog from "./server-log";
 import { MEMBER_CANNOT_GET_SNAP } from "./snap-members";
 import { CITY_QUESTION, SNAP_QUESTION, STATE_QUESTION, type ChatTurn } from "./snap-household";
 import { UNDETERMINED } from "./snap-undetermined";
@@ -232,7 +232,7 @@ describe("the routes", () => {
     const modules: Record<string, unknown> = {
       ai, "@/lib/copy": copy, "@/lib/grounding": grounding, "@/lib/paused-answer": pausedAnswers,
       "@/lib/prefetch": prefetch, "@/lib/prompts": prompts, "@/lib/tools": { createTools },
-      "@/lib/rate-limit": { enforceRateLimit: () => null }, "@/lib/server-log": serverLog,
+      "@/lib/rate-limit": { enforceRateLimit: () => null }, "@/lib/answering": answeringRoutes,
       "@/lib/model": { FINBOT_MODEL_NAME: "offline-test", REASONING_EFFORT: "low", finbotModel: () => model },
     };
     const exports = {} as { POST: (request: Request) => Promise<Response> };

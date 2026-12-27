@@ -2165,8 +2165,7 @@ async function lookupMemberChecks(
       if (attempt.every((g) => unanswered(checked, g).length === 0)) return settle(...run);
       partial ??= run;
     } catch {
-      // Left out, and without a line in the log: which check fails, and how
-      // often, says something about the household.
+      // Left out, as if this run hadn't been made.
     }
   }
   return partial ? settle(...partial) : settle(shaped, []);
