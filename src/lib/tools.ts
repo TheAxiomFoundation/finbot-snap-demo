@@ -41,7 +41,7 @@ import {
 } from "./request-builder";
 import { FIRST_MONTH, resultOf, takenAsGiven, type Given } from "./snap-given";
 import { ageContradiction, questionBefore, SNAP_TABLE_VALUES, type ChatTurn, type HouseholdQuestion } from "./snap-household";
-import { memberRefusal, memberRules, type MemberRefusal } from "./snap-members";
+import { householdSize, memberRefusal, memberRules, type MemberRefusal } from "./snap-members";
 import { undeterminedSnap } from "./snap-undetermined";
 import { shownProgram, withheldFor, withheldReply, withoutWithheld } from "./withheld-results";
 
@@ -109,7 +109,9 @@ function programOr404(slug: string, output?: string): CatalogProgram | PausedPro
 /** The question to put before this SNAP result, or null. A wrong input name
  *  comes before it: buildRequest throws the error that names it. */
 function beforeSnap(options: BuildOptions, tableValue: boolean, chat?: readonly ChatTurn[]): HouseholdQuestion | null {
-  const question = (chat && questionBefore(options.program, chat, tableValue)) ?? (tableValue ? null : ageContradiction(options.program, options));
+  // A rule about one person (citizenship, say) needs no number.
+  const personal = memberRules(options.program).some((rule) => rule.name === options.outputsOverride?.[0]);
+  const question = (chat && questionBefore(options.program, chat, tableValue, !tableValue && !personal && householdSize(options) === null)) ?? (tableValue ? null : ageContradiction(options.program, options));
   if (question) buildRequest(options);
   return question;
 }
