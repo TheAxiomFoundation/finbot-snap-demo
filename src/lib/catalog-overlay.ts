@@ -115,9 +115,10 @@ export const CATALOG_OVERLAY: Record<string, ProgramOverlay> = {
     notes: ["Axiom doesn't apply the wage limit on Social Security tax yet ($184,500 from each employer in 2026). Count wages only up to that limit, or the amount comes out too high."],
   },
   "us-fiit": {
-    // Manifest order puts breakdown components after the headline figure and
-    // the `_tax`-suffix heuristic would land on alternative_minimum_tax.
-    primary_output: "income_tax_before_refundable_credits",
+    // The tax by the brackets. The outputs after it hold a credit or the
+    // alternative minimum tax, which the chatbot doesn't give yet
+    // (withheld-results.ts).
+    primary_output: "regular_tax_before_credits",
     default_overrides: {
       // §24(h) (TCJA as amended by OBBBA — $2,200/child, $400k/$200k
       // thresholds) applies to every 2026 return; the encoding models its

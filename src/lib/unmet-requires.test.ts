@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { getProgram } from "./catalog";
 import type { ExecutionResponse, OutputValue } from "./engine";
@@ -13,6 +13,10 @@ import {
 } from "./request-builder";
 import { tools } from "./tools";
 import { engineAvailable, memberCheck, numericOutput } from "../../scripts/snap-scenarios";
+
+// The tools don't give the credits for now (withheld-results.ts). This file
+// tests how they calculate and explain them without that list.
+vi.mock("./withheld-results.json", () => ({ default: {} }));
 
 // 26 USC 24(h)(7): a child counts for the $2,200 credit only with the
 // child's SSN and the taxpayer's (or spouse's) SSN on the return. us-fiit

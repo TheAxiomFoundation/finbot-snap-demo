@@ -33,7 +33,7 @@ const QUESTION = `${SNAP_QUESTION} ${STATE_QUESTION}`;
 const FIRST_MONTH_SENTENCE = "Axiom can't calculate the part of the first month yet. Your State's SNAP office can tell you what you get for the first month.";
 const chat = (...texts: string[]): ChatTurn[] => texts.map((text, i) => ({ role: i % 2 ? "assistant" : "user", text }));
 const outcome = (program: string, result: object, toolName = "compute"): ToolOutcome => ({ toolName, args: { program }, result });
-const TAX = outcome("us-fiit", { outputs: [{ name: "income_tax_before_refundable_credits", value: 3360 }] });
+const TAX = outcome("us-oasdi-wage-tax", { outputs: [{ name: "oasdi_wage_tax", value: 3360 }] });
 
 /** The text an answer shows, from the parts of its steps. */
 async function shown(parts: object[], texts: string[], history: ToolOutcome[] = []): Promise<string> {
@@ -68,7 +68,7 @@ describe("an answer in which a paused State's SNAP was refused", () => {
   });
 
   it("keeps another program's lines, and another State's SNAP result", async () => {
-    const tax = result("us-fiit", TAX.result as object);
+    const tax = result("us-oasdi-wage-tax", TAX.result as object);
     const words = "**Estimated tax: $280/month** ($3,360 a year).\n\nYour SNAP doesn't count as income.";
     expect(await shown([...tax, ...refused, text(words), ...END], ["My tax, and SNAP in Georgia?"])).toBe(`${GEORGIA}\n\n${words}`);
     const both = [...refused, ...result("us-ny-snap", { taken_as_given: { result: "$571", facts: "A" } }), text("**SNAP in New York: $571/month.**"), ...END];
@@ -81,7 +81,7 @@ describe("an answer in which a paused State's SNAP was refused", () => {
       "**Yes, you likely qualify: your SNAP benefits don't count as income for TANF.**",
       "**Estimated SNAP: $485/month.**",
     ]) {
-      for (const question of ["I'm in Georgia on SNAP. What's my child tax credit?", ASKED, "Hello"]) expect(await shown([text(answer), ...END], [question])).toBe(answer);
+      for (const question of ["I'm in Georgia on SNAP. What's my federal income tax?", ASKED, "Hello"]) expect(await shown([text(answer), ...END], [question])).toBe(answer);
     }
   });
 });
@@ -226,7 +226,7 @@ describe("the line under a SNAP amount", () => {
     // Cut off after the last tool call.
     expect(await shown([text("I'll look."), ...base, { type: "finish" }], [NY])).toBe(`I'll look.\n\n${LINE}`);
     // No result, no line.
-    expect(await shown([...result("us-fiit", { outputs: [] }), text("**Tax: $789.**"), ...END], ["My tax in New York?"])).toBe("**Tax: $789.**");
+    expect(await shown([...result("us-oasdi-wage-tax", { outputs: [] }), text("**Tax: $789.**"), ...END], ["My tax in New York?"])).toBe("**Tax: $789.**");
   });
 
   it("a refusal beside a result: only a paused State's, a member's and the question are shown", async () => {
@@ -279,7 +279,7 @@ describe("the history of an open chat", () => {
 
   it("the same in the AI SDK's own message format, without orphaned tool results", () => {
     const call = { type: "tool-call", toolCallId: "a", toolName: "compute", args: { program: "us-ga-snap" } };
-    const kept = { type: "tool-call", toolCallId: "b", toolName: "compute", args: { program: "us-fiit" } };
+    const kept = { type: "tool-call", toolCallId: "b", toolName: "compute", args: { program: "us-oasdi-wage-tax" } };
     const { messages } = withoutPausedResults([
       { role: "user", content: ASKED },
       { role: "assistant", content: [call] },
@@ -363,7 +363,7 @@ describe("the history of an open chat", () => {
   it("keeps everything else as it was", () => {
     const open = [
       user("How much tax in Georgia?"),
-      turn("**Estimated tax: $280/month.**", "compute", { program: "us-fiit" }, TAX.result as object),
+      turn("**Estimated tax: $280/month.**", "compute", { program: "us-oasdi-wage-tax" }, TAX.result as object),
       user("And on $40,000?"),
       { role: "assistant", content: "Your tax is $2,650." },
     ];
@@ -453,7 +453,7 @@ describe("the routes", () => {
     expect(await answer([madeUp, say("You don't qualify: $0.")], question, QUESTION, "None, no.")).toBe(UNDETERMINED["us-co-snap"]);
     vi.mocked(runCompiled).mockImplementation(mockRun());
     // Beside another program's result, before the answer about that.
-    const both = [...callTool("lookup_value", { program: "us-fiit", output: "income_tax_before_refundable_credits" }), ...madeUp];
+    const both = [...callTool("lookup_value", { program: "us-oasdi-wage-tax", output: "oasdi_wage_tax" }), ...madeUp];
     expect(await answer([both, say("**Tax: $559.**")], "SNAP in Colorado, and my tax?")).toBe(`${QUESTION}\n\n**Tax: $559.**`);
   });
 
@@ -581,7 +581,7 @@ describe("the routes", () => {
 
   it("answer about another program, and give the reply beside it", async () => {
     const text = "Your federal tax is a separate matter.";
-    const steps = [[...callTool("compute", { program: "us-fiit" }), ...callTool("lookup_value", { program: "us-ga-snap", output: "snap_benefit" })], say(text)];
+    const steps = [[...callTool("compute", { program: "us-oasdi-wage-tax" }), ...callTool("lookup_value", { program: "us-ga-snap", output: "snap_benefit" })], say(text)];
     expect(await answer(steps, "My tax, and SNAP in Georgia?")).toBe(`${GEORGIA}\n\n${text}`);
   });
 

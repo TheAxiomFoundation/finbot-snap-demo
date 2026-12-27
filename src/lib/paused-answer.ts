@@ -7,11 +7,17 @@
  * - Under every SNAP result it prints what the calculation took as given
  *   (snap-given.ts). When a tool withheld the first month, it says before that
  *   that the part can't be calculated yet, and whom to ask.
+ * - Under every federal tax result it prints that no credit is in it
+ *   (withheld-results.ts).
+ * - An answer in which a tool refused a credit or the alternative minimum tax
+ *   ends with its reply. Where nothing was calculated beside it, a line that
+ *   names one and holds a dollar amount is taken out.
  * - In an answer in which a tool refused a paused State's SNAP, a line with a
  *   SNAP word and a dollar amount is taken out. No other answer's text is
  *   changed.
- * - Earlier SNAP results for a paused State, and earlier cash amounts, leave the
- *   history of an open chat before the model reads it (withoutPausedResults).
+ * - Earlier SNAP results for a paused State, earlier cash amounts and earlier
+ *   credits leave the history of an open chat before the model reads it
+ *   (withoutPausedResults).
  *
  * It reads words, not meaning: a SNAP amount the model writes from memory,
  * without a tool, still goes out.
@@ -24,6 +30,7 @@ import { isPaused, isSnapSlug, PAUSED_PROGRAMS, pausedReply, pausedSnapOf, pause
 import { givenLines, type Given } from "./snap-given";
 import { SNAP_TABLE_VALUES, type ChatTurn } from "./snap-household";
 import { STATE_NAMES } from "./state-names";
+import { creditsLine, REASONS, withoutWithheldResult } from "./withheld-results";
 
 const SNAP = /\b(snap|food[- ]?stamps?|food (assistance|benefits?)|nutrition assistance|calfresh|ebt)\b/i;
 /** Cash assistance in an earlier answer, by the names of the States' programs. */
@@ -48,6 +55,12 @@ function refusedIn({ result }: ToolOutcome): string[] {
   return [{ kind, program }, ...skipped].flatMap((r) =>
     r.kind === "program_paused" && typeof r.program === "string" && isPaused(r.program) ? [r.program] : []
   );
+}
+
+/** The reasons (REASONS) for which a tool withheld a result in this call. */
+function withheldIn({ result }: ToolOutcome): string[] {
+  const { kind, reason, extra_outputs_errors } = fields(result);
+  return [{ kind, reason }, ...list(extra_outputs_errors)].flatMap((refused) => (refused.kind === "result_withheld" ? [String(refused.reason)] : []));
 }
 
 /** The program a call calculated a result for, or null. */
@@ -123,6 +136,39 @@ function withoutCash<M extends ChatMessage>(messages: readonly M[]): readonly M[
   });
 }
 
+/** An open chat's messages without the results that no tool gives any more. In a
+ *  turn that had one, the assistant's lines that name a credit are gone; in the
+ *  chat's other turns, those that also hold an amount. The rest stays. */
+function withoutWithheld<M extends ChatMessage>(messages: readonly M[]): readonly M[] {
+  const named = new Map(messages.flatMap(partsOf).filter((part) => part.type === "tool-call").map((part) => [part.toolCallId, part] as const));
+  // A turn runs to the visitor's next message, over all messages in between.
+  let turn = 0;
+  const turns = messages.map((message) => (message.role === "user" ? ++turn : turn));
+  const held = new Set<number>();
+  const cut = messages.map((message, i) => {
+    const call = (one: Record<string, unknown>) => {
+      const { toolName, args } = named.get(one.toolCallId) ?? one;
+      const program = one.result === undefined ? null : calculatedFor({ toolName: String(toolName), args, result: one.result });
+      const result = program ? withoutWithheldResult(program, one.result) : one.result;
+      if (result === one.result) return one;
+      held.add(turns[i]);
+      return { ...one, result };
+    };
+    return withParts(message, (part) =>
+      part.type === "tool-invocation" ? { ...part, toolInvocation: call(fields(part.toolInvocation)) } : part.type === "tool-result" ? call(part) : part, call);
+  });
+  if (held.size === 0) return messages;
+  return cut.map((message, i) => {
+    if (message.role !== "assistant") return message;
+    const text = (words: string) => {
+      const kept = words.split("\n").filter((line) => !(REASONS.credits.words.test(line) && (held.has(turns[i]) || DOLLARS.test(line)))).join("\n");
+      return kept.trim() || !words.trim() ? kept : REASONS.credits.answer;
+    };
+    const rest = withParts(message, (part) => (part.type === "text" && typeof part.text === "string" ? { ...part, text: text(part.text) } : part));
+    return typeof rest.content === "string" ? { ...rest, content: text(rest.content) } : rest;
+  });
+}
+
 /** The message with each of its parts, and of the calls beside them, changed. */
 function withParts<M extends ChatMessage>(message: M, part: (one: Record<string, unknown>) => object, call = (one: Record<string, unknown>): object => one): M {
   const { content, parts, toolInvocations } = message;
@@ -140,7 +186,7 @@ function withParts<M extends ChatMessage>(message: M, part: (one: Record<string,
  *  so the refusal there wouldn't stop it. Later turns that state an amount
  *  without a calculation of their own repeat it, and go too. */
 export function withoutPausedResults<M extends ChatMessage>(open: readonly M[]): { messages: M[]; outcomes: ToolOutcome[] } {
-  const messages = withoutCash(open);
+  const messages = withoutWithheld(withoutCash(open));
   const results = new Map(
     messages.filter((m) => m.role === "tool").flatMap(partsOf).map((part) => [part.toolCallId, part.result] as const)
   );
@@ -180,6 +226,12 @@ export function withoutPausedResults<M extends ChatMessage>(open: readonly M[]):
 
 // -- The running answer ------------------------------------------------------
 
+/** Whether a text holds these words already, with or without their links. */
+function holds(text: string, words: string): boolean {
+  const [all, one] = [text, words].map((value) => value.replaceAll("\u2019", "'").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1"));
+  return all.includes(one) || Object.values(REASONS).some(({ answer, reply }) => answer === words && all.includes(reply));
+}
+
 /** What the tools return in place of a SNAP result for the other States
  *  (snap-household.ts, snap-members.ts, snap-undetermined.ts). */
 const SNAP_REFUSALS = new Set([
@@ -202,6 +254,7 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
     /** Programs with a SNAP result in this chat, and in this answer. */
     const calculated = new Set(history.flatMap((outcome) => snapResultFor(outcome) ?? []));
     const given: Given[] = [];
+    const refused = new Set<string>();
     /** On SNAP's first month: a tool withheld it in this answer, a result for it
      *  was calculated, and so was one for a full month. */
     const month = { withheld: false, first: false, full: false };
@@ -210,6 +263,7 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
     const note = (outcome: ToolOutcome) => {
       outcomes.push(outcome);
       for (const slug of refusedIn(outcome)) paused.add(slug);
+      for (const reason of withheldIn(outcome)) refused.add(reason);
       const { kind, program, error, taken_as_given, not_calculated, name, value, outputs } = fields(outcome.result);
       if (kind === MEMBER_REFUSAL) barred.add(String(error));
       if (SNAP_REFUSALS.has(String(kind))) refusals.set(String(program), String(error));
@@ -226,6 +280,9 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
         else if (result.startsWith("$") && result !== "$0") month.full = true;
       }
     };
+    /** The results whose reply ends the answer: a tool refused one in it. The line
+     *  under a federal tax says it for all of them. */
+    const withheld = () => (creditsLine(outcomes) ? [] : Object.keys(REASONS).filter((reason) => refused.has(reason)));
     /** The refusals to show. Once the chat has a result for a program, only a
      *  paused State's, a member's and the question are; the model reads the
      *  others. */
@@ -247,6 +304,9 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
         const written = Object.keys(PAUSED_PROGRAMS).filter((slug) => !isSnapSlug(slug)).map(pausedReply).filter((reply) => text.includes(reply) && !sent.includes(reply));
         text = written.join("\n\n");
       }
+      if (withheld().length > 0 && !outcomes.some(calculatedFor)) {
+        text = text.split("\n").filter((line) => !(DOLLARS.test(line) && Object.values(REASONS).some(({ words }) => words.test(line)))).join("\n");
+      }
       for (const reply of new Set(replies)) {
         if (sent.includes(reply)) text = text.replace(reply, "");
         else if (atEnd && !text.includes(reply)) text = [reply, text].filter((t) => t.trim()).join("\n\n");
@@ -257,6 +317,8 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
         if (sentences.length > 0) text = `${text.trimEnd()}\n\n${sentences.join(" ")}`;
       }
       if (atEnd && given.length > 0 && (sent + text).trim()) text = `${text.trimEnd()}\n\n${givenLines(given)}`;
+      const ends = atEnd ? [(sent + text).trim() && creditsLine(outcomes), ...withheld().map((reason) => REASONS[reason].answer)] : [];
+      for (const words of ends) if (words && !holds(sent + text, words)) text = `${text.trimEnd()}\n\n${words}`.trimStart();
       if (text.trim() === "") return "";
       if (sent && !/\s$/.test(sent) && !/^\s/.test(text)) text = `\n\n${text}`;
       sent += text;
@@ -265,7 +327,7 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
     return new TransformStream<TextStreamPart<TOOLS>, TextStreamPart<TOOLS>>({
       transform(part, controller) {
         if (part.type === "text-delta") {
-          if ((aboutSnap && given.length === 0) || paused.size > 0 || refusals.size > 0 || barred.size > 0) held += part.textDelta;
+          if ((aboutSnap && given.length === 0) || paused.size > 0 || refusals.size > 0 || barred.size > 0 || withheld().length > 0) held += part.textDelta;
           else {
             sent += part.textDelta;
             controller.enqueue(part);
@@ -275,7 +337,10 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
         if (part.type === "tool-result") note(part as unknown as ToolOutcome);
         if (part.type === "step-finish" || part.type === "finish" || part.type === "error") {
           const last = part.type === "finish" || (part.type === "step-finish" && part.finishReason !== "tool-calls");
-          const text = release(last);
+          // What names a withheld result waits for the end, so that no reply and no
+          // break comes between two pieces of it.
+          const between = part.type === "step-finish" && !last;
+          const text = between && withheld().length > 0 ? "" : release(last);
           if (text) controller.enqueue({ type: "text-delta", textDelta: text });
           if (last) given.length = 0;
         }

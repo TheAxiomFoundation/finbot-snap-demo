@@ -10,11 +10,11 @@ export const BBCE_STARTERS: readonly string[] = [
   "I'm a single mom in Fresno, California with two kids (8 and 5). I make $3,400 a month before taxes, pay $1,500 rent, and pay about $120 a month for utilities, including heat. We have no savings, and nobody is disabled. Can we get CalFresh, and how much would we get each month?",
 ];
 
-/** Pre-written starter prompts: one federal tax question and one SNAP
- *  eligibility question, each short and phrased the way a real person asks.
- *  A third asked for Utah's TANF maximum until every State's cash assistance
- *  was paused (paused-programs.ts). Chosen by eval/preset-compare.ts plus direct
- *  OpenAI API runs (2026-10-16 to 2026-10-19) against the app's model,
+/** Pre-written starter prompts, short and phrased the way a real person asks:
+ *  one SNAP eligibility question. Two more asked for Utah's TANF maximum and
+ *  for the EITC, until every State's cash assistance (paused-programs.ts) and
+ *  the federal credits (withheld-results.ts) were paused. Chosen by
+ *  eval/preset-compare.ts plus direct OpenAI API runs (2026-10-16 to 2026-10-19) against the app's model,
  *  gpt-6-luna at its default settings, on program-artifacts-16a667719019,
  *  with every value checked against an outside source, not just the engine:
  *  - EITC: plain model answers "about $3,650" from the 2025 schedule or
@@ -59,6 +59,5 @@ export const BBCE_STARTERS: readonly string[] = [
  *  With web search on, the plain model gets the TANF lookups right; both
  *  compare-mode sides run without it. */
 export const STARTERS: readonly string[] = [
-  "Single dad, kids 8 and 5 with SSNs, $40,000 in wages in 2026. What's my EITC?",
   "I'm 30, not disabled, and a refugee without a green card yet. I live alone in Colorado with no income or savings. Can I get SNAP?",
 ];

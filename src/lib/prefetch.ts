@@ -37,8 +37,8 @@ const FAMILIES: Array<{ test: RegExp; tokens: string[] }> = [
   {
     test: /\bincome tax\b/i,
     tokens: [
-      "income tax", "child tax credit", "ctc",
-      "earned income tax credit", "eitc", "tax credit", "tax refund", "tax liability",
+      // Not the credits: the chatbot doesn't give them (withheld-results.ts).
+      "income tax", "tax refund", "tax liability",
     ],
   },
   {
