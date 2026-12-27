@@ -15,11 +15,15 @@ function clip(s: string, max = 48): string {
   return oneLine.length > max ? oneLine.slice(0, max) + "…" : oneLine;
 }
 
-/** Whether a calculation gave an error, or no value for its headline. */
-function withoutResult(inv: ToolInvocation): boolean {
-  if (inv.state !== "result" || typeof inv.result !== "object" || inv.result === null) return false;
-  const { outputs, primary_output } = inv.result as { outputs?: Array<{ name: string; value: unknown }>; primary_output?: string };
-  return "error" in inv.result || outputs?.find((output) => output.name === primary_output)?.value === null;
+/** What a finished calculation gave: an error or nothing, a result without its
+ *  headline amount, or the headline too. */
+function computed(inv: ToolInvocation, program: string): string {
+  const { outputs = [], primary_output, error } = (inv.state === "result" && inv.result ? inv.result : {}) as {
+    outputs?: Array<{ name: string; value: unknown }>; primary_output?: string; error?: unknown;
+  };
+  const headline = outputs.find((output) => output.name === primary_output);
+  if (error === undefined && headline?.value !== null) return `computed ${program} in the rules engine`;
+  return outputs.some((output) => output.value !== null) ? `computed ${program}, amount not available` : `no result for ${program}`;
 }
 
 /** Both wordings for a step, derived from its args — the running/done split is
@@ -52,7 +56,7 @@ function stepPhrases(inv: ToolInvocation): { running: string; done: string } {
     case "compute":
       return {
         running: `running ${program ?? "the program"} in the rules engine`,
-        done: withoutResult(inv) ? `no result for ${program ?? "the program"}` : `computed ${program ?? "the program"} in the rules engine`,
+        done: computed(inv, program ?? "the program"),
       };
     case "lookup_value": {
       const output = typeof args.output === "string" ? clip(args.output) : "a value";

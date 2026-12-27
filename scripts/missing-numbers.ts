@@ -10,7 +10,7 @@
  * inputs. A list that comes out empty means that the rules no longer read the
  * input: delete it there and in src/lib/missing-number.ts.
  */
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 const ROOT = path.resolve(import.meta.dirname ?? __dirname, "..");
@@ -40,8 +40,10 @@ export function restingOn(rules: Rule[], input: string): string[] {
   return [...resting].sort();
 }
 
-export const compiledRules = (slug: string): Rule[] =>
-  JSON.parse(readFileSync(path.join(ARTIFACTS, `${slug}.compiled.json`), "utf8")).program.derived;
+const compiledFile = (slug: string) => path.join(ARTIFACTS, `${slug}.compiled.json`);
+export const compiledRules = (slug: string): Rule[] => JSON.parse(readFileSync(compiledFile(slug), "utf8")).program.derived;
+/** Whether the hosted engine is in use and the compiled rules aren't here. */
+export const hostedOnly = (slugs: string[]) => Boolean(process.env.AXIOM_ENGINE_URL) && !slugs.every((slug) => existsSync(compiledFile(slug)));
 
 if (process.argv[1]?.endsWith("missing-numbers.ts")) {
   const lists = JSON.parse(readFileSync(LISTS, "utf8")) as Record<string, Record<string, string[]>>;

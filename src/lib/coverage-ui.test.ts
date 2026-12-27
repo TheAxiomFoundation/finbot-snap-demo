@@ -195,13 +195,16 @@ describe("catalog coverage in tool cards", () => {
 describe("the activity trail", () => {
   const { ActivityTrail } = loadComponent<{ ActivityTrail: (props: { invocations: ToolInvocation[] }) => React.ReactElement }>("ActivityTrail.tsx", { "react/jsx-runtime": jsxRuntime });
 
-  it("says \"computed\" only for a calculation that gave its headline", () => {
+  it("says of a calculation whether it gave its headline, other results or none", () => {
     const call = { toolCallId: "a", toolName: "compute", args: { program: "us-ct-tanf" } };
     const trail = (invocation: ToolInvocation) => renderToStaticMarkup(ActivityTrail({ invocations: [invocation] }));
-    const result = (value: number | null) => ({ primary_output: "ct_tfa", outputs: [{ name: "ct_tfa", value }, { name: "ct_tfa_resources_eligible", value: "holds" }] });
+    const result = (value: number | null, other: string | null = "holds") => ({ primary_output: "ct_tfa", outputs: [{ name: "ct_tfa", value }, { name: "ct_tfa_resources_eligible", value: other }] });
     expect(trail({ ...call, state: "call" })).toContain("running us-ct-tanf in the rules engine");
     expect(trail({ ...call, state: "result", result: result(0) })).toContain("computed us-ct-tanf in the rules engine");
-    for (const without of [result(null), { error: "calculation failed", hint: "" }]) {
+    const part = trail({ ...call, state: "result", result: result(null) });
+    expect(part).toContain("computed us-ct-tanf, amount not available");
+    expect(part).not.toContain("no result");
+    for (const without of [result(null, null), { error: "calculation failed", hint: "" }]) {
       const text = trail({ ...call, state: "result", result: without });
       expect(text).toContain("no result for us-ct-tanf");
       expect(text).not.toContain("computed");

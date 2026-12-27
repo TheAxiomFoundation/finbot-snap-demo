@@ -35,9 +35,42 @@ const CASH: Record<string, { state: string; numbers: Array<{ input: string; basi
   },
   "us-de-tanf": { state: "Delaware", numbers: [{ input: "applicable_tanf_standard_of_need", basis: "The need standard is 75 percent of the poverty level" }] },
 };
-/** Without a child or a pregnant member Delaware's benefit is $0 whatever the
- *  standard is. The grant before that test, de_tanf, isn't. */
-const CHILD = "household_has_minor_or_pregnant_member";
+/** Stated facts that settle the result whatever the missing number is, so it
+ *  stays as calculated. */
+const SETTLED: Record<string, Array<{ input: string; value: boolean; unless?: string[] }>> = {
+  "us-az-tanf": [
+    {
+      input: "all_members_of_caretaker_relative_family_registered_to_case", value: false,
+      // The State doesn't run the test that asks for the registration here.
+      unless: ["kinship_foster_care_child_only_case", "tribal_tanf_budgetary_unit_for_which_ca_needy_family_test_is_not_conducted"],
+    },
+  ],
+  "us-de-tanf": [{ input: "household_has_minor_or_pregnant_member", value: false }],
+  // The first month comes to nothing. A share under $10 says so too.
+  "us-ca-snap": [
+    { input: "zero_benefit_level_due_to_proration", value: true },
+    { input: "household_not_entitled_to_benefits_in_initial_month_under_section_63_503_324", value: true },
+    { input: "household_entitled_to_benefits_for_initial_month", value: false },
+    { input: "household_denied_for_month_of_application_due_to_ineligibility", value: true },
+    { input: "household_ineligible_for_month_of_application_due_to_reported_estimated_or_anticipated_changes", value: true },
+  ],
+};
+/** What such a fact doesn't settle for cash assistance, and what is said then. */
+const STILL_OPEN: Record<string, { outputs: string[]; what: string; then: string }> = {
+  "us-az-tanf": {
+    outputs: [
+      "az_tanf_monthly_unrounded_payment", "az_tanf_payment_standard", "ca_annual_payment_standard", "ca_needy_family_income_limit",
+      "ca_payment_standard_net_unrounded_payment", "ca_payment_standard_test_met", "ca_payment_under_minimum_issuance_amount",
+    ],
+    what: "Arizona's payment standard or income limit",
+    then: "A family that isn't all registered to the case doesn't qualify either way.",
+  },
+  "us-de-tanf": {
+    outputs: ["de_tanf"],
+    what: "Delaware's grant before the test for a child or a pregnant member",
+    then: "Without a child or a pregnant member the benefit is $0 all the same.",
+  },
+};
 const FIRST_MONTH = {
   programs: ["us-ca-snap", "us-ny-snap"],
   flag: "household_initial_month",
@@ -57,35 +90,55 @@ interface Gap { outputs: string[]; inputs: string[]; reason: string; hint: strin
 const amount = (value: unknown): number | null =>
   (typeof value === "number" || (typeof value === "string" && value.trim() !== "")) && Number.isFinite(Number(value)) ? Number(value) : null;
 
+const settling = (slug: string, facts: Facts): string[] =>
+  (SETTLED[slug] ?? [])
+    .filter(({ input, value, unless = [] }) => facts[input] === value && !unless.some((name) => facts[name] === true))
+    .map(({ input }) => input);
+
 function cashGap(slug: string, facts: Facts, outputs: ShapedOutput[]): Gap | null {
   if (!CASH[slug]) return null;
   const { state, numbers } = CASH[slug];
+  const open = settling(slug, facts).length > 0 ? STILL_OPEN[slug] : null;
   const resting = (input: string) =>
-    outputs.map((o) => o.name).filter((name) => OUTPUTS[slug][input].includes(name) && (facts[CHILD] !== false || name === "de_tanf"));
+    outputs.map((o) => o.name).filter((name) => OUTPUTS[slug][input].includes(name) && (!open || open.outputs.includes(name)));
   const missing = numbers.filter(({ input, when }) => (amount(facts[input]) ?? 0) <= 0 && (!when || facts[when] === true) && resting(input).length > 0);
   if (missing.length === 0) return null;
   const inputs = missing.map(({ input }) => input);
-  // Here only the grant before that test has no value, and the benefit is settled.
-  const [what, then] = facts[CHILD] === false
-    ? [`${state}'s grant before the test for a child or a pregnant member`, "Without a child or a pregnant member the benefit is $0 all the same."]
-    : [`cash assistance in ${state}`, "The State's cash assistance office can say whether a family qualifies and for how much."];
+  const { what, then } = open ?? {
+    what: `cash assistance in ${state}`,
+    then: "The State's cash assistance office can say whether a family qualifies and for how much.",
+  };
   return {
     outputs: [...new Set(inputs.flatMap(resting))],
     inputs,
     reason:
       `Axiom can't calculate ${what} yet. ${missing.map(({ basis }) => basis).join(". ")}, and Axiom's rules don't have ${missing.length > 1 ? "these numbers" : "that number"}. ${then}`,
     hint:
-      `The outputs listed here have no value: No amount above 0 was given for ${inputs.join(" or ")}. Say so in your own words, with the reason from applied.disclosures, and name the State's office. ` +
-      `Give no amount and no eligibility verdict for them, also not from the other outputs, and send ${inputs.join(" or ")} only with a figure that the user stated.`,
+      `The outputs listed here have no value: No amount above 0 was given for ${inputs.join(" or ")}. Say so in your own words, with the reason from applied.disclosures, ` +
+      (open
+        ? "and give no amount for them. The other outputs hold: answer with those. "
+        : "and name the State's office. Give no amount and no eligibility verdict for them, also not from the other outputs. ") +
+      `Send ${inputs.join(" or ")} only with a figure that the user stated.`,
   };
 }
 
-/** California's rules have three more inputs that can say that the first month
- *  comes to nothing: a share under $10, which isn't issued, and two by a yes. */
-const NOTHING = ["zero_benefit_level_due_to_proration", "household_not_entitled_to_benefits_in_initial_month_under_section_63_503_324"];
-function statedNothing(facts: Facts): boolean {
-  const share = amount(facts.determined_prorated_allotment);
-  return (share !== null && share >= 0 && share < 10) || NOTHING.some((input) => facts[input] === true);
+/** The stated facts that say that California's first month comes to nothing. */
+function statedNothing(slug: string, facts: Facts): string[] {
+  const share = slug === "us-ca-snap" ? amount(facts.determined_prorated_allotment) : null;
+  return [...settling(slug, facts), ...(share !== null && share >= 0 && share < 10 ? ["determined_prorated_allotment"] : [])];
+}
+const shareStated = (facts: Facts) => (amount(facts[FIRST_MONTH.share]) ?? -1) >= 0;
+
+/** The request builder warns that these facts reach no result, and suggests
+ *  the flag of the first month instead. They keep the $0, so there's no warning
+ *  once the flag is set, and before that it says to keep them. */
+function firstMonthNotes(slug: string, facts: Facts, notes: string[]): string[] {
+  const { programs, flag } = FIRST_MONTH;
+  const names = programs.includes(slug) ? statedNothing(slug, facts) : [];
+  if (names.length === 0) return notes;
+  const warns = (note: string) => names.some((name) => note.startsWith(`WARNING: fact "${name}"`));
+  if (facts[flag] === true) return shareStated(facts) ? notes : notes.filter((note) => !warns(note));
+  return notes.map((note) => (warns(note) ? `${note} If the question is about the first month, keep this fact and set ${flag} true beside it.` : note));
 }
 
 /** The $0 of a household that the engine found eligible, for a first month whose
@@ -93,7 +146,7 @@ function statedNothing(facts: Facts): boolean {
 function firstMonthGap(slug: string, facts: Facts, { outputs, provenance }: ShapedResult): Gap | null {
   const { programs, flag, share, issued } = FIRST_MONTH;
   if (!programs.includes(slug) || facts[flag] !== true) return null;
-  if ((amount(facts[share]) ?? -1) >= 0 || statedNothing(facts)) return null;
+  if (shareStated(facts) || statedNothing(slug, facts).length > 0) return null;
   // A lookup has no snap_eligible: there the engine's trace says it.
   const eligible = outputs.find((o) => o.name === "snap_eligible");
   if (eligible ? eligible.value !== "holds" : !provenance.snap_benefit?.rule_path.some((id) => id.endsWith(`#${issued}`))) return null;
@@ -109,12 +162,30 @@ function firstMonthGap(slug: string, facts: Facts, { outputs, provenance }: Shap
   };
 }
 
+/** The results by age, for an age that nobody stated: the ages that are eligible
+ *  have no amount either. The note beside them names it once. */
+function withoutAmounts({ unstated_ages, notes }: ShapedResult["applied"], names: string[]) {
+  if (!unstated_ages) return { notes };
+  return {
+    unstated_ages: unstated_ages.map((entry) => ({
+      ...entry,
+      results: entry.results.map(({ ages, outputs }) => ({
+        ages,
+        outputs: outputs.snap_eligible === "not_holds" ? outputs : Object.fromEntries(Object.entries(outputs).map(([name, value]) => [name, names.includes(name) ? null : value])),
+      })),
+    })),
+    notes: notes.map((note) => names.reduce((text, name) => text.replace(`: don't present ${name} 0 as their amount.`, "."), note)),
+  };
+}
+
 /** The request builder's calculation, for the tools. */
 export async function computeProgram(options: BuildOptions): Promise<ShapedResult> {
   return withholdMissing(options, await calculate(options));
 }
 
-export function withholdMissing({ program, facts = {} }: BuildOptions, result: ShapedResult): ShapedResult {
+export function withholdMissing({ program, facts = {} }: BuildOptions, calculated: ShapedResult): ShapedResult {
+  const notes = firstMonthNotes(program.slug, facts, calculated.applied.notes);
+  const result = notes === calculated.applied.notes ? calculated : { ...calculated, applied: { ...calculated.applied, notes } };
   const gap = cashGap(program.slug, facts, result.outputs) ?? firstMonthGap(program.slug, facts, result);
   const old = program.slug === OLD_TABLE.program && result.outputs.find((o) => o.name === OLD_TABLE.output)?.value;
   const disclosures = [
@@ -134,7 +205,10 @@ export function withholdMissing({ program, facts = {} }: BuildOptions, result: S
       return { name, label, value: null, unit, semantics, entity, published_output, acknowledged_incomplete, legal_id };
     }),
     // The request builder's warning on a $0 headline states the value.
-    applied: { ...applied, notes: applied.notes.filter((note) => !gap.outputs.some((name) => note.startsWith(`WARNING: ${name} is $0`))) },
+    applied: {
+      ...applied,
+      ...withoutAmounts({ ...applied, notes: applied.notes.filter((note) => !gap.outputs.some((name) => note.startsWith(`WARNING: ${name} is $0`))) }, gap.outputs),
+    },
     provenance: Object.fromEntries(Object.entries(result.provenance).filter(([name]) => !gap.outputs.includes(name))),
     not_calculated: { outputs: gap.outputs, missing_inputs: gap.inputs, hint: gap.hint },
   };
