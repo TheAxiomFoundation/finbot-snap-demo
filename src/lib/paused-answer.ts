@@ -45,7 +45,7 @@ const DOLLARS = /\$\s?\d|\b\d[\d,.]*\s?(dollars|usd|bucks)\b/i;
 /** What California's rules here leave out: the limited and the telephone utility
  *  allowance (MPP 63-502.363(d) and (e)). */
 const SMALLER_ALLOWANCE =
-  "This doesn't count California's smaller allowance for households that pay for other utilities, such as water, sewer, trash or a phone, but not for heating or cooling. If you pay for any of these, ask your county CalFresh office whether it changes your result.";
+  "This doesn't count California's smaller allowance for some households that pay for other utilities, such as water, sewer, trash or a phone, but not for heating or cooling. If you pay for any of these, ask your county CalFresh office whether it changes your result.";
 /** The looked-up results it belongs to: those that heating costs change, and the allowances. */
 const WITH_UTILITIES = new Set([
   "snap_benefit", "snap_monthly_allotment", "snap_regular_month_allotment", "snap_allotment_before_minimum", "snap_calculated_monthly_allotment_before_minimums",
@@ -276,6 +276,7 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
      *  was calculated, and so was one for a full month. */
     const month = { withheld: false, first: false, full: false };
     let [wrote, smallerAllowance] = [false, false];
+    let closing: TextStreamPart<TOOLS> | undefined;
     let held = "";
     let sent = "";
     const note = (outcome: ToolOutcome) => {
@@ -363,15 +364,19 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
           const between = part.type === "step-finish" && !last;
           const text = between && withheld().length > 0 ? "" : release(last);
           if (text) controller.enqueue({ type: "text-delta", textDelta: text });
-          // Text of its own: what stands before it isn't touched.
-          if (last && wrote && smallerAllowance) controller.enqueue({ type: "text-delta", textDelta: `\n\n${SMALLER_ALLOWANCE}` });
-          if (last) [given.length, smallerAllowance] = [0, false];
+          if (last) given.length = 0;
         }
-        controller.enqueue(part);
+        // With the sentence to come, the closing event waits for the last text.
+        if (part.type === "finish" && wrote && smallerAllowance) closing = part;
+        else controller.enqueue(part);
       },
       flush(controller) {
         const text = release(true);
         if (text) controller.enqueue({ type: "text-delta", textDelta: text });
+        if (!closing) return;
+        // Text of its own: what stands before it isn't touched.
+        if (sent.trim()) controller.enqueue({ type: "text-delta", textDelta: `\n\n${SMALLER_ALLOWANCE}` });
+        controller.enqueue(closing);
       },
     });
   };

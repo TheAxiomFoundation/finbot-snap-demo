@@ -38,7 +38,7 @@ const outcome = (program: string, result: object, toolName = "compute"): ToolOut
 const TAX = outcome("us-oasdi-wage-tax", { outputs: [{ name: "oasdi_wage_tax", value: 3360 }] });
 
 const SMALLER_ALLOWANCE =
-  "This doesn't count California's smaller allowance for households that pay for other utilities, such as water, sewer, trash or a phone, but not for heating or cooling. If you pay for any of these, ask your county CalFresh office whether it changes your result.";
+  "This doesn't count California's smaller allowance for some households that pay for other utilities, such as water, sewer, trash or a phone, but not for heating or cooling. If you pay for any of these, ask your county CalFresh office whether it changes your result.";
 
 /** The text an answer shows, from the parts of its steps. */
 async function shown(parts: object[], texts: string[], history: ToolOutcome[] = []): Promise<string> {
@@ -139,6 +139,35 @@ describe("an answer with a SNAP result for California", () => {
     for (const parts of [without, [...without, ...credit], [...without, ...cash]]) expect(count(await shown([...parts, text(" "), ...END], ["CalFresh, cash aid and my tax credit?"]))).toBe(0);
   });
 
+  it("comes after every other text of the answer, before the closing event, and never alone", async () => {
+    const california = (more: object = {}) => [{}, { [HEATING]: true }].map((facts_applied) => result("us-ca-snap", { outputs: [], applied: { facts_applied }, taken_as_given: { result: "$298", facts: "A" }, ...more }));
+    const [cold, heated] = california();
+    /** A sentence of the app's cut in two by a call, at every place. */
+    const cut = async (words: string, parts: (first: object, second: object) => [object[], object[]]) => {
+      for (let at = 1; at < words.length; at += 1) {
+        const [without, counted] = parts(text(words.slice(0, at)), text(words.slice(at)));
+        const before = await shown([...counted, ...END], ["CalFresh, and my tax?"]);
+        expect(await shown([...without, ...END], ["CalFresh, and my tax?"]), `${at} ${words}`).toBe(`${before}\n\n${SMALLER_ALLOWANCE}`);
+      }
+    };
+    for (const [reason, { reply, answer }] of Object.entries(REASONS)) {
+      const refused = result("us-fiit", { error: reply, kind: "result_withheld", reason });
+      for (const words of new Set([reply, answer])) await cut(words, (a, b) => [[...cold, a, ...refused, b], [...heated, a, ...refused, b]]);
+    }
+    const [first, firstHeated] = california({ not_calculated: { outputs: ["snap_benefit"] }, taken_as_given: undefined });
+    await cut(FIRST_MONTH_SENTENCE, (a, b) => [[a, ...first, b], [a, ...firstHeated, b]]);
+
+    const stream = answerStream(chat("CalFresh?"), [])({ tools: {}, stopStream() {} } as never) as unknown as TransformStream<object, { type: string }>;
+    const reader = convertArrayToReadableStream<object>([...cold, text("**Done.**"), ...END]).pipeThrough(stream).getReader();
+    const types: string[] = [];
+    for (let next = await reader.read(); !next.done; next = await reader.read()) types.push(next.value.type);
+    expect(types.slice(-3)).toEqual(["step-finish", "text-delta", "finish"]);
+
+    // A refusal took the assistant's only words away, and the last step says nothing.
+    const contradiction = result("us-ca-snap", { error: "The person is 67.", kind: "age_contradicts_answer", program: "us-ca-snap" });
+    expect(await shown([text("Let me check."), ...contradiction, ...cold, ...END], ["CalFresh?"])).toBe(await shown([text("Let me check."), ...contradiction, ...heated, ...END], ["CalFresh?"]));
+  });
+
   it("leaves an amount in two pieces, and the replies on withheld results, as they were", async () => {
     const zero = result("us-ca-snap", { name: "snap_standard_utility_allowance_state_option", value: 0, applied: { facts_applied: {} } }, "lookup_value");
     expect(await shown([text("Your utility allowance is"), ...zero, text(" 0. Ask your county for details."), ...END], ["What's my utility allowance?"]))
@@ -147,6 +176,9 @@ describe("an answer with a SNAP result for California", () => {
       const refused = result("us-fiit", { error: reply, kind: "result_withheld", reason });
       const asked = `You asked: "${answer.replaceAll(".", "?")}"`;
       expect(await shown([...refused, text(asked), ...END], ["And that?"]), reason).toBe(`${asked}\n\n${answer}`);
+      // Beside a result for California the sentence comes after the reply.
+      const cold = result("us-ca-snap", { outputs: [], applied: { facts_applied: {} } });
+      expect(await shown([...cold, ...refused, text(asked), ...END], ["And that?"]), reason).toBe(`${asked}\n\n${answer}\n\n${SMALLER_ALLOWANCE}`);
     }
   });
 
@@ -631,7 +663,7 @@ describe("the routes", () => {
       expect(results.full).not.toHaveProperty("not_calculated");
       // Nothing comes from the app but its sentences and the line that it always writes.
       const cash = await both([call("first", "lookup_value", { program, output: "snap_benefit", facts: { ...facts, ...flag } }), say("**Tax: $559.**")], question);
-      expect(cash.text.replace(`${FIRST_MONTH_SENTENCE}\n\n`, "").replace(`\n\n${SMALLER_ALLOWANCE}`, "")).toMatch(/^\*\*Tax: \$559\.\*\*\n\nThis takes as given: [^\n]* If one of these is wrong, tell me\.$/);
+      expect(cash.text.split("\n\n"), program).toEqual(["**Tax: $559.**", expect.stringMatching(/^This takes as given: [^\n]* If one of these is wrong, tell me\.$/), ...smaller]);
       expect((await both([call("a", "compute", { program, facts: { ...facts, ...flag } }), say("")], `First-month SNAP in ${state}?`)).results.a).toMatchObject({ kind: "household_facts_missing" });
     }
     // New York: a member who can't get SNAP, and a call that leaves the member out.
