@@ -7,6 +7,8 @@
  * - Under every SNAP result it prints what the calculation took as given
  *   (snap-given.ts). When a tool withheld the first month, it says before that
  *   that the part can't be calculated yet, and whom to ask.
+ * - An answer with a SNAP result for California that counted no heating or
+ *   cooling ends with the sentence on the State's smaller allowance.
  * - Under every federal tax result it prints that no credit is in it
  *   (withheld-results.ts).
  * - An answer in which a tool refused a credit or the alternative minimum tax
@@ -39,6 +41,14 @@ const CASH_NAMES = /\b(tanf|calworks|cash (assistance|aid)|temporary family assi
 const FIRST_MONTH_RESULT = /(initial_month|first_month|prorated).*(allotment|benefit_level)/;
 const FIRST_MONTH_FACT = /initial (application )?month: yes/;
 const DOLLARS = /\$\s?\d|\b\d[\d,.]*\s?(dollars|usd|bucks)\b/i;
+
+/** What California's rules here leave out: the limited and the telephone utility
+ *  allowance (MPP 63-502.363(d) and (e)). */
+const SMALLER_ALLOWANCE =
+  "This doesn't count California's smaller allowance for households that pay for other utilities, such as water, sewer, trash or a phone, but not for heating or cooling. If you pay for any of these, ask your county CalFresh office whether it changes your result.";
+/** The looked-up results it belongs to, by name; and how a result says that it counted no heating or cooling. */
+const ON_INCOME = /benefit|allotment|income|shelter|utility|^snap_eligible$/;
+const NO_HEATING = "no heating or cooling paid separately";
 
 /** One tool call with its result, from the history or the running answer. */
 export interface ToolOutcome {
@@ -258,6 +268,7 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
     /** On SNAP's first month: a tool withheld it in this answer, a result for it
      *  was calculated, and so was one for a full month. */
     const month = { withheld: false, first: false, full: false };
+    let smallerAllowance = false;
     let held = "";
     let sent = "";
     const note = (outcome: ToolOutcome) => {
@@ -276,6 +287,7 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
         if (not_calculated) month.withheld = true;
         if ([{ name, value }, ...list(outputs)].some((o) => FIRST_MONTH_RESULT.test(String(o.name)) && typeof o.value === "number")) month.first = true;
         const { result = "", facts = "" } = (taken_as_given ?? {}) as Partial<Given>;
+        if (slug === "us-ca-snap" && facts.includes(NO_HEATING) && (name === undefined || ON_INCOME.test(String(name)))) smallerAllowance = true;
         if (result.startsWith("$") && FIRST_MONTH_FACT.test(facts)) month.first = true;
         else if (result.startsWith("$") && result !== "$0") month.full = true;
       }
@@ -317,7 +329,7 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
         if (sentences.length > 0) text = `${text.trimEnd()}\n\n${sentences.join(" ")}`;
       }
       if (atEnd && given.length > 0 && (sent + text).trim()) text = `${text.trimEnd()}\n\n${givenLines(given)}`;
-      const ends = atEnd ? [(sent + text).trim() && creditsLine(outcomes), ...withheld().map((reason) => REASONS[reason].answer)] : [];
+      const ends = atEnd ? [(sent + text).trim() && creditsLine(outcomes), ...withheld().map((reason) => REASONS[reason].answer), (sent + text).trim() && smallerAllowance && SMALLER_ALLOWANCE] : [];
       for (const words of ends) if (words && !holds(sent + text, words)) text = `${text.trimEnd()}\n\n${words}`.trimStart();
       if (text.trim() === "") return "";
       if (sent && !/\s$/.test(sent) && !/^\s/.test(text)) text = `\n\n${text}`;
