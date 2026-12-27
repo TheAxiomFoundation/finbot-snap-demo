@@ -108,7 +108,12 @@ export class UnknownOutputError extends Error {
   }
 }
 
-export const ASSISTANT_UNSETTABLE_INPUTS: Record<string, Record<string, { state: string; reason?: string }>> = {
+/** Asked for the first month, the rules gave $0 in California and New York and
+ *  a full month's amount in Colorado to a household that qualifies. */
+const FIRST_MONTH = "can't calculate the first month yet: that month counts only from the day of the application, so its amount is smaller than a full month's";
+
+/** `allowed` is the one value that asks for nothing the rules can't do. */
+export const ASSISTANT_UNSETTABLE_INPUTS: Record<string, Record<string, { state: string; reason?: string; allowed?: boolean }>> = {
   "us-ma-snap": { snap_household_is_categorically_eligible: { state: "Massachusetts" } },
   "us-al-snap": { household_is_categorically_eligible: { state: "Alabama" } },
   "us-tn-snap": { household_is_categorically_eligible: { state: "Tennessee" } },
@@ -118,7 +123,9 @@ export const ASSISTANT_UNSETTABLE_INPUTS: Record<string, Record<string, { state:
       state: "California",
       reason: "takes categorical eligibility as an unchecked input (it would apply at any income)",
     },
+    household_initial_month: { state: "California", reason: FIRST_MONTH, allowed: false },
   },
+  "us-ny-snap": { household_initial_month: { state: "New York", reason: FIRST_MONTH, allowed: false } },
   "us-ga-snap": {
     member_authorized_to_receive_tanf_community_outreach_services: {
       state: "Georgia",
@@ -138,6 +145,8 @@ export const ASSISTANT_UNSETTABLE_INPUTS: Record<string, Record<string, { state:
       state: "Colorado",
       reason: "does not yet apply categorical eligibility exclusions",
     },
+    initial_application_month: { state: "Colorado", reason: FIRST_MONTH, allowed: false },
+    application_date: { state: "Colorado", reason: FIRST_MONTH },
   },
 };
 
@@ -661,11 +670,12 @@ export function buildRequest(options: BuildOptions): BuiltRequest {
 
   // These are free eligibility judgments, not household observations. Reject
   // both values and both fact paths so a retry cannot turn a denial into an
-  // over-award or silently override an assumed-eligibility calculation.
+  // over-award or silently override an assumed-eligibility calculation. The
+  // first month is refused only where a fact asks for it.
   const validateSettable = (supplied: Facts, path: string) => {
     for (const name of Object.keys(supplied)) {
       const blocked = ASSISTANT_UNSETTABLE_INPUTS[program.slug]?.[name];
-      if (blocked) throw new NotSettableInputError(name, `${path}.${name}`, blocked.state, blocked.reason);
+      if (blocked && supplied[name] !== blocked.allowed) throw new NotSettableInputError(name, `${path}.${name}`, blocked.state, blocked.reason);
     }
   };
   validateSettable(options.facts ?? {}, "facts");
