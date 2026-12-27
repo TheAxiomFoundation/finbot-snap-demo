@@ -214,7 +214,8 @@ describe("compact session notice", () => {
     expect(html).toContain("Google Analytics measures page views, scrolling");
     expect(html).toContain("chat errors masked");
     expect(html).toContain("console recording is disabled");
-    expect(html).toContain("may appear in server error logs");
+    // True only as long as no log line holds either (chat-privacy.test.ts).
+    expect(html).toContain("the facts used in a calculation go to Axiom’s engine on Modal. Our server logs record errors, times and program names, not your messages or facts about your household.");
     expect(html).toContain(PIN_AS_OF_LINE);
   });
 });
