@@ -200,13 +200,17 @@ def web():
         except (OSError, RuntimeError) as err:
             raise HTTPException(status_code=500, detail=f"artifact verification failed: {err}")
 
-        proc = subprocess.run(
-            [BIN, "run-compiled", "--artifact", artifact_path],
-            input=json.dumps(engine_request),
-            text=True,
-            capture_output=True,
-            timeout=30,
-        )
+        try:
+            proc = subprocess.run(
+                [BIN, "run-compiled", "--artifact", artifact_path],
+                input=json.dumps(engine_request),
+                text=True,
+                capture_output=True,
+                timeout=30,
+            )
+        except subprocess.TimeoutExpired:
+            # Uncaught, the error can reach the log with the command, which names the program.
+            raise HTTPException(status_code=504, detail="the calculation took longer than 30 seconds") from None
         if proc.returncode != 0:
             raise HTTPException(
                 status_code=500,
