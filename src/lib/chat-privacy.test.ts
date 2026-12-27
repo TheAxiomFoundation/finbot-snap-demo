@@ -161,7 +161,7 @@ describe("conversation privacy", () => {
         method: "POST", body: JSON.stringify({ messages: [{ role: "user", content: "I earn $1,373 a month." }] }),
       }));
       await response.text();
-      expect(printed(Object.values(serverConsole).flatMap((method) => method.mock.calls))).not.toMatch(/1,?373|16,?476|earn/);
+      expect(printed(Object.values(serverConsole).flatMap((method) => method.mock.calls))).not.toMatch(/1,?373|98,?765|earn/);
       return serverConsole;
     };
     const failing = new MockLanguageModelV1({ doStream: async () => { throw failure; }, doGenerate: async () => { throw failure; } });
@@ -170,7 +170,7 @@ describe("conversation privacy", () => {
     const answered = new MockLanguageModelV1({
       doStream: async () => ({
         stream: convertArrayToReadableStream([
-          { type: "text-delta", textDelta: "That is $16,476 a year." },
+          { type: "text-delta", textDelta: "That is about $98,765." },
           { type: "finish", finishReason: "stop", usage: { promptTokens: 1, completionTokens: 1 } },
         ]),
         rawCall: { rawPrompt: null, rawSettings: {} },
