@@ -5,8 +5,8 @@
  * California's and New York's rules take that month's share as an input, 0
  * when nobody states it, so with the flag alone a household that qualifies got
  * $0. Colorado's benefit doesn't read the day. The tools then calculate a full
- * month and say so. Every other output is looked up as asked: Colorado has the
- * prorated allotment itself, from the date of the application.
+ * month and say so. Every other output is looked up as asked, Colorado's own
+ * prorated allotment included.
  */
 import type { BuildOptions, Facts, ShapedResult } from "./request-builder";
 
@@ -16,7 +16,7 @@ const FIRST_MONTH: Record<string, { flag: string; share?: string; date?: string 
   "us-ny-snap": SHARE,
   "us-co-snap": { flag: "initial_application_month", date: "application_date" },
 };
-const FULL_MONTH = "This is the amount for a full month. In the first month it may be less, depending on the day of the application";
+const FULL_MONTH = "This is the amount for a full month. In the first month it may be less, depending on the day of the application; Axiom can't calculate that part yet.";
 
 /** The calculation to run when a SNAP benefit is asked for the first month
  *  without its share: the full month's, and the sentence that goes with it. */
@@ -28,7 +28,7 @@ export function fullMonth(asked: BuildOptions): { options: BuildOptions; note?: 
   const without = (given: Facts = {}): Facts => Object.fromEntries(Object.entries(given).filter(([name]) => name !== first.flag && name !== first.date));
   return {
     options: { ...asked, facts: without(facts), members: members?.map((member) => ({ ...member, facts: without(member.facts) })) },
-    note: `${FULL_MONTH}${first.share ? "; Axiom can't calculate that part yet" : ""}.`,
+    note: FULL_MONTH,
   };
 }
 

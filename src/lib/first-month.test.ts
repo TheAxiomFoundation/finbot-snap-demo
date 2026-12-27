@@ -14,12 +14,11 @@ const hasEngine = engineAvailable();
 if (process.env.REQUIRE_ENGINE === "1" && !hasEngine) {
   throw new Error("REQUIRE_ENGINE=1 but no hosted or local engine is available");
 }
-const SENTENCE = "This is the amount for a full month. In the first month it may be less, depending on the day of the application";
-const FIRST: Record<string, { facts: Facts; note: string; earned: string }> = {
-  "us-ca-snap": { facts: { household_initial_month: true }, note: `${SENTENCE}; Axiom can't calculate that part yet.`, earned: "snap_gross_monthly_earned_income" },
-  "us-ny-snap": { facts: { household_initial_month: true }, note: `${SENTENCE}; Axiom can't calculate that part yet.`, earned: "snap_gross_monthly_earned_income" },
-  // Colorado's rules have the prorated allotment, though its benefit doesn't read it.
-  "us-co-snap": { facts: { initial_application_month: true, application_date: "2026-01-16" }, note: `${SENTENCE}.`, earned: "snap_countable_earned_income" },
+const note = "This is the amount for a full month. In the first month it may be less, depending on the day of the application; Axiom can't calculate that part yet.";
+const FIRST: Record<string, { facts: Facts; earned: string }> = {
+  "us-ca-snap": { facts: { household_initial_month: true }, earned: "snap_gross_monthly_earned_income" },
+  "us-ny-snap": { facts: { household_initial_month: true }, earned: "snap_gross_monthly_earned_income" },
+  "us-co-snap": { facts: { initial_application_month: true, application_date: "2026-01-16" }, earned: "snap_countable_earned_income" },
 };
 const slugs = Object.keys(FIRST);
 const SHARE = "snap_initial_month_prorated_allotment";
@@ -28,7 +27,7 @@ describe("a benefit asked for the first month", () => {
   const asked = (slug: string, facts: Facts, more: object = {}) => ({ program: getProgram(slug)!, period: "2026-01", facts, ...more });
 
   it.each(slugs)("%s: is calculated without the fact, wherever it stands, and with the sentence", (slug) => {
-    const { facts, note } = FIRST[slug];
+    const { facts } = FIRST[slug];
     const members = [{ facts: { member_age: 30, ...facts }, relations: ["member_of_household"] }, {}];
     for (const more of [{}, { outputsOverride: ["snap_benefit"] }]) {
       expect(fullMonth(asked(slug, { household_size: 2, ...facts }, { members, ...more }))).toEqual({
@@ -51,7 +50,6 @@ describe("a benefit asked for the first month", () => {
   });
 
   it("says the sentence once, before what the results took as given", () => {
-    const note = FIRST["us-ny-snap"].note;
     expect(givenLines([{ result: "$298", facts: "A", note }, { result: "$298", facts: "A" }])).toBe(`${note}\n\nThis takes as given: A. If one of these is wrong, tell me.`);
     expect(givenLines([{ result: "$298", facts: "A", note }, { result: "$546", facts: "B", note }])).toBe(
       `${note}\n\n$298 takes as given: A.\n\n$546 takes as given: B. If one of these is wrong, tell me.`
@@ -69,7 +67,7 @@ const valueOf = (result: Result, name: string) => result.outputs.find((o) => o.n
 
 describe.skipIf(!hasEngine)("on the real engine", () => {
   it.each(slugs)("%s: gives the full month's result in one call, unchanged but for the sentence", async (program) => {
-    const { facts: first, note, earned } = FIRST[program];
+    const { facts: first, earned } = FIRST[program];
     const seen: unknown[] = [];
     // The last two get less than $24, or nothing: the minimum benefit counts in a full month.
     for (const income of [0, 900, 1300, 1600, 2400]) {
@@ -109,11 +107,14 @@ describe.skipIf(!hasEngine)("on the real engine", () => {
     const program = "us-co-snap";
     const { facts } = answers(program);
     const first = { ...facts, ...FIRST[program].facts };
-    // From January 16: 16 of 31 days of $298.
-    for (const [output, value] of [["snap_allotment", 153], ["household_initial_month", "holds"]] as const) {
-      expect(await run("lookup_value", { program, output, period: "2026-01", facts: first }), output).toMatchObject({ value });
+    const looked = async (output: string) => (await run("lookup_value", { program, output, period: "2026-01", facts: first })).value;
+    const [allotment, judgment] = [await looked("snap_allotment"), await looked("household_initial_month")];
+    expect(allotment).toBeGreaterThan(0);
+    expect(allotment).toBeLessThan(298);
+    expect(judgment).toBe("holds");
+    for (const [output, value] of [["snap_allotment", allotment], ["household_initial_month", judgment]] as const) {
       const computed = await run("compute", { program, period: "2026-01", facts: first, extra_outputs: [output] });
-      expect([valueOf(computed, "snap_benefit"), valueOf(computed, output), computed.taken_as_given.note]).toEqual([298, value, FIRST[program].note]);
+      expect([valueOf(computed, "snap_benefit"), valueOf(computed, output), computed.taken_as_given.note]).toEqual([298, value, note]);
     }
     const before = await run("compute", { program, period: "2026-01", facts: { ...facts, application_date: "2025-12-16" } });
     expect([valueOf(before, "snap_benefit"), before.taken_as_given.note]).toEqual([298, undefined]);

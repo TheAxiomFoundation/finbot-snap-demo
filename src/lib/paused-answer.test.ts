@@ -329,14 +329,13 @@ describe("the routes", () => {
       });
       return response;
     });
-    const MAY_BE_LESS = "This is the amount for a full month. In the first month it may be less, depending on the day of the application";
-    for (const [program, flag, state, end] of [
-      ["us-ny-snap", "household_initial_month", "New York City", "; Axiom can't calculate that part yet."], ["us-ca-snap", "household_initial_month", "California", "; Axiom can't calculate that part yet."],
-      ["us-co-snap", "initial_application_month", "Colorado", "."],
+    const MAY_BE_LESS = "This is the amount for a full month. In the first month it may be less, depending on the day of the application; Axiom can't calculate that part yet.";
+    for (const [program, flag, state] of [
+      ["us-ny-snap", "household_initial_month", "New York City"], ["us-ca-snap", "household_initial_month", "California"], ["us-co-snap", "initial_application_month", "Colorado"],
     ] as const) {
       const first = callTool("compute", { program, facts: { ...answers(program).facts, [flag]: true }, members: [{}] });
       const text = await answer([first, say("**December: $298.**")], `I applied for SNAP in ${state} on December 16. ${TOLD}`);
-      expect(text.startsWith(`**December: $298.**\n\n${MAY_BE_LESS}${end}\n\nThis takes as given: you live in ${state}, 1 person, `), text).toBe(true);
+      expect(text.startsWith(`**December: $298.**\n\n${MAY_BE_LESS}\n\nThis takes as given: you live in ${state}, 1 person, `), text).toBe(true);
       expect(text).not.toMatch(/initial|application month/);
       expect(NO_FLAG(flag), program).toBe(true);
     }
