@@ -41,6 +41,19 @@ async function withheld(facts: Facts, members?: Facts[]) {
   ]) expect(result, JSON.stringify([facts, members])).toEqual(refusal);
   expect(onProvenance).not.toHaveBeenCalled();
 }
+const MONTHS = "snap_abawd_countable_months_in_three_year_period";
+const GREEN_CARD = "member_is_lawful_permanent_resident";
+const UNFIT = "member_physically_or_mentally_unfit_for_employment";
+const CERTIFIED = "member_medically_certified_physically_or_mentally_unfit_for_employment";
+const IMMIGRANT = { member_is_us_citizen: false, [GREEN_CARD]: true };
+/** One person's facts, what the sentence names, and the fact that would turn the answer. */
+const OPEN: Array<[Facts, string, string, unknown, "holds" | "not_holds"]> = [
+  [{ member_age: 30, ...IMMIGRANT, member_is_refugee: true }, "refugees with a green card", "member_subsequently_adjusted_to_more_limited_alien_status", true, "holds"],
+  [{ member_age: 10, ...IMMIGRANT }, "children with a green card", "member_is_under_age_eighteen", true, "holds"],
+  [{ member_age: 40, [UNFIT]: true, [MONTHS]: 5 }, "people too ill to work", CERTIFIED, true, "holds"],
+  [{ member_age: 40, member_receives_blindness_or_disability_benefits: true, [MONTHS]: 5 }, "people too ill to work", CERTIFIED, true, "holds"],
+  [{ member_age: 40, [MONTHS]: 3 }, "the three months that adults without enough work can get", MONTHS, 4, "not_holds"],
+];
 const notEligible = mockRun((rule) => (rule === "snap_eligible" ? "not_holds" : passing(rule)));
 
 beforeEach(() => {
@@ -91,6 +104,41 @@ describe("Colorado SNAP without a $0 or \"not eligible\"", () => {
     expect(await compute(COLORADO, { household_size: 1 })).toMatchObject({ primary_output: "snap_benefit" });
   });
 
+  it("withholds every result where one person's case is open, and calculates nothing more for anybody else", async () => {
+    // Eligible as long as the engine doesn't read the fact that would turn it.
+    const turnedBy = (name: string, value: unknown, outcome: "holds" | "not_holds") => {
+      vi.mocked(runCompiled).mockImplementation(async (slug, request) => {
+        const reads = request.dataset.inputs.some((i) => i.name.endsWith(`#input.${name}`) && String(i.value.value) === String(value));
+        const eligible = reads ? outcome : outcome === "holds" ? "not_holds" : "holds";
+        return mockRun((rule) => (rule === "snap_eligible" ? eligible : passing(rule)))(slug, request);
+      });
+    };
+    for (const [person, about, name, value, outcome] of OPEN) {
+      turnedBy(name, value, outcome);
+      for (const slug of ["us-ca-snap", "us-ny-snap", COLORADO]) {
+        const open = { error: `Axiom can't tell yet whether this person can get SNAP: its rules on ${about} aren't complete. The State's SNAP office can tell you.`, kind: "snap_not_determined", program: slug, hint: expect.any(String) };
+        onProvenance.mockClear();
+        for (const { _ms, ...result } of [
+          await compute(slug, {}, [person]), await compute(slug, { household_size: 1, ...person }), await lookup("snap_benefit", slug, {}, [person]),
+          await lookup("snap_member_citizenship_or_alien_status_eligible", slug, {}, [person]),
+        ]) expect(result, `${slug} ${about}`).toEqual(open);
+        expect(onProvenance).not.toHaveBeenCalled();
+        expect(await lookup("snap_maximum_allotment", slug, {}, [person])).toMatchObject({ name: "snap_maximum_allotment" });
+      }
+    }
+    turnedBy("member_is_under_age_eighteen", true, "holds");
+    expect((await compute("us-ca-snap", {}, [{ member_age: 10, ...IMMIGRANT, member_is_refugee: true }])).error).toBe("Axiom can't tell yet whether this person can get SNAP: its rules for this case aren't complete. The State's SNAP office can tell you.");
+    const engineCalls = async (person: Facts) => {
+      vi.mocked(runCompiled).mockReset();
+      vi.mocked(runCompiled).mockImplementation(mockRun());
+      expect(await compute("us-ca-snap", {}, [person])).toMatchObject({ primary_output: "snap_benefit" });
+      return vi.mocked(runCompiled).mock.calls.length;
+    };
+    const before = await engineCalls({ member_age: 40 });
+    const settled: Facts[] = [{ member_age: 40, [MONTHS]: 2 }, { member_age: 40, ...IMMIGRANT }, { member_age: 40, member_is_us_citizen: false, member_is_refugee: true }];
+    for (const person of settled) expect(await engineCalls(person), JSON.stringify(person)).toBe(before);
+  });
+
   it("the model is told to say no more than that", () => {
     const prompt = buildSystemPrompt();
     expect(prompt).toContain("kind: snap_not_determined");
@@ -112,6 +160,31 @@ describe.skipIf(!engineAvailable())("on the real engine", () => {
     await withheld({ [EARNED]: 6000 }, family);
     await withheld({ [SAVINGS]: 5000 }, family);
     await withheld({ household_size: 1, [EARNED]: 2200 }, [{ member_age: 40 }]);
+  }, 120_000);
+
+  it("gives no yes or no where one person's case is open, and the rules' answer to everybody else", async () => {
+    const answer = async (slug: string, person: Facts, facts: Facts = {}) => {
+      const result = await compute(slug, facts, [person]);
+      return result.kind ?? numericOutput(result as unknown as ShapedResult, "snap_benefit");
+    };
+    for (const slug of ["us-ca-snap", "us-ny-snap", COLORADO]) {
+      for (const [person, about] of OPEN) {
+        expect(await answer(slug, person), `${slug} ${about}`).toBe("snap_not_determined");
+        // The person's facts without a list, too much income either way, and a first month, whose amount is missing anyway.
+        expect((await compute(slug, { household_size: 1, ...person })).kind, `${slug} ${about}`).toBe("snap_not_determined");
+        if (slug === COLORADO) continue;
+        expect(await answer(slug, person, { snap_gross_monthly_earned_income: 5000 }), `${slug} ${about}`).toBe(0);
+        expect(await answer(slug, person, { household_initial_month: true }), `${slug} ${about}`).toBe("snap_not_determined");
+      }
+      const months = { member_age: 40, [MONTHS]: 3 };
+      for (const [person, benefit] of [
+        [{ member_age: 40, [MONTHS]: 2 }, 298], [{ ...months, member_is_pregnant: true }, 298], [{ ...months, member_abawd_weekly_work_hours: 20, member_abawd_monthly_work_hours: 80 }, 298], [{ ...months, [UNFIT]: true }, 298], [{ member_age: 40, [UNFIT]: true, [CERTIFIED]: true, [MONTHS]: 5 }, 298],
+        [{ member_age: 40, [MONTHS]: 5 }, 0], [{ member_age: 30, member_is_us_citizen: false, member_is_refugee: true }, 0], [{ member_age: 30, ...IMMIGRANT }, 0],
+        [{ member_age: 30, ...IMMIGRANT, member_is_refugee: true, qualified_alien_five_year_status_period_met: true }, 298], [{ member_age: 10, member_is_us_citizen: false }, 0],
+        // The green card is settled, and the months decide alone: used up either way.
+        [{ member_age: 30, ...IMMIGRANT, member_is_refugee: true, [MONTHS]: 5 }, 0],
+      ] as Array<[Facts, number]>) expect(await answer(slug, person), `${slug} ${JSON.stringify(person)}`).toBe(benefit);
+    }
   }, 120_000);
 
   it("gives the same amount as before below them", async () => {

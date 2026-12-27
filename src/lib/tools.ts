@@ -488,10 +488,9 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           const tableValue = SNAP_TABLE_VALUES.has(meta.name);
           const refusal = beforeSnap(options, tableValue, chat) ?? (tableValue ? undefined : barredHere.get(program.slug));
           if (refusal) return refusal;
-          // A rule about one person (citizenship, say) rests on no income limit.
-          const personal = tableValue || memberRules(program).some((rule) => rule.name === meta.name);
+          const personal = memberRules(program).some((rule) => rule.name === meta.name);
           const [full, barred, undetermined] = await Promise.all([
-            computeProgram(options), tableValue ? null : memberRefusal(options), personal ? null : undeterminedSnap(options),
+            computeProgram(options), tableValue ? null : memberRefusal(options), tableValue ? null : undeterminedSnap(options, personal),
           ]);
           if (barred) noteBarred(barred);
           const withheld = barred ?? undetermined;
