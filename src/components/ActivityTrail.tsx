@@ -15,9 +15,17 @@ function clip(s: string, max = 48): string {
   return oneLine.length > max ? oneLine.slice(0, max) + "…" : oneLine;
 }
 
-/** Both wordings for a step, derived from args only — the running/done split
- *  is applied per GROUP in the collapse below, so a step's identity (and the
- *  ×N grouping) never changes as its state flips. */
+/** Whether a calculation gave an error, or no value for its headline. */
+function withoutResult(inv: ToolInvocation): boolean {
+  if (inv.state !== "result" || typeof inv.result !== "object" || inv.result === null) return false;
+  const { outputs, primary_output } = inv.result as { outputs?: Array<{ name: string; value: unknown }>; primary_output?: string };
+  return "error" in inv.result || outputs?.find((output) => output.name === primary_output)?.value === null;
+}
+
+/** Both wordings for a step, derived from its args — the running/done split is
+ *  applied per GROUP in the collapse below, so a step's identity (and the ×N
+ *  grouping) doesn't change as its state flips. A calculation that gave no
+ *  result is the one exception: it can't say "computed". */
 function stepPhrases(inv: ToolInvocation): { running: string; done: string } {
   const args = (inv.args ?? {}) as Record<string, unknown>;
   const program = typeof args.program === "string" ? clip(args.program) : null;
@@ -44,7 +52,7 @@ function stepPhrases(inv: ToolInvocation): { running: string; done: string } {
     case "compute":
       return {
         running: `running ${program ?? "the program"} in the rules engine`,
-        done: `computed ${program ?? "the program"} in the rules engine`,
+        done: withoutResult(inv) ? `no result for ${program ?? "the program"}` : `computed ${program ?? "the program"} in the rules engine`,
       };
     case "lookup_value": {
       const output = typeof args.output === "string" ? clip(args.output) : "a value";

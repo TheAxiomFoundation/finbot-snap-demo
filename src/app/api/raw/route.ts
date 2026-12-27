@@ -12,11 +12,12 @@ import { RAW_SYSTEM } from "@/lib/copy";
 import { finbotModel, REASONING_EFFORT } from "@/lib/model";
 import { chatTurns, pausedComparison } from "@/lib/paused-answer";
 import { enforceRateLimit } from "@/lib/rate-limit";
+import { answering, logFailure } from "@/lib/server-log";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
 
-export async function POST(req: Request) {
+export const POST = answering(async (req) => {
   const limited = enforceRateLimit(req);
   if (limited) return limited;
   if (!process.env.OPENAI_API_KEY) {
@@ -36,10 +37,10 @@ export async function POST(req: Request) {
     });
     return Response.json({ text: r.text });
   } catch (err) {
-    console.error("[finbot] /api/raw failed:", err);
+    logFailure("answer");
     return Response.json(
       { error: err instanceof Error ? err.message : String(err) },
       { status: 500 }
     );
   }
-}
+});

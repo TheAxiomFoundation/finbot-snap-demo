@@ -6,6 +6,7 @@ import { answerStream, chatTurns, withoutPausedResults } from "@/lib/paused-answ
 import { prefetchSection } from "@/lib/prefetch";
 import { buildSystemPrompt } from "@/lib/prompts";
 import { enforceRateLimit } from "@/lib/rate-limit";
+import { answering, logFailure } from "@/lib/server-log";
 import { createTools } from "@/lib/tools";
 
 export const runtime = "nodejs"; // we need child_process to spawn axiom-rules-engine
@@ -13,7 +14,7 @@ export const runtime = "nodejs"; // we need child_process to spawn axiom-rules-e
 // finish multi-tool turns without being cut off mid-stream.
 export const maxDuration = 300;
 
-export async function POST(req: Request) {
+export const POST = answering(async (req) => {
   const limited = enforceRateLimit(req);
   if (limited) return limited;
   if (!process.env.OPENAI_API_KEY) {
@@ -33,18 +34,6 @@ export async function POST(req: Request) {
   // over every user message so the section stays stable on follow-up turns.
   const userText = chat.filter((turn) => turn.role === "user").map((turn) => turn.text).join("\n");
   const prefetch = prefetchSection(userText);
-  if (prefetch) {
-    const slugs = [...prefetch.matchAll(/^### (\S+)/gm)].map((m) => m[1]);
-    console.log(`[finbot:prefetch] injected ${slugs.join(", ")}`);
-  }
-
-  // Per-step latency attribution: each step = one LLM round-trip (generation
-  // of text and/or tool calls) plus the tool executions inside it. Tool
-  // execution time is logged separately by the `timed` wrapper in tools.ts —
-  // the delta between the two is model time.
-  const requestStart = Date.now();
-  let lastStepEnd = requestStart;
-  let stepIndex = 0;
 
   return createDataStreamResponse({
     headers: { "x-finbot-model": FINBOT_MODEL_NAME },
@@ -103,7 +92,6 @@ export async function POST(req: Request) {
         // instead of a ToolCallRepairError.
         experimental_repairToolCall: async ({ toolCall, parameterSchema, error }) => {
           if (NoSuchToolError.isInstance(error)) return null;
-          console.warn(`[finbot:tool-repair] ${toolCall.toolName}: ${error.message}`);
           try {
             const { object: repairedArgs } = await generateObject({
               model: finbotModel(),
@@ -122,37 +110,24 @@ export async function POST(req: Request) {
                 "Emit the corrected arguments, preserving the caller's evident intent. Do not invent facts that are not present in the original arguments.",
               ].join("\n"),
             });
-            console.log(`[finbot:tool-repair] ${toolCall.toolName} repaired`);
             return { ...toolCall, args: JSON.stringify(repairedArgs) };
-          } catch (repairError) {
-            console.error(`[finbot:tool-repair] ${toolCall.toolName} repair failed:`, repairError);
+          } catch {
             return null;
           }
         },
-        onError({ error }) {
-          console.error("[finbot] streamText error:", error);
-        },
-        onStepFinish(step) {
-          const now = Date.now();
-          const calls = step.toolCalls.map((c) => c.toolName).join("+") || "text";
-          console.log(
-            `[finbot:timing] step ${++stepIndex} ${calls} ${now - lastStepEnd}ms (total ${now - requestStart}ms, prompt ${step.usage.promptTokens}tok, completion ${step.usage.completionTokens}tok)`
-          );
-          lastStepEnd = now;
+        onError() {
+          logFailure("answer");
         },
         // Phase 0 runtime claim verifier — the eval harness's `grounded`
         // predicate (every dollar figure traces to a tool result or the
         // user's own prompt), ported to run on every real response instead
         // of only in the offline eval. Non-blocking: this reply already
-        // streamed, so a failure here can only log/annotate, not withhold it.
+        // streamed, so a failure here can only annotate, not withhold it.
         // Promoting it to a blocking repair loop is a Phase-3-era decision
         // (open question §9.2 in docs/answer-architecture.md), not this one.
         onFinish({ text, steps }) {
           const toolResults = steps.flatMap((step) => step.toolResults.map((r) => r.result));
           const { invented, grounded } = checkGrounding(text, toolResults, userText);
-          if (!grounded) {
-            console.warn(`[finbot:grounding] ungrounded figures: ${invented.map((n) => `$${n}`).join(", ")}`);
-          }
           dataStream.writeMessageAnnotation({
             type: "grounding",
             grounded,
@@ -164,4 +139,4 @@ export async function POST(req: Request) {
       result.mergeIntoDataStream(dataStream);
     },
   });
-}
+});
