@@ -507,7 +507,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
             // through, or the looked-up gate itself (`value` is member 1's),
             // per member, read like compute's.
             ...(shaped.member_checks && { member_checks: shaped.member_checks }),
-            ...(meta.semantics === "judgment" && (meta.requires || value?.requires_any) && {
+            ...(!shaped.not_calculated && meta.semantics === "judgment" && (meta.requires || value?.requires_any) && {
               ...(requires && { requires }),
               ...(value?.requires_any && { requires_any: value.requires_any }),
               ...(meta.requires_partial && { requires_partial: true }),

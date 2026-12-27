@@ -4,14 +4,15 @@
  *
  *  When a number for cash assistance is in the release: `bun run
  *  missing-numbers`, delete the empty list with its entry in missing-number.ts,
- *  and here the State's cases. */
+ *  and the State's cases here and in paused-answer.test.ts. */
 import { describe, expect, it } from "vitest";
 
 import { compiledRules, restingOn } from "../../scripts/missing-numbers";
 import { answers, engineAvailable } from "../../scripts/snap-scenarios";
 import { getProgram } from "./catalog";
 import lists from "./missing-number-outputs.json";
-import { computeProgram as calculate, type Facts, type ShapedOutput } from "./request-builder";
+import { withholdMissing } from "./missing-number";
+import { computeProgram as calculate, type Facts, type ShapedOutput, type ShapedResult } from "./request-builder";
 import { createTools, type ProvenanceAnnotation } from "./tools";
 import { takenAsGiven } from "./snap-given";
 
@@ -57,7 +58,13 @@ it("names inputs that the rules have and that stand at 0", () => {
   }
 });
 
-describe.skipIf(!hasEngine)("cash assistance, on the compiled rules", () => {
+it("leaves SNAP's first month as it is where nothing from the engine shows that the household is eligible", () => {
+  const program = getProgram("us-ca-snap")!;
+  const result = { outputs: [{ name: "snap_benefit", value: 0 }], applied: { notes: [], disclosures: [] }, provenance: {} } as unknown as ShapedResult;
+  expect(withholdMissing({ program, facts: { household_initial_month: true } }, result)).toBe(result);
+});
+
+describe.skipIf(!hasEngine)("on the compiled rules", () => {
   it("lists exactly the outputs that rest on each number", () => {
     for (const [slug, inputs] of Object.entries(lists)) {
       for (const [input, outputs] of Object.entries(inputs)) expect(outputs, `${slug} ${input}`).toEqual(restingOn(compiledRules(slug), input));
@@ -142,6 +149,26 @@ describe.skipIf(!hasEngine)("cash assistance, on the compiled rules", () => {
     expect(outputOf(await compute(CT, { ...HOUSED, ...poverty, payment_standard_for_family: 803 }), "ct_tfa")?.value).toBeGreaterThan(0);
   });
 
+  it("Delaware: keeps the $0 of a household that says it has no child and nobody pregnant, but not the grant before that test", async () => {
+    const facts = { assistance_unit_member_count: 3, household_has_minor_or_pregnant_member: false };
+    const adults = await compute(DE, facts, "de_tanf_monthly_benefit");
+    expect([outputOf(adults, "de_tanf_annual_benefit")?.value, outputOf(adults, "de_tanf_monthly_benefit")?.value]).toEqual([0, 0]);
+    expect(adults).not.toHaveProperty("not_calculated");
+    expect(reason(adults)).toEqual([]);
+    expect((await look(DE, "de_tanf_annual_benefit", facts)).value).toBe(0);
+    expect((await compute(DE, facts, "de_tanf")).not_calculated!.outputs).toEqual(["de_tanf"]);
+  });
+
+  it("Connecticut: a withheld verdict lists no requirement, and a number of 0 isn't called missing", async () => {
+    const facts = { family_assets: 1_700, ...EARNS_500 };
+    const looked = await look(CT, "ct_tfa_eligible", facts);
+    expect(looked.value).toBeNull();
+    for (const field of ["requires", "requires_any", "requires_partial"]) expect(looked, field).not.toHaveProperty(field);
+    for (const value of [0, -10]) {
+      expect((await compute(CT, { ...facts, federal_poverty_level: value })).not_calculated!.hint).toContain("No amount above 0 was given for federal_poverty_level.");
+    }
+  });
+
   it("calculates once the number is stated, and only with an amount above 0", async () => {
     for (const [program, facts, amount] of [
       [AZ, { ...PARENT, [BASE_YEAR]: 10_000, [CURRENT]: 25_000 }, "az_tanf"], [CT, { ...EARNS_500, federal_poverty_level: 2_000 }, "ct_tfa"],
@@ -151,7 +178,8 @@ describe.skipIf(!hasEngine)("cash assistance, on the compiled rules", () => {
       expect(result, program).not.toHaveProperty("not_calculated");
       expect(outputOf(result, amount)?.value, program).toBeGreaterThan(0);
     }
-    for (const value of [true, false, 0, -5]) expect(outputOf(await compute(CT, { ...EARNS_500, federal_poverty_level: value }), "ct_tfa")?.value, String(value)).toBeNull();
+    expect(outputOf(await compute(CT, { ...EARNS_500, federal_poverty_level: "2000" }), "ct_tfa")?.value).toBeGreaterThan(0);
+    for (const value of [true, false, 0, -5, ""]) expect(outputOf(await compute(CT, { ...EARNS_500, federal_poverty_level: value }), "ct_tfa")?.value, String(value)).toBeNull();
   });
 
   it("Delaware: says that the payment standard is an old one wherever it stands, and only there", async () => {
@@ -195,7 +223,10 @@ describe.skipIf(!hasEngine)("SNAP for the first month, on the compiled rules", (
       // The warning on a $0 headline.
       notes: result.applied.notes.filter((note) => !note.startsWith("WARNING: snap_benefit is $0")),
     },
-    not_calculated: { outputs: ["snap_benefit"], missing_inputs: [SHARE], hint: expect.stringContaining("For a full month's amount, calculate again without household_initial_month") },
+    not_calculated: {
+      outputs: ["snap_benefit"], missing_inputs: [SHARE],
+      hint: expect.stringMatching(/^snap_benefit has no value for the first month, .* For a full month's amount, calculate again without household_initial_month, and say that it is a full month's\.$/),
+    },
     taken_as_given: { ...result.taken_as_given, result: "The first month" },
   });
   const snap = async (program: string, facts: Facts, members?: Members, extra_outputs?: string[]) => (await run("compute", { program, facts, members, extra_outputs })).result;
@@ -221,7 +252,10 @@ describe.skipIf(!hasEngine)("SNAP for the first month, on the compiled rules", (
   it.each(STATES)("%s: keeps the $0 of one that isn't eligible, and a stated share, $0 too", async (slug) => {
     const facts = { ...answers(slug).facts, ...FLAG };
     for (const [more, value] of [
-      [{ snap_gross_monthly_earned_income: 9_000 }, 0], [{ household_lives_in_application_state: false }, 0], [{ [SHARE]: 0 }, 0], [{ [SHARE]: 153 }, 153],
+      [{ snap_gross_monthly_earned_income: 9_000 }, 0], [{ household_lives_in_application_state: false }, 0],
+      [{ [SHARE]: 0 }, 0], [{ [SHARE]: "0" }, 0], [{ [SHARE]: 153 }, 153], [{ [SHARE]: "153" }, 153],
+      // California's other inputs that say what the share came to.
+      ...(slug === "us-ca-snap" ? ([[{ determined_prorated_allotment: 0 }, 0], [{ zero_benefit_level_due_to_proration: true }, 0]] as const) : []),
     ] as const) {
       const live = await before(slug, { ...facts, ...more });
       expect(live.outputs.find((o) => o.name === "snap_benefit")!.value, JSON.stringify(more)).toBe(value);
@@ -236,6 +270,19 @@ describe.skipIf(!hasEngine)("SNAP for the first month, on the compiled rules", (
       expect(looked.applied.disclosures, output).not.toContain(REASON);
     }
   }, 60_000);
+
+  it.each(STATES)("%s: takes away the amount before the benefit too, but not where eligibility isn't shown, and takes no other text or sign for a share", async (slug) => {
+    const issued = "snap_initial_month_issued_allotment";
+    const facts = { ...answers(slug).facts, ...FLAG };
+    const both = await snap(slug, facts, undefined, [issued]);
+    expect([outputOf(both, "snap_benefit")?.value, outputOf(both, issued)?.value, both.not_calculated!.outputs]).toEqual([null, null, ["snap_benefit", issued]]);
+    expect((await look(slug, issued, facts)).value).toBe(0);
+    const elsewhere = { ...facts, household_lives_in_application_state: false };
+    expect(await snap(slug, elsewhere, undefined, [issued])).toEqual(await before(slug, elsewhere, undefined, [issued]));
+    for (const share of [false, true, "", " ", -5]) {
+      expect(outputOf(await snap(slug, { ...facts, [SHARE]: share }), "snap_benefit")?.value, JSON.stringify(share)).toBeNull();
+    }
+  });
 
   it.each(STATES)("%s: keeps the note on an age that nobody stated, and names a mistake in the call", async (slug) => {
     // With four countable months an adult isn't eligible. Only the note says so.

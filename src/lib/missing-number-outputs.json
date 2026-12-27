@@ -60,5 +60,17 @@
       "de_tanf_annual_benefit",
       "de_tanf_monthly_benefit"
     ]
+  },
+  "us-ca-snap": {
+    "snap_initial_month_prorated_allotment": [
+      "snap_benefit",
+      "snap_initial_month_issued_allotment"
+    ]
+  },
+  "us-ny-snap": {
+    "snap_initial_month_prorated_allotment": [
+      "snap_benefit",
+      "snap_initial_month_issued_allotment"
+    ]
   }
 }
