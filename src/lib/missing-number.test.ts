@@ -11,6 +11,7 @@ import { withholdMissing } from "./missing-number";
 import { computeProgram as calculate, type Facts, type ShapedOutput, type ShapedResult } from "./request-builder";
 import { createTools, type ProvenanceAnnotation } from "./tools";
 import { takenAsGiven } from "./snap-given";
+import { withWeeklyWages } from "./snap-wages";
 
 const hasEngine = engineAvailable();
 if (process.env.REQUIRE_ENGINE === "1" && !hasEngine) {
@@ -74,7 +75,7 @@ describe.skipIf(!hasEngine)("SNAP for the first month, on the compiled rules", (
   type Members = Array<{ facts: Facts }>;
   /** What the tools gave before: the request builder's own result. */
   async function before(slug: string, facts: Facts, members?: Members, extraOutputs: string[] = []) {
-    const options = { program: getProgram(slug)!, period, facts, members, extraOutputs };
+    const options = withWeeklyWages({ program: getProgram(slug)!, period, facts, members, extraOutputs });
     const { provenance: _provenance, stamps: _stamps, ...result } = await calculate(options);
     const amount = result.outputs.find((o) => o.name === "snap_benefit")!.value as number;
     return { ...result, taken_as_given: { result: `$${amount}`, facts: takenAsGiven(options) } };
