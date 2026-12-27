@@ -24,7 +24,15 @@ const GREEN_CARD = "member_is_lawful_permanent_resident";
 const NO_WAIT = ["member_is_refugee", "member_is_asylee", "member_has_deportation_or_removal_withheld"];
 const UNDER_18 = "member_is_under_age_eighteen";
 const CERTIFIED_UNFIT = "member_medically_certified_physically_or_mentally_unfit_for_employment";
-const tooIll = (facts: Facts) => facts.member_physically_or_mentally_unfit_for_employment === true || facts.member_receives_blindness_or_disability_benefits === true;
+/** The stated age. "student_age: false" says no age. */
+const ageOf = (facts: Facts) => statedAge(Object.fromEntries(Object.entries(facts).filter(([, value]) => typeof value !== "boolean")));
+/** "60 or over or disabled" means disabled for somebody whose stated age is under 60. */
+const tooIll = (facts: Facts) =>
+  facts.member_physically_or_mentally_unfit_for_employment === true || facts.member_receives_blindness_or_disability_benefits === true ||
+  (facts.snap_member_is_elderly_or_disabled === true && (ageOf(facts) ?? 60) < 60);
+/** Hours of work a week, as the general rule and the students' rule name them. */
+const WORK_HOURS = ["member_weekly_work_hours", "student_paid_employment_hours_per_week", "student_self_employment_hours_per_week"];
+const ABAWD_HOURS = ["member_abawd_weekly_work_hours", "member_abawd_monthly_work_hours"];
 
 /** What a person's facts can say, and the facts that the rules would need beside
  *  them. If those change the answer, the answer is open. */
@@ -39,14 +47,20 @@ const OPEN_CASES: ReadonlyArray<{ about: string; when: (facts: Facts) => boolean
   {
     // No wait under 18 (7 CFR 273.4(a)(6)(ii)(J)). The rules don't take it from the age.
     about: "children with a green card",
-    when: (facts) => facts[GREEN_CARD] === true && facts[UNDER_18] === undefined && (statedAge(facts) ?? 18) < 18,
+    when: (facts) => facts[GREEN_CARD] === true && facts[UNDER_18] !== true && (ageOf(facts) ?? 18) < 18,
     add: { [UNDER_18]: true },
   },
   {
     // A disability benefit or an obvious illness needs no doctor's paper (7 CFR 273.24(c)(2)).
-    about: "people too ill to work",
+    about: "people who are disabled or too ill to work",
     when: (facts) => monthsUsed(facts) >= 3 && tooIll(facts) && facts[CERTIFIED_UNFIT] !== true,
     add: { [CERTIFIED_UNFIT]: true },
+  },
+  {
+    // Twenty hours of work a week are enough (7 CFR 273.24(a)(1)(i)). The rules read them only under names of their own.
+    about: "adults who work 20 hours a week",
+    when: (facts) => monthsUsed(facts) >= 3 && WORK_HOURS.some((name) => Number(facts[name] ?? 0) >= 20) && ABAWD_HOURS.every((name) => facts[name] === undefined),
+    add: { [ABAWD_HOURS[0]]: 20 },
   },
   {
     // Three months are the limit (7 CFR 273.24(b)). The rules refuse only more than three.
@@ -58,15 +72,15 @@ const OPEN_CASES: ReadonlyArray<{ about: string; when: (facts: Facts) => boolean
 
 /** With more than one of them it isn't said which one decides. */
 const openCase = ([about, ...more]: string[]) =>
-  `Axiom can't tell yet whether this person can get SNAP: its rules ${more.length > 0 ? "for this case" : `on ${about}`} aren't complete. The State's SNAP office can tell you.`;
+  `Axiom can't tell yet whether this person can get SNAP: its rules ${more.length > 0 ? "for this case" : `on ${about}`} aren't complete. Your State's SNAP office can tell you.`;
 
 export type UndeterminedSnap = { error: string; kind: "snap_not_determined"; program: string; hint: string };
 
-/** Whether the rules find the household eligible, and for more than $0. Null
- *  when they gave no answer. */
-async function outcome(options: BuildOptions): Promise<{ eligible: boolean; benefit: boolean } | null> {
+/** Whether the rules find the household eligible, and for more than $0; or, for
+ *  a rule about one person, whether it's met. Null when they gave no answer. */
+async function outcome(options: BuildOptions, personal?: string): Promise<{ eligible: boolean; benefit: boolean } | null> {
   const { program } = options;
-  const outputs = ["snap_eligible", "snap_benefit"].map((name) => resolveOutput(program, name));
+  const outputs = (personal ? [personal] : ["snap_eligible", "snap_benefit"]).map((name) => resolveOutput(program, name));
   const built = buildRequest({ ...options, extraOutputs: undefined, outputsOverride: outputs.map((o) => o.name), mode: "fast" });
   try {
     const { results } = await runCompiled(program.slug, built.request);
@@ -88,12 +102,18 @@ async function openPerson(options: BuildOptions): Promise<UndeterminedSnap | nul
   const { program, facts, members } = options;
   if (program.program_id !== "snap" || householdSize(options) !== 1) return null;
   const [person] = memberFacts({ facts, members });
+  // A fact about the person under a name that the assistant isn't shown may settle the case: the rules' answer stays.
+  const hidden = new Set((program.inputs[program.member_entity ?? ""] ?? []).filter((slot) => slot.aux).map((slot) => slot.name));
+  if (Object.keys(person).some((name) => person[name] !== false && hidden.has(name))) return null;
   const cases = OPEN_CASES.filter(({ when }) => when(person));
   if (cases.length === 0) return null;
-  const added = Object.assign({}, ...cases.map(({ add }) => add)) as Facts;
+  // The work rule reads one of the names for an age.
+  const added = Object.assign({}, person.member_age === undefined && ageOf(person) !== null && { member_age: ageOf(person) }, ...cases.map(({ add }) => add)) as Facts;
   const turned = { ...options, members: [{ ...members?.[0], facts: { ...members?.[0]?.facts, ...added } }] };
   // Not the amount: in a first month it can be missing for another reason.
-  const [now, then] = await Promise.all([outcome(options), outcome(turned)]);
+  // A looked-up rule about the person is compared itself: citizenship stays settled whatever the months say.
+  const asked = program.outputs.find((o) => o.name === options.outputsOverride?.[0] && o.entity === program.member_entity && o.semantics === "judgment")?.name;
+  const [now, then] = await Promise.all([outcome(options, asked), outcome(turned, asked)]);
   if (now?.eligible === then?.eligible) return null;
   return {
     error: openCase(cases.map(({ about }) => about)),
