@@ -396,7 +396,8 @@ describe("the routes", () => {
       expect(one.startsWith(`The first month takes as given: you live in ${state}, 1 person, `), one).toBe(true);
       expect(other.startsWith(`$298 takes as given: you live in ${state}, 1 person, `), other).toBe(true);
       expect(results.first).toMatchObject({ outputs: expect.arrayContaining([expect.objectContaining({ name: "snap_benefit", value: null })]), not_calculated: { outputs: ["snap_benefit"] } });
-      expect(JSON.stringify(results.first)).not.toContain("$0");
+      // Outside the hint, which says that no share of $0 or more was given.
+      expect(JSON.stringify({ ...results.first, not_calculated: null })).not.toContain("$0");
       expect(results.full).toMatchObject({ outputs: expect.arrayContaining([expect.objectContaining({ name: "snap_benefit", value: 298 })]) });
       expect(results.full).not.toHaveProperty("not_calculated");
       // Nothing comes from the app but the line that it always writes.
