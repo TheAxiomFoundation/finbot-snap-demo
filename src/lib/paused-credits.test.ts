@@ -244,6 +244,10 @@ describe("an answer without a call for a credit", () => {
   it("does so in the turn after the app's words", async () => {
     for (const say of WRITTEN) expect(await answer([], say, QUESTIONS[0], NOTICE.earned, "Just a rough figure."), say).toContain(NOTICE.earned);
     expect(await answer([], "The IRS prints a table.", QUESTIONS[0], NOTICE.earned, "Why?")).toBe("The IRS prints a table.");
+    // The next question about something else is answered as usual.
+    const steps = "10% of $24,800 and 12% of $38,000: **$7,040**.";
+    expect(await answer([TAX], steps, QUESTIONS[0], NOTICE.earned, "And our tax on $62,800?")).toBe(`${steps}\n\n${partialStops("us-fiit")[0].sentence}\n\n${CREDITS_LEFT_OUT}`);
+    for (const say of WRITTEN) expect(others(await answer([TAX], say, QUESTIONS[0], NOTICE.earned, "And our tax?"), [7040, 62800, 95000, 32200]), say).toEqual([]);
   });
 
   it("changes no other answer", async () => {

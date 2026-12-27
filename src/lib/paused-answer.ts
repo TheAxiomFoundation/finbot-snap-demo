@@ -328,7 +328,8 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
      *  where the model's text stands. */
     const ownAnswer = (): string | null => {
       const refused = PAUSED_CREDITS.filter(({ sentence }) => stopped.has(sentence) || leftOut.has(sentence));
-      const named = [...inQuestion, ...before, ...creditsNamed(held)];
+      // A turn that calculated something has moved on from the one before.
+      const named = [...inQuestion, ...(outcomes.some(calculatedFor) ? [] : before), ...creditsNamed(held)];
       if (refused.length === 0) {
         if (named.length === 0 && !leftOut.has(CREDITS_LEFT_OUT)) return null;
         const known = new Set(wholeDollars(calculatedAmounts(outcomes)));
