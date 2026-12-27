@@ -113,10 +113,11 @@ describe("a household in which somebody can't get SNAP", () => {
   });
 
   it("a household of unknown size is asked about it, and the corrected call goes through", async () => {
+    // Here the app has put its own question already, and the visitor's answer gave no number.
     vi.mocked(runCompiled).mockImplementation(mockRun((rule) => (rule === "snap_eligible" || /citizenship/.test(rule) ? "not_holds" : passing(rule))));
     const refugee = { member_is_refugee: true, member_is_us_citizen: false };
     for (const program of slugs) {
-      const inChat = createTools(undefined, [{ role: "user", text: "No savings, nobody is disabled. SNAP?" }]);
+      const inChat = createTools(undefined, [{ role: "user", text: "No savings, nobody is disabled. SNAP?" }, { role: "assistant", text: HOUSEHOLD_QUESTION }, { role: "user", text: "Us." }]);
       const call = async (facts: Facts) => (await inChat.compute.execute!({ program, facts }, context)) as Result;
       expect(await call(refugee), program).toMatchObject({ kind: "members_missing", ask: HOUSEHOLD_QUESTION });
       expect(await call({ ...refugee, household_size: 1 }), program).toMatchObject({ primary_output: "snap_benefit" });

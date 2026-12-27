@@ -6,7 +6,7 @@ import { runCompiled } from "./engine";
 import { buildSystemPrompt } from "./prompts";
 import type { Facts } from "./request-builder";
 import {
-  CITY_QUESTION, memberFacts, questionBefore, SNAP_QUESTION, SNAP_TABLE_VALUES, STATE_QUESTION, statedAge, type ChatTurn,
+  CITY_QUESTION, HOUSEHOLD_QUESTION, memberFacts, questionBefore, SNAP_QUESTION, SNAP_TABLE_VALUES, STATE_QUESTION, statedAge, type ChatTurn,
 } from "./snap-household";
 import { STARTERS } from "./starters";
 import { createTools } from "./tools";
@@ -66,6 +66,42 @@ describe("the question before the first SNAP calculation", () => {
       }
       await calculates(chat(ASKED, `${question}\n\n**TANF: $559/month.**`, "ok", "**$571**", "And per year?"), program);
     }
+  });
+
+  it("asks first, alone and once who lives there, when nothing says how many they are", async () => {
+    const both = async (text: string | ChatTurn[], facts: Facts = {}, program = "us-ny-snap", members?: Array<{ facts: Facts }>) => {
+      const tools = createTools(undefined, typeof text === "string" ? chat(text) : text);
+      return [
+        (await tools.compute.execute!({ program, facts, members }, context)) as Result,
+        (await tools.lookup_value.execute!({ program, facts, members, output: "snap_eligible" }, context)) as Result,
+      ];
+    };
+    const QUIET = "No savings, nobody is disabled.";
+    for (const program of slugs) {
+      for (const text of ["How much SNAP can I get? I make $1,800 a month.", "My kids and I need food stamps.", `I'm single with no children. ${QUIET} SNAP?`, `I don't live alone. ${QUIET} SNAP?`, `I live alone with my son. ${QUIET} SNAP?`, `It's just me and my kids. ${QUIET} SNAP?`]) {
+        for (const result of await both(text, {}, program)) expect(result, text).toMatchObject({ kind: "household_facts_missing", error: HOUSEHOLD_QUESTION });
+      }
+      // One person, in the visitor's words or as sent; a number; a list.
+      for (const text of ["I live alone.", "I live alone with no income.", "I'm 58, living by myself.", "It's just me.", "We're a household of one."]) {
+        for (const result of await both(`${text} ${QUIET} SNAP?`, {}, program)) expect(result, text).not.toHaveProperty("error");
+      }
+      for (const result of await both(`We're a family of four. ${QUIET} SNAP?`, { household_size: 4 }, program)) expect(result).not.toHaveProperty("error");
+      for (const result of await both(`My son and I. ${QUIET} SNAP?`, {}, program, [{ facts: { member_age: 40 } }, { facts: { member_age: 9 } }])) expect(result).not.toHaveProperty("error");
+      // Once, and then the app's other question.
+      const answered = chat("SNAP?", HOUSEHOLD_QUESTION, "The three of us.");
+      for (const facts of [{ household_size: 3 }, {}] as Facts[]) for (const result of await both(answered, facts, program)) expect(result.error).toMatch(SNAP_QUESTION);
+    }
+    // A table value and a rule about one person need no number, and a paused State comes first.
+    const tools = createTools(undefined, chat(`SNAP? ${QUIET}`));
+    for (const output of ["snap_maximum_allotment", "snap_member_citizenship_or_alien_status_eligible"]) expect(await tools.lookup_value.execute!({ program: "us-ny-snap", output }, context)).not.toHaveProperty("error");
+    for (const result of await both(`I moved from New York to Georgia. SNAP? ${QUIET}`)) expect(result).toMatchObject({ error: STATE_QUESTION });
+    // Taxes don't ask it, New York's own neither.
+    for (const program of ["us-fiit", "us-ny-income-tax"]) {
+      expect(getProgram(program), program).toBeDefined();
+      expect(questionBefore(getProgram(program)!, chat("What's my income tax?"), false, true), program).toBeNull();
+    }
+    const prompt = buildSystemPrompt();
+    expect(prompt).toContain("Say in every call how many people the household has");
   });
 
   it("is skipped when the visitor's messages hold a word on savings and one on age or disability", async () => {

@@ -41,17 +41,32 @@ export type HouseholdQuestion = {
 
 const SAVINGS_WORD = /\b(savings?|bank|assets?)\b/i;
 const AGE_WORD = /\b(60|seniors?|elderly|older|disab\w*)\b/i;
+/** "I live alone": one person, as the rules take it when nothing is sent. */
+const ALONE = /(?<!\b(?:don['\u2019]t|not|never) )\bliv(?:e|ing) (?:alone|by myself|on my own)\b(?! with (?!no\b))|\b(?:household|family) of (?:one|1)\b|\bjust me\b(?!,? (?:and|with|plus)\b)/i;
 
-/** The question to put before this SNAP result, or null. Put once: savings and
+/** The question to put before this SNAP result, or null. Each is put once. Who
+ *  lives there comes first and alone, when the call says nothing about it
+ *  (`unsized`): the assistant calls again with the number if it was in the chat,
+ *  and the visitor reads the question only if it doesn't. Then savings and
  *  age, unless the visitor's messages hold a word on both; and the State when
  *  they name one whose SNAP is paused but the result is another State's. A
  *  table value by household size needs the State only. */
-export function questionBefore(program: CatalogProgram, chat: readonly ChatTurn[], tableValue = false): HouseholdQuestion | null {
+export function questionBefore(program: CatalogProgram, chat: readonly ChatTurn[], tableValue = false, unsized = false): HouseholdQuestion | null {
   if (program.program_id !== "snap") return null;
   const asked = (question: string) => chat.some((turn) => turn.role === "assistant" && turn.text.includes(question));
   const said = chat.filter((turn) => turn.role === "user").map((turn) => turn.text).join("\n");
   const facts = !tableValue && !asked(SNAP_QUESTION) && !(SAVINGS_WORD.test(said) && AGE_WORD.test(said));
   const state = !asked(STATE_QUESTION) && pausedStatesIn(said).length > 0;
+  if (unsized && !state && !asked(HOUSEHOLD_QUESTION) && !ALONE.test(said)) {
+    return {
+      error: HOUSEHOLD_QUESTION,
+      kind: "household_facts_missing",
+      program: program.slug,
+      hint:
+        "Nothing was calculated: the call doesn't say how many people the household has. If the user said it anywhere in this chat, call again now, with household_size: 1 if they live alone, otherwise with one members[] entry for every person, or with household_size if they gave only the number. " +
+        "If they didn't, don't call again and don't assume a number: the app puts this question to them as your reply, word for word; add nothing to it. After their next message call again with everybody who counts, also somebody who may not be eligible, with what the user said about that person.",
+    };
+  }
   if (!facts && !state) return null;
   const city = facts && program.slug === "us-ny-snap";
   return {
