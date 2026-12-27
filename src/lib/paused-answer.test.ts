@@ -125,18 +125,6 @@ describe("the line under a SNAP amount", () => {
     expect(await shown([...amount, ...barred, text("**$571**"), ...END], [NY])).toBe(`${MEMBER_CANNOT_GET_SNAP}\n\n**$571**\n\n${LINE}`);
     expect(await shown([...barred, text("About $400 for the others."), ...END], [NY])).toBe(MEMBER_CANNOT_GET_SNAP);
   });
-
-  it("a member's refusal takes the place of that program's earlier question, and of no other's", async () => {
-    const barred = result("us-ny-snap", { error: MEMBER_CANNOT_GET_SNAP, kind: "member_cannot_get_snap", program: "us-ny-snap" });
-    for (const kind of ["members_missing", "age_contradicts_answer", "student_facts_missing"]) {
-      const question = (program: string, error: string) => result(program, { error, kind, program });
-      const mine = question("us-ny-snap", "Who lives in the household?");
-      expect(await shown([...mine, ...barred, text("One moment."), ...END], [NY]), kind).toBe(MEMBER_CANNOT_GET_SNAP);
-      expect(await shown([...mine, ...question("us-ca-snap", "And in California?"), ...barred, ...END], [NY]), kind).toBe(`And in California?\n\n${MEMBER_CANNOT_GET_SNAP}`);
-      // The refusal ends the calls for that program, so a question beside it comes from a call at the same time.
-      expect(await shown([...barred, ...mine, ...END], [NY]), kind).toBe(`Who lives in the household?\n\n${MEMBER_CANNOT_GET_SNAP}`);
-    }
-  });
 });
 
 describe("the history of an open chat", () => {

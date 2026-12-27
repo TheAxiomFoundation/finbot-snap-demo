@@ -122,7 +122,7 @@ function cashGap(slug: string, facts: Facts, outputs: ShapedOutput[]): Gap | nul
  *  A household that isn't eligible keeps its $0, which holds for any month. */
 function firstMonthGap(slug: string, facts: Facts, { outputs, provenance }: ShapedResult): Gap | null {
   const { programs, flag, share, issued, own } = FIRST_MONTH;
-  if (!programs.includes(slug)) return null;
+  if (!programs.includes(slug) || (amount(facts[share]) ?? -1) >= 0) return null;
   const eligible = outputs.find((o) => o.name === "snap_eligible");
   if (eligible && eligible.value !== "holds") return null;
   // A lookup has no snap_eligible. For the benefit the engine's trace says it.

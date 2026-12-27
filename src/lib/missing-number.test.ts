@@ -35,6 +35,7 @@ async function run(name: "compute" | "lookup_value", args: object) {
 }
 const compute = async (program: string, facts: Facts, ...extra_outputs: string[]) => (await run("compute", { program, facts, extra_outputs })).result;
 const look = async (program: string, output: string, facts: Facts = {}) => (await run("lookup_value", { program, output, facts })).result;
+const values = (outputs: ShapedOutput[]) => Object.fromEntries(outputs.map((o) => [o.name, o.value]));
 const outputOf = (result: Result, name: string) => result.outputs?.find((o) => o.name === name);
 const reason = (result: Result) => result.applied.disclosures.filter((text) => text.startsWith("Axiom can't calculate cash assistance in "));
 
@@ -386,7 +387,11 @@ describe.skipIf(!hasEngine)("SNAP for the first month, on the compiled rules", (
         const looked = await look(slug, output, facts);
         expect([looked.value, looked.not_calculated], `${output} ${share}`).toEqual([paid, undefined]);
       }
-      expect(outputOf(await snap(slug, facts, undefined, ["snap_initial_month_issued_allotment"]), "snap_initial_month_issued_allotment")?.value).toBe(paid);
+      // Beside the benefit nothing says that the first month can't be calculated, whatever else is asked for.
+      const beside = await snap(slug, facts, undefined, DOORS[slug]);
+      expect(beside).toEqual(await before(slug, facts, undefined, DOORS[slug]));
+      expect([outputOf(beside, "snap_benefit")?.value, outputOf(beside, DOORS[slug][0])?.value]).toEqual([paid, paid]);
+      for (const door of DOORS[slug]) expect(await look(slug, door, facts), door).not.toHaveProperty("not_calculated");
     }
     if (slug === "us-ca-snap") {
       for (const [stated, rounded, paid] of [[202.7, 202, 202], [8, 8, 0], [0, 0, 0]]) {
@@ -399,6 +404,21 @@ describe.skipIf(!hasEngine)("SNAP for the first month, on the compiled rules", (
       expect((await look(slug, "initial_month_benefit_level", numbers)).value).toBeNull();
       const certified = { household_certified_for_participation_in_food_stamp_program: true, household_was_not_certified_for_participation_during_prior_period: true };
       expect((await look(slug, "initial_month_benefit_level", { ...numbers, ...certified })).value).toBe(149);
+    }
+  }, 60_000);
+
+  it.each(STATES)("%s: keeps the right $0 of a full month, with the first month unstated or answered no", async (slug) => {
+    // An older household with too much income for an amount. New York calls it eligible, California denies it.
+    const facts = { ...answers(slug).facts, household_size: 3, snap_member_is_elderly_or_disabled: true, snap_total_monthly_unearned_income: 2_900 };
+    for (const month of [facts, { ...facts, household_initial_month: false }] as Facts[]) {
+      const live = await before(slug, month);
+      expect(values(live.outputs)).toEqual({ snap_eligible: slug === "us-ny-snap" ? "holds" : "not_holds", snap_benefit: 0 });
+      const result = await snap(slug, month);
+      expect(result).toEqual(live);
+      expect(result.taken_as_given).toMatchObject({ result: "$0" });
+      expect(result.applied.disclosures).not.toContain(REASON);
+      const looked = await look(slug, "snap_benefit", month);
+      expect([looked.value, looked.not_calculated, looked.taken_as_given]).toEqual([0, undefined, expect.objectContaining({ result: "$0" })]);
     }
   }, 60_000);
 
