@@ -24,13 +24,22 @@
 import { allCorpusPaths } from "./catalog";
 import { amendmentForModule, type StatutoryAmendment } from "./amendments";
 import { corpusPathToUrl, legalIdToUrl } from "./legal-links";
+import { logFailure } from "./server-log";
 
 const CORPUS_API_BASE =
   process.env.AXIOM_CORPUS_API ?? "https://axiom-foundation.org/api/axiom";
 
 const CORPUS_PATH_BY_FILE = allCorpusPaths();
-/** An address without what a spelling may change: case, empty parts. */
-const spelled = (path: string) => path.toLowerCase().split("/").map((part) => part.trim()).filter(Boolean).join("/");
+/** An address as a request would read it (`.` and `..` resolved), without what
+ *  a spelling may change too: case, empty parts. */
+function spelled(path: string): string {
+  try {
+    const { pathname } = new URL(`https://corpus/${encodeURI(path)}`);
+    return decodeURI(pathname).toLowerCase().split("/").map((part) => part.trim()).filter(Boolean).join("/");
+  } catch {
+    return ""; // half a character: no request could be sent for it either
+  }
+}
 const CATALOG_ADDRESSES = new Map(
   Object.entries(CORPUS_PATH_BY_FILE)
     .flatMap(([id, declared]) => [declared, structuralCorpusPath(id)])
@@ -125,7 +134,10 @@ async function tryFetch(citationPath: string): Promise<Fetched | null> {
       `${CORPUS_API_BASE}/documents/${encodeURI(citationPath)}`,
       { next: { revalidate: 86_400 } }
     );
-    if (!r.ok) return null;
+    if (!r.ok) {
+      if (r.status >= 500) logFailure("document");
+      return null;
+    }
     const json = (await r.json()) as {
       rule?: { heading?: string; body?: string; source_url?: string };
       data?: { heading?: string; body?: string; source_url?: string };
@@ -141,6 +153,7 @@ async function tryFetch(citationPath: string): Promise<Fetched | null> {
       source_url: checkedSourceUrl(citationPath, typeof doc?.source_url === "string" ? doc.source_url : null),
     };
   } catch {
+    logFailure("document");
     return null;
   }
 }

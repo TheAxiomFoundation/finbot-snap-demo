@@ -42,7 +42,6 @@ import { amendmentRef, appliedAmendment, type AmendmentRef } from "./amendments"
 import { citationUrl } from "./citations";
 import artifactsLock from "../../artifacts.lock.json";
 import { programDisclosures } from "./catalog-overlay";
-import { logFailedCheck } from "./server-log";
 import type { AssumedMemberSlot } from "./assumed-slots";
 import { annualUpdateDisclosure, annualUpdateWarning, overdueAnnualUpdates, periodStartDate } from "./annual-updates";
 import { allowanceSlots, allowanceWarning, defaultedAllowanceFlags, noAllowanceNote } from "./added-allowances";
@@ -2161,16 +2160,13 @@ async function lookupMemberChecks(
     try {
       const checkedBuilt = buildRequest({ ...options, memberChecks: attempt.map((g) => g.name) });
       const checked = shapeResult(program, checkedBuilt, await runCompiled(program.slug, checkedBuilt.request));
-      if (values(checked) !== values(shaped)) {
-        logFailedCheck(program.slug); // it changed the outputs
-        continue;
-      }
+      if (values(checked) !== values(shaped)) continue;
       const run: Parameters<typeof settle> = [checked, attempt, pendingCountWarnings.get(checkedBuilt)];
       if (attempt.every((g) => unanswered(checked, g).length === 0)) return settle(...run);
-      logFailedCheck(program.slug); // it came back incomplete
       partial ??= run;
     } catch {
-      logFailedCheck(program.slug);
+      // Left out, and without a line in the log: which check fails, and how
+      // often, says something about the household.
     }
   }
   return partial ? settle(...partial) : settle(shaped, []);
@@ -2204,7 +2200,6 @@ async function confirmCountWarning(options: BuildOptions, warning: PendingCountW
     const one = meant.length === 1;
     return `${warning.lead} ${one ? `Member ${meant[0]} fails` : `Members ${meant.join(", ")} fail`} it only on facts no one stated: with the unmet \`requires\`, and one group of each open \`requires_any\` entry, set as member_checks list them, ${one ? "it holds" : "each holds"}. If the user's description says ${one ? "that member" : "one of them"} should count, set those facts on it and look the value up again once; otherwise this value stands.`;
   } catch {
-    logFailedCheck(program.slug); // the warning is left out
     return null;
   }
 }
@@ -2279,7 +2274,6 @@ async function checkUnstatedAges(
         const after = valuesOf(shapeResult(program, probeBuilt, probeResponse).outputs);
         return { entry, age, after, rules: tracedRules(memberOneTrace(program, probeBuilt, probeResponse)) };
       } catch {
-        logFailedCheck(program.slug);
         return null;
       }
     })

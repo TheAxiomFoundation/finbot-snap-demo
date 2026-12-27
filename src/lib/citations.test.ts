@@ -57,14 +57,15 @@ describe("the address of a citation", () => {
     for (const [id, path] of [
       ["us:statutes/7/2015/f?rent=2846", "us/statute/7/2015/f"], ["us:statute/7/2015/f", "us/statute/7/2015/f"], ["us:statutes/7/2015/F/", "us/statute/7/2015/f"],
       ["us/statute/7/2015/f", "us/statute/7/2015/f"], ["us:statutes/7/2015", "us/statute/7/2015"], ["us:statute/7/2015", "us/statute/7/2015"],
-      ["us:regulations/7/273/4", "us/regulation/7/273/4"], ["us:regulation/7/273/4#snap_member_eligible", "us/regulation/7/273/4"],
+      ["us:regulations/7/273/4", "us/regulation/7/273/4"], ["us:regulations/7/273/./4", "us/regulation/7/273/4"],
+      ["us:regulations/7/273/5/../4", "us/regulation/7/273/4"], ["us:regulations//7/273/4", "us/regulation/7/273/4"], ["us:regulation/7/273/4#snap_member_eligible", "us/regulation/7/273/4"],
     ]) {
       requested.length = 0;
       expect(await fetchCitation(id), id).toMatchObject({ resolved: true, citation_path: path, url: corpusPathToUrl(path), body_excerpt: expect.any(String) });
       expect(requested, id).toEqual([path]);
     }
     requested.length = 0;
-    for (const id of ["us:statutes/7/2015/f/rent/2846", "us:statutes/7/2015/f&rent=2846", "us:statutes/99/1", "rent $2846", "", "constructor"]) {
+    for (const id of ["us:statutes/7/2015/f/rent/2846", "us:statutes/7/2015/f&rent=2846", "us:statutes/99/1", "us:statutes/7/2015/../rent/2846", "rent $2846", "", "constructor", "us:statutes/7/2015/\ud800"]) {
       expect(await fetchCitation(id), id).toMatchObject({ resolved: false, resolution: "not_fetched", body_excerpt: null });
     }
     expect(requested).toEqual([]);
@@ -76,6 +77,23 @@ describe("the address of a citation", () => {
       await fetchCitation(start + text);
       expect(requested.filter((path) => !catalog.has(path))).toEqual([]);
     }), { numRuns: 300, seed: 98 });
+  });
+
+  it("leaves one fixed line in the log when the document can't be had, and none when there is no such document", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const line = ["[finbot] a legal text could not be fetched"];
+    for (const [answer, lines] of [
+      [async () => new Response("{}", { status: 404 }), []], [async () => new Response("rent 2846", { status: 503 }), [line]],
+      [async () => new Response("rent 2846"), [line]], [async () => { throw new TypeError("fetch failed"); }, [line]],
+    ] as const) {
+      vi.resetModules();
+      vi.stubGlobal("fetch", vi.fn(answer));
+      error.mockClear();
+      const { fetchCitation } = await load();
+      for (const id of ["us:regulations/7-cfr/273/4", "us:statutes/7/2017/a"]) expect(await fetchCitation(id)).toMatchObject({ resolution: "not_found" });
+      expect(error.mock.calls).toEqual(lines);
+    }
+    error.mockRestore();
   });
 
   it("is fetched for every id in the catalog", async () => {

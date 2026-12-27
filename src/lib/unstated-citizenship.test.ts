@@ -222,7 +222,7 @@ describe("text or a number in a true/false fact", () => {
       expect(JSON.stringify(result)).toContain(Object.keys(facts)[0]);
       expect((result as { given: unknown[] }).given).toHaveLength(1);
     }
-    expect(warn.mock.calls).toEqual([["[finbot:tool-error] compute us-ny-snap"], ["[finbot:tool-error] compute us-ny-snap"]]);
+    expect(warn).not.toHaveBeenCalled();
     warn.mockRestore();
   });
 });

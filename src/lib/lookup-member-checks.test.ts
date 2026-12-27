@@ -62,7 +62,7 @@ describe.skipIf(!hasEngine)("lookup member checks run apart from the lookup", ()
     const result = await computeProgram(LOOKUP);
     expect(numericOutput(result, "eitc_maximum")).toBe(7316);
     expect(result.member_checks).toBeUndefined();
-    expect(error.mock.calls).toEqual([["[finbot] secondary check failed:", "us-fiit"]]);
+    expect(error).not.toHaveBeenCalled();
   }, 30_000);
 
   it("keeps the plain lookup when the second run gives a different value", async () => {
@@ -81,7 +81,7 @@ describe.skipIf(!hasEngine)("lookup member checks run apart from the lookup", ()
     const result = await computeProgram(LOOKUP);
     expect(numericOutput(result, "eitc_maximum")).toBe(7316);
     expect(result.member_checks).toBeUndefined();
-    expect(error.mock.calls).toEqual([["[finbot] secondary check failed:", "us-fiit"]]);
+    expect(error).not.toHaveBeenCalled();
   }, 30_000);
 
   // A warning that a gate counted none of the listed members is confirmed
@@ -103,8 +103,7 @@ describe.skipIf(!hasEngine)("lookup member checks run apart from the lookup", ()
     expect(numericOutput(result, "eitc_maximum")).toBe(664);
     expect(result.member_checks?.length).toBe(2);
     expect(result.applied.notes.filter(isCountWarning)).toEqual([]);
-    // Not which check: this one runs only when nobody counted.
-    expect(error.mock.calls).toEqual([["[finbot] secondary check failed:", "us-fiit"]]);
+    expect(error).not.toHaveBeenCalled();
   }, 30_000);
 
   it("runs once when the value counts members through no gate", async () => {
