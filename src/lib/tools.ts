@@ -14,6 +14,7 @@ import { z } from "zod";
 import { getCatalog, getProgram, searchOutputs, type CatalogProgram } from "./catalog";
 import { citationUrl, fetchCitation } from "./citations";
 import { programDisclosures } from "./catalog-overlay";
+import { computeProgram } from "./missing-number";
 import { describeProgramPayload } from "./describe";
 import { EngineError } from "./engine";
 import { isPaused, pausedReply, pausedSnapOf } from "./paused-programs";
@@ -28,7 +29,6 @@ import {
   UnknownRelationError,
   UnstatedCitizenshipError,
   buildRequest,
-  computeProgram,
   defaultPeriodFor,
   labelFor,
   lookupAmendment,
@@ -314,8 +314,8 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
     if (chat && refusal.kind === "member_cannot_get_snap") barredHere.set(refusal.program, refusal);
   };
   /** What a SNAP result took as given, for the line under the answer. */
-  const given = (options: BuildOptions, name: string, value: unknown): { taken_as_given?: Given } =>
-    options.program.program_id === "snap" ? { taken_as_given: { result: resultOf(name, value), facts: takenAsGiven(options) } } : {};
+  const given = (options: BuildOptions, name: string, value: unknown, firstMonth = false): { taken_as_given?: Given } =>
+    options.program.program_id === "snap" ? { taken_as_given: { result: firstMonth ? "The first month" : resultOf(name, value), facts: takenAsGiven(options) } } : {};
   return {
     list_programs: tool({
       description:
@@ -430,7 +430,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           if (withheld) return withheld;
           const { provenance, stamps, ...rest } = full;
           const headline = rest.outputs.find((o) => o.name === program.primary_output);
-          const result = { ...rest, ...given(options, program.primary_output, headline?.value) };
+          const result = { ...rest, ...given(options, program.primary_output, headline?.value, rest.not_calculated !== undefined) };
           onProvenance?.({ type: "provenance", tool: "compute", program: program.slug, stamps, provenance });
           return extraErrors.length === 0
             ? result
@@ -502,11 +502,12 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
             semantics: meta.semantics,
             unit: meta.unit,
             value: value?.value ?? null,
+            ...(shaped.not_calculated && { not_calculated: shaped.not_calculated }),
             // With a members list: the gates this value counts members
             // through, or the looked-up gate itself (`value` is member 1's),
             // per member, read like compute's.
             ...(shaped.member_checks && { member_checks: shaped.member_checks }),
-            ...(meta.semantics === "judgment" && (meta.requires || value?.requires_any) && {
+            ...(!shaped.not_calculated && meta.semantics === "judgment" && (meta.requires || value?.requires_any) && {
               ...(requires && { requires }),
               ...(value?.requires_any && { requires_any: value.requires_any }),
               ...(meta.requires_partial && { requires_partial: true }),
@@ -520,7 +521,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
             url: meta.id ? citationUrl(meta.id) : null,
             ...(amended && { amended_by: amended }),
             applied: shaped.applied,
-            ...(!tableValue && given(options, meta.name, value?.value)),
+            ...(!tableValue && given(options, meta.name, value?.value, shaped.not_calculated !== undefined)),
           };
         } catch (err) {
           try {

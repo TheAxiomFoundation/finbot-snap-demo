@@ -6,6 +6,7 @@
     "engine:setup": "bash scripts/setup-engine.sh",
     "artifacts:fetch": "tsx scripts/fetch-artifacts.ts",
     "catalog:generate": "tsx scripts/generate-catalog.ts",
+    "missing-numbers": "tsx scripts/missing-numbers.ts",
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
