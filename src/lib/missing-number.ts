@@ -46,13 +46,12 @@ const SETTLED: Record<string, Array<{ input: string; value: boolean; unless?: st
     },
   ],
   "us-de-tanf": [{ input: "household_has_minor_or_pregnant_member", value: false }],
-  // The first month comes to nothing. A share under $10 says so too.
+  // The first month comes to nothing. A share under $10 says so too. A denial
+  // for the month of the application doesn't: the first month can be the next.
   "us-ca-snap": [
     { input: "zero_benefit_level_due_to_proration", value: true },
     { input: "household_not_entitled_to_benefits_in_initial_month_under_section_63_503_324", value: true },
     { input: "household_entitled_to_benefits_for_initial_month", value: false },
-    { input: "household_denied_for_month_of_application_due_to_ineligibility", value: true },
-    { input: "household_ineligible_for_month_of_application_due_to_reported_estimated_or_anticipated_changes", value: true },
   ],
 };
 /** What such a fact doesn't settle for cash assistance, and what is said then. */
@@ -63,7 +62,7 @@ const STILL_OPEN: Record<string, { outputs: string[]; what: string; then: string
       "ca_payment_standard_net_unrounded_payment", "ca_payment_standard_test_met", "ca_payment_under_minimum_issuance_amount",
     ],
     what: "Arizona's payment standard or income limit",
-    then: "A family that isn't all registered to the case doesn't qualify either way.",
+    then: "The State can run its income test only once the whole family is registered to the case. Until then the rules don't find it eligible.",
   },
   "us-de-tanf": {
     outputs: ["de_tanf"],
