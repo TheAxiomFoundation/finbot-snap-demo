@@ -42,7 +42,7 @@ import {
 } from "./request-builder";
 import { resultOf, takenAsGiven, type Given } from "./snap-given";
 import { ageContradiction, questionBefore, SNAP_TABLE_VALUES, type ChatTurn, type HouseholdQuestion } from "./snap-household";
-import { countedElsewhere, memberRefusal, memberRules, type MemberRefusal } from "./snap-members";
+import { memberRefusal, memberRules, type MemberRefusal } from "./snap-members";
 import { undeterminedSnap } from "./snap-undetermined";
 
 const FactsSchema = z
@@ -313,11 +313,6 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
   const noteBarred = (refusal: MemberRefusal) => {
     if (chat && refusal.kind === "member_cannot_get_snap") barredHere.set(refusal.program, refusal);
   };
-  const barredBefore = (options: BuildOptions) => {
-    const refusal = barredHere.get(options.program.slug) ?? countedElsewhere(options, chat);
-    if (refusal) noteBarred(refusal);
-    return refusal;
-  };
   /** What a SNAP result took as given, for the line under the answer. */
   const given = (options: BuildOptions, name: string, value: unknown): { taken_as_given?: Given } =>
     options.program.program_id === "snap" ? { taken_as_given: { result: resultOf(name, value), facts: takenAsGiven(options) } } : {};
@@ -427,7 +422,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
             }
           });
           const options: BuildOptions = { program, period, facts, members, extraOutputs: validExtras };
-          const refusal = beforeSnap(options, false, chat) ?? barredBefore(options);
+          const refusal = beforeSnap(options, false, chat) ?? barredHere.get(program.slug);
           if (refusal) return refusal;
           const [full, barred, undetermined] = await Promise.all([computeProgram(options), memberRefusal(options), undeterminedSnap(options)]);
           if (barred) noteBarred(barred);
@@ -475,7 +470,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           if (paused) return pausedProgram(paused);
           const options: BuildOptions = { program, period, facts, members, outputsOverride: [meta.name] };
           const tableValue = SNAP_TABLE_VALUES.has(meta.name);
-          const refusal = beforeSnap(options, tableValue, chat) ?? (tableValue ? null : barredBefore(options));
+          const refusal = beforeSnap(options, tableValue, chat) ?? (tableValue ? undefined : barredHere.get(program.slug));
           if (refusal) return refusal;
           // A rule about one person (citizenship, say) rests on no income limit.
           const personal = tableValue || memberRules(program).some((rule) => rule.name === meta.name);

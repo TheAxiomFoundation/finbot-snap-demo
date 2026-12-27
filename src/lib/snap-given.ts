@@ -8,7 +8,6 @@
  */
 import type { InputRecord } from "./engine";
 import { buildRequest, isMemberCountSlot, labelFor, type BuildOptions } from "./request-builder";
-import { COUNTED_TWICE, IN_SHELTER } from "./snap-members";
 
 type Value = string | number | boolean;
 
@@ -69,12 +68,6 @@ const MONTHS_USED = ["snap_abawd_countable_months_in_three_year_period", "abawd_
 const WORK_FAILED = /^(?!student).*(work|abawd|employment).*(disqualified|noncompliance|sanctioned|failed)|(disqualified|failed|sanctioned|quit).*(work|abawd|employment|job)/;
 /** New York's facts about a person's cash assistance or SSI. */
 const CASH = /family_assistance|safety_net|ssi_benefits/;
-
-/** Inputs whose names say more about the visitor than the visitor may have. */
-const IN_FEWER_WORDS = [
-  { slots: [IN_SHELTER, "battered_shelter_resident"], said: "staying in a shelter" },
-  { slots: ["resource_access_depends_on_abusive_former_household_member"], said: "savings or property out of reach because of a former member of the household" },
-];
 
 /** Facts about each person, and what it means when they hold. */
 const PEOPLE: Array<{ when: (is: (slot: string) => boolean) => boolean; one: string; all: string; none: string }> = [
@@ -162,12 +155,6 @@ export function takenAsGiven(options: BuildOptions): string {
     });
     facts.push(`${facts.pop()}: ${statuses.join("; ")}`);
   }
-  for (const { slots, said } of IN_FEWER_WORDS) {
-    if (slots.some((slot) => value(slot) === true)) facts.push(said);
-    for (const slot of slots) named.add(slot);
-  }
-  if (sent.has(COUNTED_TWICE)) facts.push(value(COUNTED_TWICE) === true ? "somebody counts in another SNAP case" : "nobody counts in another SNAP case");
-  named.add(COUNTED_TWICE);
   // Whatever else was sent for the household in place of its default.
   for (const slot of program.inputs[program.primary_entity] ?? []) {
     const used = value(slot.name);

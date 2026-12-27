@@ -11,7 +11,7 @@
 import type { CatalogOutput, CatalogProgram } from "./catalog";
 import { EngineError, readOutput, runCompiled } from "./engine";
 import { buildRequest, isMemberCountSlot, queryKey, type BuildOptions, type Facts, type MemberSpec } from "./request-builder";
-import { memberFacts, statedAge, type ChatTurn } from "./snap-household";
+import { memberFacts, statedAge } from "./snap-household";
 
 /** The member rules, as California, Colorado and New York name them, and the
  *  outcome of somebody who can get SNAP. The programs of the other States test
@@ -38,9 +38,16 @@ export function memberRules(program: CatalogProgram): CatalogOutput[] {
   return program.outputs.filter((o) => o.entity === program.member_entity && gates.has(o.name) && Object.hasOwn(MEMBER_RULES, o.name));
 }
 
+/** Somebody counts in another SNAP household too, which only residents of such a
+ *  shelter may (7 CFR 273.3). */
+const COUNTED_TWICE = "household_contains_individual_participating_in_more_than_one_household_or_project_area";
+const IN_SHELTER = "resident_of_battered_women_and_children_shelter_and_prior_abusive_household_member";
+
 /** Facts that say by themselves that somebody in the household can't get SNAP.
  *  The four rules don't read them; most of Colorado's reach no result at all. */
 export const BARRED_MEMBER_FACTS: ReadonlySet<string> = new Set([
+  // All three
+  COUNTED_TWICE,
   // New York
   "household_member_ineligible_to_participate_in_snap",
   "household_member_disqualified_for_intentional_program_violation",
@@ -208,41 +215,6 @@ export async function everybodyPasses(options: BuildOptions, size: number | null
   }
 }
 
-/** One yes or no for the whole household, though it holds for one person or for
- *  everybody. Residents of a shelter for battered women may count twice. */
-export const COUNTED_TWICE = "household_contains_individual_participating_in_more_than_one_household_or_project_area";
-export const IN_SHELTER = "resident_of_battered_women_and_children_shelter_and_prior_abusive_household_member";
-export const COUNTED_ELSEWHERE =
-  "Somebody in your household seems to count in another SNAP case too, so please tell me which it is. " +
-  "If someone already gets SNAP this month in another household, I can leave out that person and their income. If that's true for everyone, you can't get SNAP a second time for this month. " +
-  "If you moved within the State and your case moved with you, I count everyone. " +
-  "I also count everyone if you're staying in a shelter for battered women and children and your old household with the person who abused you still counts you.";
-export const NOBODY_LEFT =
-  "If everyone in your household already gets SNAP this month in another household, you can't get it a second time for this month. If not, how many people should I calculate it for?";
-
-/** The question which SNAP case it is, when the call says that somebody counts
- *  in another one or that the user isn't sure. After it, or with a no, a call
- *  with everybody left out has no answer either: the rules would count one
- *  person. */
-export function countedElsewhere(options: BuildOptions, chat?: readonly ChatTurn[]): MemberRefusal | null {
-  const { program, facts = {}, members } = options;
-  const size = householdSize(options);
-  if (program.program_id !== "snap" || size === 1 || facts[IN_SHELTER] === true) return null;
-  const refusal = (error: string, hint: string): MemberRefusal =>
-    ({ error, kind: "member_cannot_get_snap", program: program.slug, hint: `Reply with the sentences in \`error\`, word for word, and give no amount. ${hint}` });
-  const asked = chat?.findLast((turn) => turn.role === "assistant")?.text.includes(COUNTED_ELSEWHERE);
-  if (size === null && (asked || (facts[COUNTED_TWICE] === false && (members?.length === 0 || facts.household_size === 0)))) {
-    return refusal(NOBODY_LEFT, "Call again only with household_size and one members[] entry for every person to count.");
-  }
-  if (facts[COUNTED_TWICE] !== true && !/^\s*(not sure|unsure|unknown)\s*$/i.test(String(facts[COUNTED_TWICE]))) return null;
-  return refusal(
-    COUNTED_ELSEWHERE,
-    "Add nothing about a shelter or abuse. If everybody counts elsewhere, don't call again: say they can't get SNAP a second time for this month. " +
-      "Otherwise call again after the user's next message, as the sentences say: without the person who counts elsewhere and their income, " +
-      `or with everybody after a move, and ${COUNTED_TWICE} false; in the shelter with everybody, and both that and ${IN_SHELTER} true.`
-  );
-}
-
 /** Why a SNAP result may not be given for this household, or null. */
 export async function memberRefusal(options: BuildOptions): Promise<MemberRefusal | null> {
   const { program, facts, members } = options;
@@ -272,7 +244,7 @@ export async function memberRefusal(options: BuildOptions): Promise<MemberRefusa
     };
   }
   const barred = everyone.some((own) =>
-    Object.entries(own).some(([name, value]) => BARRED_MEMBER_FACTS.has(name) && (value === true || (typeof value === "number" && value > 0)))
+    Object.entries(own).some(([name, value]) => BARRED_MEMBER_FACTS.has(name) && !(name === COUNTED_TWICE && own[IN_SHELTER] === true) && (value === true || (typeof value === "number" && value > 0)))
   );
   if (!barred && (await everybodyPasses(options, size)) === true) return null;
   if (size === null) {

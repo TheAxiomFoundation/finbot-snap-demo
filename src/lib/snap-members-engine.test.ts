@@ -3,8 +3,8 @@ import { describe, expect, it } from "vitest";
 import { answers, engineAvailable, numericOutput, SNAP_TEST_PERIOD } from "../../scripts/snap-scenarios";
 import { getProgram } from "./catalog";
 import { computeProgram, type Facts, type ShapedResult } from "./request-builder";
-import { COUNTED_ELSEWHERE, IN_SHELTER, NOBODY_LEFT } from "./snap-members";
-import { createTools, tools } from "./tools";
+import { MEMBER_CANNOT_GET_SNAP } from "./snap-members";
+import { tools } from "./tools";
 
 // The pinned rules, with exactly the fact a visitor would state on a member
 // and nothing else: the defaults beside it must not cancel it.
@@ -21,11 +21,11 @@ const EARNED = { "us-ca-snap": "snap_gross_monthly_earned_income", "us-co-snap":
 const slugs = Object.keys(EARNED) as Array<keyof typeof EARNED>;
 const context = { toolCallId: "snap-members-engine-test", messages: [] };
 
-const call = (program: keyof typeof EARNED, members: Facts[], earned = 1000) => {
+const call = (program: keyof typeof EARNED, members: Facts[]) => {
   const given = answers(program);
   return {
     program, period: SNAP_TEST_PERIOD,
-    facts: { ...given.facts, household_size: members.length, [EARNED[program]]: earned },
+    facts: { ...given.facts, household_size: members.length, [EARNED[program]]: 1000 },
     members: members.map((facts) => ({ facts })),
   };
 };
@@ -59,45 +59,34 @@ describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real en
     }
   }, 120_000);
 
-  it.each(slugs)("%s: a yes to somebody counting in another household too asks which case it is, and each answer has its result", async (slug) => {
+  it.each(slugs)("%s: no answer for a family in which somebody counts in another SNAP household too, but the rules' own in a shelter or for one person", async (slug) => {
     const TWICE = "household_contains_individual_participating_in_more_than_one_household_or_project_area";
-    const [mother, father, girl] = [40, 42, 16].map((member_age) => ({ facts: { member_age } }));
-    const ask = async (facts: Facts, ...members: Array<{ facts: Facts }>) => {
-      const args = { program: slug, period: SNAP_TEST_PERIOD, facts: { ...answers(slug).facts, household_size: members.length, ...facts }, members };
-      return [await tools.compute.execute!(args, context), await tools.lookup_value.execute!({ ...args, output: "snap_eligible" }, context)] as unknown as [ShapedResult & { kind?: string }, Record<string, unknown>];
+    const SHELTER = "resident_of_battered_women_and_children_shelter_and_prior_abusive_household_member";
+    const family: Facts[] = [{ member_age: 40 }, { member_age: 42 }, { member_age: 16 }];
+    const both = async (facts: Facts, members?: Facts[]) => {
+      const args = { program: slug, period: SNAP_TEST_PERIOD, facts: { ...answers(slug).facts, household_size: members?.length ?? 3, ...facts }, members: members?.map((own) => ({ facts: own })) };
+      const live = await computeProgram({ ...args, program: getProgram(slug)! });
+      return { live, results: [await tools.compute.execute!(args, context), await tools.lookup_value.execute!({ ...args, output: "snap_benefit" }, context)] as unknown as [ShapedResult & { kind?: string }, Record<string, unknown>] };
     };
-    for (const facts of [{ [TWICE]: true }, { [TWICE]: true, [IN_SHELTER]: false }, { [TWICE]: "not sure" }] as Facts[]) {
-      for (const result of await ask(facts, mother, father, girl)) {
-        expect(result).toMatchObject({ kind: "member_cannot_get_snap", error: COUNTED_ELSEWHERE });
+    for (const members of [family, undefined]) {
+      for (const result of (await both({ [TWICE]: true }, members)).results) {
+        expect(result).toMatchObject({ kind: "member_cannot_get_snap", error: MEMBER_CANNOT_GET_SNAP });
         expect(result).not.toHaveProperty("outputs");
         expect(result).not.toHaveProperty("value");
       }
     }
-    // Left out; moved with the case; in the shelter.
-    for (const [facts, ages] of [[{ [TWICE]: false }, [40, 42]], [{ [TWICE]: false }, [40, 42, 16]], [{ [TWICE]: true, [IN_SHELTER]: true }, [40, 16]]] as const) {
-      const [computed, looked] = await ask(facts, ...ages.map((member_age) => ({ facts: { member_age } })));
-      const amount = numericOutput(await plain(slug, ages.map((member_age) => ({ member_age })), 0), "snap_benefit");
+    for (const facts of [{ [TWICE]: true, [SHELTER]: true }, { [TWICE]: false }] as Facts[]) {
+      const { live, results: [computed, looked] } = await both(facts, family);
+      const amount = numericOutput(live, "snap_benefit");
       expect(amount).toBeGreaterThan(0);
-      expect(numericOutput(computed, "snap_benefit"), JSON.stringify(facts)).toBe(amount);
-      expect(looked.value, JSON.stringify(facts)).toBe("holds");
+      expect([numericOutput(computed, "snap_benefit"), looked.value], JSON.stringify(facts)).toEqual([amount, amount]);
     }
-    // Everybody left out.
-    const asked = createTools(undefined, [{ role: "user", text: "Food stamps? No savings, nobody is 60 or disabled, not in New York City." }, { role: "assistant", text: COUNTED_ELSEWHERE }, { role: "user", text: "All of us." }]);
-    const unsized: Facts = Object.fromEntries(Object.entries(answers(slug).facts).filter(([name]) => name !== "household_size"));
-    for (const [from, args] of [
-      [tools, { facts: { ...unsized, [TWICE]: false }, members: [] }], [tools, { facts: { ...unsized, [TWICE]: false, household_size: 0 } }], [asked, { facts: unsized, members: [] }], [asked, { facts: unsized }],
-    ] as const) {
-      const call = { program: slug, period: SNAP_TEST_PERIOD, facts: args.facts, ...("members" in args && { members: [] }) };
-      for (const result of [await from.compute.execute!(call, context), await from.lookup_value.execute!({ ...call, output: "snap_benefit" }, context)]) {
-        expect(result, JSON.stringify(args)).toMatchObject({ kind: "member_cannot_get_snap", error: NOBODY_LEFT });
-        expect(result).not.toHaveProperty("outputs");
-        expect(result).not.toHaveProperty("value");
-      }
-    }
-    // One person alone: as before, $0, and in Colorado no answer yet.
-    const [alone, looked] = await ask({ [TWICE]: true }, mother);
+    // The shelter speaks for this fact alone.
+    const refused = await both({ [TWICE]: true, [SHELTER]: true }, [...family, { member_refused_or_failed_to_provide_or_apply_for_ssn: true }]);
+    for (const result of refused.results) expect(result).toHaveProperty("kind", "member_cannot_get_snap");
+    const [alone, looked] = (await both({ [TWICE]: true }, [{ member_age: 40 }])).results;
     if (slug === "us-co-snap") expect([alone.kind, looked.kind]).toEqual(["snap_not_determined", "snap_not_determined"]);
-    else expect([numericOutput(alone, "snap_benefit"), looked.value]).toEqual([0, "not_holds"]);
+    else expect([numericOutput(alone, "snap_benefit"), looked.value]).toEqual([0, 0]);
   }, 60_000);
 
   it.each(slugs)("%s: a person living alone gets the rules' own answer", async (slug) => {

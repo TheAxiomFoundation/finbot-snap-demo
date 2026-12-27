@@ -25,7 +25,7 @@ const line = (...args: Parameters<typeof options>) => takenAsGiven(options(...ar
 const sentIn = (request: ExecutionRequest, slot: string) =>
   Object.fromEntries(request.dataset.inputs.filter((i) => i.name.endsWith(`#input.${slot}`)).map((i) => [i.entity_id, i.value.value]));
 
-const PEOPLE = "nobody is 60 or over or disabled, everybody is a U.S. citizen, everybody has a Social Security number, nobody is in college, nobody counts in another SNAP case";
+const PEOPLE = "nobody is 60 or over or disabled, everybody is a U.S. citizen, everybody has a Social Security number, nobody is in college";
 const NOTHING = "earnings, other income, rent or mortgage, savings, child care, child support paid or medical costs";
 
 describe("what a SNAP result took as given", () => {
@@ -52,19 +52,6 @@ describe("what a SNAP result took as given", () => {
       "you live in California, 1 person, $300 a month in other income, $200 a month in child care, $100 a month in child support paid, " +
       `$50 a month in medical costs, heating or cooling paid separately, ${PEOPLE}, no earnings, rent or mortgage or savings, the work rules are met`
     );
-  });
-
-  it("says no more than that somebody stays in a shelter, or can't reach what a former member of the household holds", () => {
-    const SHELTER: Facts = { resident_of_battered_women_and_children_shelter_and_prior_abusive_household_member: true };
-    const COLORADO: Facts = { battered_shelter_resident: true, resource_access_depends_on_abusive_former_household_member: true };
-    const cases: Array<[string, Facts]> = [...slugs.map((slug): [string, Facts] => [slug, SHELTER]), ["us-co-snap", COLORADO], ["us-co-snap", { ...SHELTER, ...COLORADO }]];
-    for (const [slug, facts] of cases) {
-      const full = line(slug, facts, [{}, {}]);
-      expect(full.match(/staying in a shelter/g), slug).toHaveLength(1);
-      expect(full, slug).not.toMatch(/batter|abus|women/i);
-      expect(full.includes("out of reach because of a former member of the household"), slug).toBe("battered_shelter_resident" in facts);
-      expect(line(slug, {}, [{}, {}]), slug).not.toMatch(/staying in a shelter|out of reach/);
-    }
   });
 
   it("says where in New York, and that somebody doesn't live in the State", () => {
