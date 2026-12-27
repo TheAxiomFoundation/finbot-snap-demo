@@ -13,7 +13,7 @@ import { runCompiled } from "./engine";
 import * as grounding from "./grounding";
 import * as pausedAnswers from "./paused-answer";
 import { answerStream, chatTurns, pausedComparison, withoutPausedResults, type ToolOutcome } from "./paused-answer";
-import { PAUSED_PROGRAMS, pausedReply } from "./paused-programs";
+import { isPausedSnap, PAUSED_PROGRAMS, pausedReply } from "./paused-programs";
 import * as prefetch from "./prefetch";
 import * as prompts from "./prompts";
 import { MEMBER_CANNOT_GET_SNAP } from "./snap-members";
@@ -84,6 +84,18 @@ describe("an answer in which a paused State's SNAP was refused", () => {
   });
 });
 
+describe("an answer in which a paused State's cash assistance was refused", () => {
+  const CONNECTICUT = pausedReply("us-ct-tanf");
+  const refused = result("us-ct-tanf", { error: CONNECTICUT, kind: "program_paused", program: "us-ct-tanf" });
+
+  it("holds the reply once, above the text, and keeps every other program's amount", async () => {
+    const others = "**Utah pays up to $662 a month.**\nSNAP for one person is at most $298 a month.\nYour federal tax is $5,752.";
+    expect(await shown([...refused, text(others), ...END], ["Cash assistance in Connecticut or Utah?"])).toBe(`${CONNECTICUT}\n\n${others}`);
+    expect(await shown([...refused, text(CONNECTICUT), ...END], ["TFA in Connecticut?"])).toBe(CONNECTICUT);
+    expect(await shown([...refused, ...END], ["TFA in Connecticut?"])).toBe(CONNECTICUT);
+  });
+});
+
 describe("the line under a SNAP amount", () => {
   const given = (amount: number, facts: string) => ({ taken_as_given: { result: `$${amount}`, facts } });
   const LINE = "This takes as given: A. If one of these is wrong, tell me.";
@@ -149,6 +161,25 @@ describe("the history of an open chat", () => {
     const reply = { role: "assistant", content: GEORGIA, parts: [{ type: "text", text: GEORGIA }] };
     expect(messages).toEqual([user(ASKED), reply, user("And per year?"), reply, user("What was my amount again?")]);
     expect(outcomes).toEqual([]);
+  });
+
+  it("a turn with another program's result goes too, for cash assistance as for SNAP", () => {
+    const tax = { program: "us-fiit", name: "regular_tax_before_credits", value: 5752 };
+    const mixed = (slug: string, value: object) => {
+      const both = turn("**$0 a month.** Your federal tax is $5,752.", "compute", { program: slug }, value);
+      const [first] = both.toolInvocations;
+      const second = { ...first, toolCallId: "tax", toolName: "lookup_value", args: { program: "us-fiit", output: tax.name }, result: tax };
+      return [user("Both, please"), { ...both, toolInvocations: [first, second], parts: [{ type: "tool-invocation", toolInvocation: second }, ...both.parts] }, user("And per year?")];
+    };
+    for (const [slug, value] of [
+      ["us-ga-snap", georgia], ["us-ct-tanf", { program: "us-ct-tanf", outputs: [{ name: "ct_tfa", value: 0 }] }],
+      ["us-az-tanf", { program: "us-az-tanf", outputs: [{ name: "az_tanf", value: 0 }] }],
+    ] as const) {
+      const { messages, outcomes } = withoutPausedResults(mixed(slug, value));
+      const reply = pausedReply(slug);
+      expect(messages, slug).toEqual([user("Both, please"), { role: "assistant", content: reply, parts: [{ type: "text", text: reply }] }, user("And per year?")]);
+      expect(outcomes, slug).toEqual([]);
+    }
   });
 
   it("the same in the AI SDK's own message format, without orphaned tool results", () => {
@@ -329,7 +360,7 @@ describe("the routes", () => {
   });
 
   it("the compare column gives the paused State's reply only where the last question names it, without asking the model", async () => {
-    for (const slug of Object.keys(PAUSED_PROGRAMS)) {
+    for (const slug of Object.keys(PAUSED_PROGRAMS).filter(isPausedSnap)) {
       const model = modelOf([say("About $485 a month.")]);
       const doGenerate = vi.spyOn(model, "doGenerate");
       const response = await route("raw/route.ts", model)(`How much SNAP would I get in ${PAUSED_PROGRAMS[slug].state}?`);
@@ -338,6 +369,7 @@ describe("the routes", () => {
     }
     for (const texts of [
       ["I moved from Florida to New York. SNAP?"], ["SNAP in Georgia?", GEORGIA, "And my federal tax on $60,000?"], ["What's my federal tax on $60,000 in Georgia?"],
+      ["How much cash assistance would I get in Connecticut?"], ["Does Connecticut pay more SNAP than Vermont?"],
     ]) expect(pausedComparison(chat(...texts)), texts.at(-1)).toBeNull();
     const response = await route("raw/route.ts", modelOf([say("About $4,000.")]))("What's my federal tax on $60,000 in Georgia?");
     expect(await response.json()).toEqual({ text: "About $4,000." });

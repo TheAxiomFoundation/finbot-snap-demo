@@ -41,6 +41,10 @@ vi.mock("./engine", async (importOriginal) => ({
 
 const programs = catalog.getCatalog().programs;
 const paused = Object.keys(PAUSED_PROGRAMS);
+const pausedSnap = paused.filter((slug) => catalog.getProgram(slug)!.program_id === "snap");
+const pausedCash = paused.filter((slug) => !pausedSnap.includes(slug));
+/** The figures in a reply that say which number is missing. */
+const withoutTheGap = (text: string) => text.replaceAll("the 1992 poverty level", "").replaceAll("55 percent of the poverty level", "");
 const available = programs.filter((p) => !isPaused(p.slug));
 const onProvenance = vi.fn();
 const tools = createTools(onProvenance);
@@ -59,26 +63,31 @@ beforeEach(() => {
 });
 
 describe("the list of paused programs", () => {
-  it("is these eight States", () => {
-    expect(paused.sort()).toEqual([
-      "us-al-snap", "us-az-snap", "us-fl-snap", "us-ga-snap", "us-ma-snap", "us-nc-snap", "us-sc-snap", "us-tn-snap",
+  it("is these eight States' SNAP and two States' cash assistance", () => {
+    expect([...paused].sort()).toEqual([
+      "us-al-snap", "us-az-snap", "us-az-tanf", "us-ct-tanf", "us-fl-snap", "us-ga-snap", "us-ma-snap", "us-nc-snap", "us-sc-snap", "us-tn-snap",
     ]);
   });
 
-  it("names SNAP programs of the catalog by their State", () => {
+  it("names programs of the catalog by their State", () => {
     for (const slug of paused) {
-      expect(catalog.getProgram(slug), slug).toMatchObject({ program_id: "snap", display_name: `${PAUSED_PROGRAMS[slug].state} SNAP` });
+      expect(catalog.getProgram(slug)!.display_name, slug).toBe(`${PAUSED_PROGRAMS[slug].state} ${pausedSnap.includes(slug) ? "SNAP" : "TANF"}`);
     }
   });
 
   it("gives each a plain reply with no figure and nothing internal", () => {
+    const office = "Your State's cash assistance office can tell you whether you qualify and for how much.";
+    const cash: Record<string, string> = {
+      "us-az-tanf": `Axiom can't calculate cash assistance for Arizona yet: the payment standard is a share of the 1992 poverty level, and Axiom's rules don't have that number. ${office}`,
+      "us-ct-tanf": `Axiom can't calculate cash assistance for Connecticut yet: the need standard is 55 percent of the poverty level, and Axiom's rules don't have that number. ${office}`,
+    };
     for (const slug of paused) {
       const { state, gap } = PAUSED_PROGRAMS[slug];
-      const reason = `Axiom can't calculate SNAP for ${state} yet: its ${state} rules ${gap}, so an amount could be wrong. Your State's SNAP office can tell you whether you qualify and for how much.`;
+      const reason = cash[slug] ?? `Axiom can't calculate SNAP for ${state} yet: its ${state} rules ${gap}, so an amount could be wrong. Your State's SNAP office can tell you whether you qualify and for how much.`;
       expect(pausedReply(slug)).toBe(`${reason} I can still explain the law, or estimate other programs.`);
       expect(pausedNotice(slug)).toBe(`${reason} The chatbot can still explain the law, or estimate other programs.`);
       for (const text of [pausedReply(slug), pausedNotice(slug)]) {
-        expect(text).not.toMatch(/[$\d_`]|\bus-|encod|engine|input|slug|spec\b|release|artifact|issue|github|rulespec|review/i);
+        expect(withoutTheGap(text)).not.toMatch(/[$\d_`]|\bus-|encod|engine|input|slug|spec\b|release|artifact|issue|github|rulespec|review/i);
       }
     }
   });
@@ -89,7 +98,7 @@ describe("the list of paused programs", () => {
       delete PAUSED_PROGRAMS[slug];
       try {
         expect(await call(tools.describe_program, { program: slug })).toEqual(describeProgramPayload(catalog.getProgram(slug)!));
-        expect(detectProgramSlugs(`How much SNAP would I get in ${line.state}?`)).toEqual([slug]);
+        expect(detectProgramSlugs(`How much ${line.program ?? "SNAP"} would I get in ${line.state}?`)).toEqual([slug]);
       } finally {
         PAUSED_PROGRAMS[slug] = line;
       }
@@ -112,7 +121,7 @@ describe("the tools", () => {
       for (const result of results) {
         expect(result).toEqual({ error: pausedReply(slug), kind: "program_paused", program: slug, hint: expect.any(String) });
         // Nothing the model could pass on as an amount, a limit or a year.
-        expect(JSON.stringify(result)).not.toMatch(/[$\d]/);
+        expect(withoutTheGap(JSON.stringify(result))).not.toMatch(/[$\d]/);
       }
     }
     expect(runCompiled).not.toHaveBeenCalled();
@@ -136,7 +145,7 @@ describe("the tools", () => {
   it("still list a paused program and find its rules, for questions about the law", async () => {
     for (const slug of paused) {
       const { jurisdiction } = catalog.getProgram(slug)!;
-      const listed = await call(tools.list_programs, { jurisdiction, search: "snap resource eligible" });
+      const listed = await call(tools.list_programs, { jurisdiction, search: pausedSnap.includes(slug) ? "snap resource eligible" : "payment standard" });
       expect(listed.programs).toContainEqual(expect.objectContaining({ slug, paused: true }));
       expect(listed.search_matches).toContainEqual(expect.objectContaining({ program: slug, legal_id: expect.any(String) }));
     }
@@ -192,7 +201,7 @@ describe("another program or another State's program", () => {
   });
 
   it("calculates no other State's SNAP for a visitor who names a paused State before asking where they live", async () => {
-    for (const slug of paused) {
+    for (const slug of pausedSnap) {
       const asked = createTools(onProvenance, [{ role: "user", text: `I live in ${PAUSED_PROGRAMS[slug].state}. No savings, nobody is disabled. SNAP?` }]);
       for (const program of ["us-ca-snap", "us-co-snap", "us-ny-snap"]) {
         const args = { ...answers(program), program };
@@ -205,16 +214,22 @@ describe("another program or another State's program", () => {
     }
     expect(runCompiled).not.toHaveBeenCalled();
   });
+
+  it("calculates SNAP elsewhere for a visitor who names a State whose cash assistance is paused", async () => {
+    // Arizona's SNAP is paused too, so its name asks for the State.
+    const asked = createTools(onProvenance, [{ role: "user", text: "I moved from Connecticut to New York City. No savings, nobody is disabled. SNAP?" }]);
+    expect(await call(asked.compute, { program: "us-ny-snap", ...answers("us-ny-snap") })).toMatchObject({ program: "us-ny-snap", primary_output: "snap_benefit" });
+  });
 });
 
 describe("the name of a paused State", () => {
   it("is read in full, as whole words, and nothing else is", () => {
     const only = (text: string, slug: string) => expect(pausedStatesIn(text), text).toEqual([slug]);
-    for (const slug of paused) {
+    for (const slug of pausedSnap) {
       only(`How much SNAP in ${PAUSED_PROGRAMS[slug].state}?`, slug);
       only(`how much snap in ${PAUSED_PROGRAMS[slug].state.toLowerCase()}`, slug);
     }
-    for (const text of ["My ma gets SNAP in New York", "Al and I live in LA", "What does SNAP pay in Colorado?", "Atlanta, GA", "the Georgian language"]) {
+    for (const text of ["My ma gets SNAP in New York", "Al and I live in LA", "What does SNAP pay in Colorado?", "Cash assistance in Connecticut?", "Atlanta, GA", "the Georgian language"]) {
       expect(pausedStatesIn(text), text).toEqual([]);
     }
   });
@@ -222,7 +237,9 @@ describe("the name of a paused State", () => {
 
 describe("what the model is told", () => {
   it("the pre-fetch leaves a paused program out, and only that one", () => {
-    for (const slug of paused) {
+    for (const slug of pausedCash) expect(prefetchSection(`How much cash assistance would I get in ${PAUSED_PROGRAMS[slug].state}?`), slug).toBeNull();
+    expect(detectProgramSlugs("I moved from Connecticut to New York. How much SNAP would I get here?")).toEqual(["us-ny-snap"]);
+    for (const slug of pausedSnap) {
       const { state } = PAUSED_PROGRAMS[slug];
       for (const question of [`How much SNAP would I get in ${state}?`, `I live in ${state}. Just estimate my food stamps.`]) {
         expect(prefetchSection(question), question).toBeNull();
@@ -251,8 +268,9 @@ describe("what the model is told", () => {
   });
 
   it("no start question asks about a paused program", () => {
+    for (const slug of pausedCash) expect(STARTERS.join(" ")).not.toContain(PAUSED_PROGRAMS[slug].state);
     for (const starter of STARTERS.filter((s) => s.includes("SNAP"))) {
-      for (const slug of paused) expect(starter).not.toContain(PAUSED_PROGRAMS[slug].state);
+      for (const slug of pausedSnap) expect(starter).not.toContain(PAUSED_PROGRAMS[slug].state);
     }
   });
 });
@@ -296,10 +314,14 @@ describe("the pages", () => {
   it("the front page counts what the list leaves", () => {
     const Page = loadPage("page.tsx", { "@/components/FinBotPage": { FinBotPage: () => null } });
     const props = Page().props as { coverage: coverage.CoverageSummary; programCoverage: coverage.ProgramCoverageStatuses };
-    const states = programs.filter((p) => p.program_id === "snap").length - paused.length;
+    const states = programs.filter((p) => p.program_id === "snap").length - pausedSnap.length;
     expect(props.coverage.total).toBe(programs.length - paused.length);
     expect(props.coverage.groups.find((g) => g.key === "snap")).toMatchObject({ count: states, phrase: `SNAP in ${states} states` });
     expect(coverage.coverageSentence(props.coverage)).toContain(`SNAP in ${states} states`);
+    const cash = (list: typeof programs) => coverage.summarizeCoverage(list, (p) => p.display_name).groups.find((g) => g.key === "cash")!;
+    expect(props.coverage.groups.find((g) => g.key === "cash")).toEqual(cash(available));
+    expect(cash(available).count).toBe(cash(programs).count - pausedCash.length);
+    for (const slug of pausedCash) expect(cash(available).members.join(" "), slug).not.toContain(catalog.getProgram(slug)!.jurisdiction.slice(3).toUpperCase());
     expect(Object.keys(props.programCoverage).sort()).toEqual(available.map((p) => p.slug).sort());
   });
 

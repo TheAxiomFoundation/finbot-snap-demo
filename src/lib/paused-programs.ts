@@ -8,16 +8,18 @@
  * To bring a State back, delete its line; no other code needs an edit. The
  * one test that names the States then fails until its list is shortened too,
  * so that no State comes back by accident. Do it once the pinned release's
- * rules test what the line says they don't: with the line gone, nothing in
+ * rules do what the line says they don't: with the line gone, nothing in
  * the app warns about it any more.
  */
 import type { CatalogOutput, CatalogProgram } from "./catalog";
 
 const NO_SAVINGS_OR_RESIDENCE_TEST = "don't check a household's savings or whether it lives in the State";
 const NO_ELIGIBILITY_TEST = "don't test whether a household qualifies at all";
+const NO_NUMBER = "and Axiom's rules don't have that number";
 
-/** Program slug → the State, and what its rules leave out. */
-export const PAUSED_PROGRAMS: Record<string, { state: string; gap: string }> = {
+/** Program slug → the State, and what its rules leave out. A program other than
+ *  SNAP has its name, and a gap that says for itself why there is no amount. */
+export const PAUSED_PROGRAMS: Record<string, { state: string; gap: string; program?: string }> = {
   "us-al-snap": { state: "Alabama", gap: NO_SAVINGS_OR_RESIDENCE_TEST },
   "us-az-snap": { state: "Arizona", gap: NO_ELIGIBILITY_TEST },
   "us-fl-snap": { state: "Florida", gap: NO_SAVINGS_OR_RESIDENCE_TEST },
@@ -26,6 +28,8 @@ export const PAUSED_PROGRAMS: Record<string, { state: string; gap: string }> = {
   "us-nc-snap": { state: "North Carolina", gap: NO_SAVINGS_OR_RESIDENCE_TEST },
   "us-sc-snap": { state: "South Carolina", gap: NO_SAVINGS_OR_RESIDENCE_TEST },
   "us-tn-snap": { state: "Tennessee", gap: NO_SAVINGS_OR_RESIDENCE_TEST },
+  "us-az-tanf": { state: "Arizona", program: "cash assistance", gap: `the payment standard is a share of the 1992 poverty level, ${NO_NUMBER}` },
+  "us-ct-tanf": { state: "Connecticut", program: "cash assistance", gap: `the need standard is 55 percent of the poverty level, ${NO_NUMBER}` },
 };
 
 export function isPaused(slug: string): boolean {
@@ -33,8 +37,9 @@ export function isPaused(slug: string): boolean {
 }
 
 function pausedReason(slug: string): string {
-  const { state, gap } = PAUSED_PROGRAMS[slug];
-  return `Axiom can't calculate SNAP for ${state} yet: its ${state} rules ${gap}, so an amount could be wrong. Your State's SNAP office can tell you whether you qualify and for how much.`;
+  const { state, gap, program } = PAUSED_PROGRAMS[slug];
+  const why = program ? gap : `its ${state} rules ${gap}, so an amount could be wrong`;
+  return `Axiom can't calculate ${program ?? "SNAP"} for ${state} yet: ${why}. Your State's ${program ?? "SNAP"} office can tell you whether you qualify and for how much.`;
 }
 
 /** What the chatbot answers for a paused program. */
@@ -47,9 +52,12 @@ export function pausedNotice(slug: string): string {
   return `${pausedReason(slug)} The chatbot can still explain the law, or estimate other programs.`;
 }
 
-/** The paused programs whose State a text names in full, as whole words. */
+/** Whether a paused program is a State's SNAP. */
+export const isPausedSnap = (slug: string): boolean => isPaused(slug) && !PAUSED_PROGRAMS[slug].program;
+
+/** The paused SNAP programs whose State a text names in full, as whole words. */
 export const pausedStatesIn = (text: string): string[] =>
-  Object.keys(PAUSED_PROGRAMS).filter((slug) => new RegExp(`\\b${PAUSED_PROGRAMS[slug].state}\\b`, "i").test(text));
+  Object.keys(PAUSED_PROGRAMS).filter((slug) => isPausedSnap(slug) && new RegExp(`\\b${PAUSED_PROGRAMS[slug].state}\\b`, "i").test(text));
 
 /** Whether a rule under another program is a food stamp rule. Florida's cash
  *  program is encoded from a manual that covers both, which numbers its food
