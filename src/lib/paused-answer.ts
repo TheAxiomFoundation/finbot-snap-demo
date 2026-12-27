@@ -5,14 +5,13 @@
  * - A refusal is the server's to state: the paused State's reply, or the
  *   tools' question, stands in the answer whatever the model writes.
  * - Under every SNAP result it prints what the calculation took as given
- *   (snap-given.ts). Before that it says that the part of the first month
- *   can't be calculated yet, and whom to ask: when a tool withheld it, and once
- *   in a chat that speaks of an application.
+ *   (snap-given.ts). When a tool withheld the first month, it says before that
+ *   that the part can't be calculated yet, and whom to ask.
  * - In an answer in which a tool refused a paused State's SNAP, a line with a
  *   SNAP word and a dollar amount is taken out. No other answer's text is
  *   changed.
- * - Earlier results of a paused program leave the history of an open chat
- *   before the model reads it (withoutPausedResults).
+ * - Earlier SNAP results for a paused State, and earlier cash amounts, leave the
+ *   history of an open chat before the model reads it (withoutPausedResults).
  *
  * It reads words, not meaning: a SNAP amount the model writes from memory,
  * without a tool, still goes out.
@@ -20,29 +19,21 @@
 import type { StreamTextTransform, TextStreamPart, ToolSet } from "ai";
 
 import { getProgram } from "./catalog";
-import { FIRST_MONTH_OFFICE, FIRST_MONTH_REASON, firstMonthOpen, FULL_MONTH_ONLY } from "./missing-number";
-import { isPaused, isSnapSlug, PAUSED_PROGRAMS, pausedReply, pausedSnapOf } from "./paused-programs";
+import { FIRST_MONTH_OFFICE, FIRST_MONTH_REASON, FULL_MONTH_ONLY } from "./missing-number";
+import { isPaused, isSnapSlug, PAUSED_PROGRAMS, pausedReply, pausedSnapOf, pausedStatesIn } from "./paused-programs";
 import { givenLines, type Given } from "./snap-given";
 import { SNAP_TABLE_VALUES, type ChatTurn } from "./snap-household";
 import { STATE_NAMES } from "./state-names";
 
 const SNAP = /\b(snap|food[- ]?stamps?|food (assistance|benefits?)|nutrition assistance|calfresh|ebt)\b/i;
-/** Cash assistance, also by the names of the States' programs. */
-const CASH = /\b(tanf|tca|atap|tfa|fep|calworks|cash (assistance|aid)|temporary family assistance|welfare)\b/i;
-/** Colorado's program, and not how something in Colorado works. */
-const COLORADO_WORKS = /\b[Cc]olorado Works\b/;
-/** The visitor speaks of an application, or of its first month. Too many are
- *  better than too few: what the app then says is true for everybody. */
-const APPLIED = new RegExp([
-  "\\bappl(y|ies|ying) for\\b",
-  "\\b(I|we|he|she|they)\\b[^.?!]{0,20}\\bappl(y|ying)\\b(?! to\\b)",
-  // Not a deduction that is applied, or one applied to wages.
-  "(?<!\\b(is|are|was|were|be|been|being)\\b[^.?!]{0,40})\\bapplied\\b(?! to\\b)",
-  "\\bappli(cation|cant)s?\\b",
-  "\\bfirst[- ]month\\b(?!.s rent)",
-].join("|"), "i");
+/** Cash assistance in a question, by the names that mean nothing else. */
+const CASH = /\b(tanf|calworks|cash (assistance|aid))\b/i;
+/** With one of these the question is on a tax too, or on nothing else. */
+const TAX = /\b(tax(es|able|ed)?|eitc|eic|credits?|deductions?)\b/i;
+/** Cash assistance in an earlier answer, also by the names of the States' programs. */
+const CASH_NAMES = /\b(tanf|calworks|cash (assistance|aid)|temporary family assistance|colorado works|tca|atap|tfa|fep)\b/i;
 /** A result for a first month: by its name, or by the facts it took as given. */
-const FIRST_MONTH_RESULT = /(initial|first)_month|prorat/;
+const FIRST_MONTH_RESULT = /(initial_month|first_month|prorated).*(allotment|benefit_level)/;
 const FIRST_MONTH_FACT = /initial (application )?month: yes/;
 const DOLLARS = /\$\s?\d|\b\d[\d,.]*\s?(dollars|usd|bucks)\b/i;
 
@@ -109,12 +100,51 @@ function pausedResult(outcome: ToolOutcome): string | null {
   return (output && pausedSnapOf(program, output)) ?? (isPaused(program.slug) ? program.slug : null);
 }
 
+/** An open chat's messages without its cash amounts: each such result reads as
+ *  the tools would give it now, and the assistant's lines with a cash program's
+ *  name and an amount are gone. The rest stays, another program's result too. */
+function withoutCash<M extends ChatMessage>(messages: readonly M[]): readonly M[] {
+  const named = new Map(messages.flatMap(partsOf).filter((part) => part.type === "tool-call").map((part) => [part.toolCallId, part] as const));
+  const cash = new Set<string>();
+  const call = (one: Record<string, unknown>) => {
+    const { toolName, args } = named.get(one.toolCallId) ?? one;
+    const slug = one.result === undefined ? null : pausedResult({ toolName: String(toolName), args, result: one.result });
+    if (!slug || isSnapSlug(slug)) return one;
+    cash.add(slug);
+    return { ...one, result: { error: pausedReply(slug), kind: "program_paused", program: slug } };
+  };
+  const refused = messages.map((message) => withParts(message, (part) =>
+    part.type === "tool-invocation" ? { ...part, toolInvocation: call(fields(part.toolInvocation)) } : part.type === "tool-result" ? call(part) : part, call));
+  if (cash.size === 0) return messages;
+  const text = (words: string) => {
+    const kept = words.split("\n").filter((line) => !(CASH_NAMES.test(line) && DOLLARS.test(line))).join("\n");
+    return kept.trim() || !words.trim() ? kept : [...cash].map(pausedReply).join("\n\n");
+  };
+  return refused.map((message) => {
+    if (message.role !== "assistant") return message;
+    const cut = withParts(message, (part) => (part.type === "text" && typeof part.text === "string" ? { ...part, text: text(part.text) } : part));
+    return typeof cut.content === "string" ? { ...cut, content: text(cut.content) } : cut;
+  });
+}
+
+/** The message with each of its parts, and of the calls beside them, changed. */
+function withParts<M extends ChatMessage>(message: M, part: (one: Record<string, unknown>) => object, call = (one: Record<string, unknown>): object => one): M {
+  const { content, parts, toolInvocations } = message;
+  return {
+    ...message,
+    ...(Array.isArray(content) && { content: list(content).map(part) }),
+    ...(Array.isArray(parts) && { parts: list(parts).map(part) }),
+    ...(Array.isArray(toolInvocations) && { toolInvocations: list(toolInvocations).map(call) }),
+  };
+}
+
 /** The history without results of a paused program, and the tool calls that
- *  remain in it. A turn that carries one is replaced whole by the program's
+ *  remain in it. A turn with a paused State's SNAP is replaced whole by the
  *  reply, its tool results included: "what was my amount again?" needs no tool,
  *  so the refusal there wouldn't stop it. Later turns that state an amount
  *  without a calculation of their own repeat it, and go too. */
-export function withoutPausedResults<M extends ChatMessage>(messages: readonly M[]): { messages: M[]; outcomes: ToolOutcome[] } {
+export function withoutPausedResults<M extends ChatMessage>(open: readonly M[]): { messages: M[]; outcomes: ToolOutcome[] } {
+  const messages = withoutCash(open);
   const results = new Map(
     messages.filter((m) => m.role === "tool").flatMap(partsOf).map((part) => [part.toolCallId, part.result] as const)
   );
@@ -179,8 +209,6 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
     /** On SNAP's first month: a tool withheld it in this answer, a result for it
      *  was calculated, and so was one for a full month. */
     const month = { withheld: false, first: false, full: false };
-    const spokenOf = chat.some((turn) => turn.role === "user" && APPLIED.test(turn.text));
-    const said = chat.some((turn) => turn.role === "assistant" && turn.text.includes(FIRST_MONTH_REASON));
     let held = "";
     let sent = "";
     const note = (outcome: ToolOutcome) => {
@@ -194,7 +222,7 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
       const slug = snapResultFor(outcome);
       if (slug) calculated.add(slug);
       if (taken_as_given) given.push(taken_as_given as Given);
-      if (slug && firstMonthOpen(slug)) {
+      if (slug) {
         if (not_calculated) month.withheld = true;
         if ([{ name, value }, ...list(outputs)].some((o) => FIRST_MONTH_RESULT.test(String(o.name)) && typeof o.value === "number")) month.first = true;
         const { result = "", facts = "" } = (taken_as_given ?? {}) as Partial<Given>;
@@ -218,21 +246,18 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
         text = text.split("\n").filter((line) => !(SNAP.test(line) && DOLLARS.test(line))).join("\n");
       }
       // The question is the whole reply, unless the answer calculated something.
-      // Only a paused program's reply stays beside it, also without a tool call.
+      // Only the reply on cash assistance stays beside it, also without a tool call.
       if (replies.length > paused.size && !outcomes.some(calculatedFor)) {
-        const written = Object.keys(PAUSED_PROGRAMS).map(pausedReply).filter((reply) => text.includes(reply) && !sent.includes(reply));
+        const written = Object.keys(PAUSED_PROGRAMS).filter((slug) => !isSnapSlug(slug)).map(pausedReply).filter((reply) => text.includes(reply) && !sent.includes(reply));
         text = written.join("\n\n");
       }
       for (const reply of new Set(replies)) {
         if (sent.includes(reply)) text = text.replace(reply, "");
         else if (atEnd && !text.includes(reply)) text = [reply, text].filter((t) => t.trim()).join("\n\n");
       }
-      // Beside a refusal or a result for the first month it comes only when a tool
-      // withheld one. The tools' own question often stands between the visitor's
-      // word and the result, so every message counts, until the chat has it.
-      if (atEnd && (month.withheld || (spokenOf && !said && month.full && !month.first && replies.length === 0)) && (sent + text).trim()) {
+      if (atEnd && month.withheld && !month.first && (sent + text).trim()) {
         const whole = (sent + text).replaceAll("\u2019", "'");
-        const sentences = [FIRST_MONTH_REASON, FIRST_MONTH_OFFICE, ...(month.full && replies.length === 0 ? [FULL_MONTH_ONLY] : [])].filter((sentence) => !whole.includes(sentence));
+        const sentences = [FIRST_MONTH_REASON, FIRST_MONTH_OFFICE, ...(month.full ? [FULL_MONTH_ONLY] : [])].filter((sentence) => !whole.includes(sentence));
         if (sentences.length > 0) text = `${text.trimEnd()}\n\n${sentences.join(" ")}`;
       }
       if (atEnd && given.length > 0 && (sent + text).trim()) text = `${text.trimEnd()}\n\n${givenLines(given)}`;
@@ -271,14 +296,16 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
 // -- The compare column ------------------------------------------------------
 
 /** The reply for the column without tools, when the visitor's last message
- *  names one State, in full, and asks for a program that is paused there: SNAP,
- *  cash assistance or both. Null otherwise. */
+ *  names one State, in full, and no other: for SNAP where it's paused there, and
+ *  for cash assistance if the question is on nothing else. Null otherwise. */
 export function pausedComparison(chat: readonly ChatTurn[]): string | null {
   const last = chat.findLast((turn) => turn.role === "user")?.text ?? "";
   const named = Object.keys(STATE_NAMES).filter((state) => STATE_NAMES[state].some((name) => new RegExp(`\\b${name}\\b`, "i").test(last)));
-  // Only California's program has this name.
-  if (named.length === 0 && /\bcalworks\b/i.test(last)) named.push("ca");
-  if (named.length !== 1) return null;
-  const paused = Object.keys(PAUSED_PROGRAMS).filter((slug) => slug.startsWith(`us-${named[0]}-`) && (isSnapSlug(slug) ? SNAP.test(last) : CASH.test(last) || COLORADO_WORKS.test(last)));
-  return paused.map(pausedReply).join("\n\n") || null;
+  const paused = pausedStatesIn(last);
+  const snap = SNAP.test(last) && paused.length === 1 && named.length === 1 ? paused : [];
+  // CalWORKs is California's, whatever other State is named.
+  const states = new Set(/\bcalworks\b/i.test(last) ? [...named, "ca"] : named);
+  const [state] = states;
+  const cash = CASH.test(last) && !SNAP.test(last) && !TAX.test(last) && states.size === 1 ? Object.keys(PAUSED_PROGRAMS).filter((slug) => !isSnapSlug(slug) && slug.startsWith(`us-${state}-`)) : [];
+  return [...snap, ...cash].map(pausedReply).join("\n\n") || null;
 }
