@@ -5,7 +5,8 @@
  * - A refusal is the server's to state: the paused State's reply, or the
  *   tools' question, stands in the answer whatever the model writes.
  * - Under every SNAP result it prints what the calculation took as given
- *   (snap-given.ts).
+ *   (snap-given.ts). For a household that has just applied it says before that
+ *   that the part of the first month can't be calculated yet, and whom to ask.
  * - In an answer in which a tool refused a paused State's SNAP, a line with a
  *   SNAP word and a dollar amount is taken out. No other answer's text is
  *   changed.
@@ -18,14 +19,17 @@
 import type { StreamTextTransform, TextStreamPart, ToolSet } from "ai";
 
 import { getProgram } from "./catalog";
+import { FIRST_MONTH_REASON, firstMonthOpen } from "./missing-number";
 import { isPaused, isSnapSlug, PAUSED_PROGRAMS, pausedReply, pausedSnapOf } from "./paused-programs";
-import { givenLines, type Given } from "./snap-given";
+import { givenLines, isFullMonth, type Given } from "./snap-given";
 import { SNAP_TABLE_VALUES, type ChatTurn } from "./snap-household";
 import { STATE_NAMES } from "./state-names";
 
 const SNAP = /\b(snap|food[- ]?stamps?|food (assistance|benefits?)|nutrition assistance|calfresh|ebt)\b/i;
 /** Cash assistance, also by the names of the States' programs. */
 const CASH = /\b(tanf|tca|atap|tfa|fep|calworks|colorado works|cash (assistance|aid)|temporary family assistance|welfare)\b/i;
+/** The visitor speaks of an own application, or of its first month. */
+const APPLIED = /\b(I|we|he|she|they|just)\b[^.?!]{0,20}\bapplied\b|\bfirst[- ]month\b/i;
 const DOLLARS = /\$\s?\d|\b\d[\d,.]*\s?(dollars|usd|bucks)\b/i;
 
 /** One tool call with its result, from the history or the running answer. */
@@ -158,6 +162,10 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
     /** Programs with a SNAP result in this chat, and in this answer. */
     const calculated = new Set(history.flatMap((outcome) => snapResultFor(outcome) ?? []));
     const given: Given[] = [];
+    /** Whether this answer needs the sentence on the first month, and whether
+     *  this chat has spoken of one: then a full month's amount says what it is. */
+    let firstMonth = false;
+    let applied = chat.some((turn) => turn.role === "user" && APPLIED.test(turn.text)) || history.some(({ result }) => fields(result).not_calculated);
     let held = "";
     let sent = "";
     const note = (outcome: ToolOutcome) => {
@@ -171,6 +179,8 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
       const slug = snapResultFor(outcome);
       if (slug) calculated.add(slug);
       if (taken_as_given) given.push(taken_as_given as Given);
+      const asked = APPLIED.test(lastQuestion(chat)) && firstMonthOpen(String(slug)) && taken_as_given && isFullMonth(taken_as_given as Given);
+      if (fields(outcome.result).not_calculated || asked) firstMonth = applied = true;
     };
     /** The refusals to show. Once the chat has a result for a program, only a
      *  paused State's, a member's and the question are; the model reads the
@@ -197,7 +207,11 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
         if (sent.includes(reply)) text = text.replace(reply, "");
         else if (atEnd && !text.includes(reply)) text = [reply, text].filter((t) => t.trim()).join("\n\n");
       }
-      if (atEnd && given.length > 0 && (sent + text).trim()) text = `${text.trimEnd()}\n\n${givenLines(given)}`;
+      if (atEnd && firstMonth && (sent + text).trim() && !/SNAP office can tell you what you get for/.test(sent)) {
+        const office = "Your State's SNAP office can tell you what you get for";
+        text = `${text.trimEnd()}\n\n${(sent + text).includes(FIRST_MONTH_REASON) ? `${office} the first month.` : `${FIRST_MONTH_REASON} ${office} it.`}`;
+      }
+      if (atEnd && given.length > 0 && (sent + text).trim()) text = `${text.trimEnd()}\n\n${givenLines(given, applied)}`;
       if (text.trim() === "") return "";
       if (sent && !/\s$/.test(sent) && !/^\s/.test(text)) text = `\n\n${text}`;
       sent += text;
@@ -232,11 +246,13 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
 
 // -- The compare column ------------------------------------------------------
 
+const lastQuestion = (chat: readonly ChatTurn[]) => chat.findLast((turn) => turn.role === "user")?.text ?? "";
+
 /** The reply for the column without tools, when the visitor's last message
  *  names one State, in full, and asks for a program that is paused there: SNAP,
  *  cash assistance or both. Null otherwise. */
 export function pausedComparison(chat: readonly ChatTurn[]): string | null {
-  const last = chat.findLast((turn) => turn.role === "user")?.text ?? "";
+  const last = lastQuestion(chat);
   const named = Object.keys(STATE_NAMES).filter((state) => STATE_NAMES[state].some((name) => new RegExp(`\\b${name}\\b`, "i").test(last)));
   if (named.length !== 1) return null;
   const paused = Object.keys(PAUSED_PROGRAMS).filter((slug) => slug.startsWith(`us-${named[0]}-`) && (isSnapSlug(slug) ? SNAP : CASH).test(last));

@@ -1,6 +1,7 @@
 import fc from "fast-check";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { STATUTORY_AMENDMENTS } from "./amendments";
 import { allCorpusPaths, getCatalog } from "./catalog";
 import { corpusPathToUrl, legalIdToUrl } from "./legal-links";
 
@@ -72,12 +73,25 @@ describe("the address of a citation", () => {
     expect(requested).toEqual([]);
     const above = (path: string) => path.split("/").map((_, i, parts) => parts.slice(0, i + 1).join("/"));
     const byStructure = (id: string) => corpusPathOf(legalIdToUrl(id));
-    const catalog = new Set(Object.entries(allCorpusPaths()).flatMap(([id, declared]) => [...above(declared), ...above(byStructure(id))]));
+    const evidence = STATUTORY_AMENDMENTS.flatMap((amendment) => amendment.evidence.map((source) => source.citation_path));
+    const catalog = new Set([...Object.entries(allCorpusPaths()).flatMap(([id, declared]) => [...above(declared), ...above(byStructure(id))]), ...evidence.flatMap(above)]);
     await fc.assert(fc.asyncProperty(fc.constantFrom("us:statutes/", "us:regulations/7/", ""), fc.string(), async (start, text) => {
       requested.length = 0;
       await fetchCitation(start + text);
       expect(requested.filter((path) => !catalog.has(path))).toEqual([]);
     }), { numRuns: 300, seed: 98 });
+  });
+
+  it("is fetched for every document that an amendment rests on", async () => {
+    const { fetchCitation } = await load();
+    const paths = [...new Set(STATUTORY_AMENDMENTS.flatMap((amendment) => amendment.evidence.map((source) => source.citation_path)))];
+    expect(paths.length).toBeGreaterThan(0);
+    for (const path of paths) {
+      const requested = stubCorpus({ [path]: STATUTE_2015_F });
+      const id = path.replace("/", ":");
+      expect(await fetchCitation(id), id).toMatchObject({ resolved: true, citation_path: path });
+      expect(requested, id).toEqual([path]);
+    }
   });
 
   it("comes from the id as it was written, with its query, and each spelling has its own place in the cache", async () => {

@@ -30,6 +30,7 @@ vi.mock("./engine", async (importOriginal) => ({
 const GEORGIA = pausedReply("us-ga-snap");
 const ASKED = "How much SNAP would I get in Georgia? We're 3 and I make $1,800 a month.";
 const QUESTION = `${SNAP_QUESTION} ${STATE_QUESTION}`;
+const FIRST_MONTH_SENTENCE = "Axiom can't calculate the part of the first month yet. Your State's SNAP office can tell you what you get for it.";
 const chat = (...texts: string[]): ChatTurn[] => texts.map((text, i) => ({ role: i % 2 ? "assistant" : "user", text }));
 const outcome = (program: string, result: object, toolName = "compute"): ToolOutcome => ({ toolName, args: { program }, result });
 const TAX = outcome("us-fiit", { outputs: [{ name: "income_tax_before_refundable_credits", value: 3360 }] });
@@ -103,6 +104,50 @@ describe("an answer in which cash assistance was refused", () => {
     const both = [...result("us-ga-snap", { error: GEORGIA, kind: "program_paused", program: "us-ga-snap" }), ...result("us-ga-tanf", { error: pausedReply("us-ga-tanf"), kind: "program_paused", program: "us-ga-tanf" })];
     const shownBoth = await shown([...both, text("SNAP: $485"), ...END], ["SNAP and TANF in Georgia?"]);
     expect(shownBoth.split("\n\n").sort()).toEqual([GEORGIA, pausedReply("us-ga-tanf")].sort());
+  });
+});
+
+describe("an answer to somebody who has just applied", () => {
+  const SENTENCE = FIRST_MONTH_SENTENCE;
+  const APPLIED = "I just applied for CalFresh. What do I get this month and next month?";
+  const PLAIN = "How much CalFresh would I get?";
+  const [flagged, plain] = ["1 person, household initial month: yes", "1 person"];
+  const none = (facts: string, name = "snap_benefit") => ({ name, value: null, not_calculated: { outputs: [name] }, taken_as_given: { result: "The first month", facts } });
+  const full = { taken_as_given: { result: "$298", facts: plain } };
+  const LABELLED = `$298 for a full month takes as given: ${plain}. If one of these is wrong, tell me.`;
+  const ca = (value: object) => result("us-ca-snap", value);
+
+  it("says that the first month can't be calculated and whom to ask, and what a full month's amount is", async () => {
+    for (const question of [APPLIED, PLAIN]) {
+      expect(await shown([...ca(none(flagged)), ...ca(full), text("**$298**"), ...END], [question])).toBe(
+        `**$298**\n\n${SENTENCE}\n\nThe first month takes as given: ${flagged}.\n\n${LABELLED}`
+      );
+      // The same facts in both calls, or both results from one call.
+      expect(await shown([...ca(full), ...ca(none(plain, "snap_initial_month_issued_allotment")), text("**$298**"), ...END], [question])).toBe(`**$298**\n\n${SENTENCE}\n\n${LABELLED}`);
+      expect(await shown([...ca({ ...full, not_calculated: { outputs: ["snap_initial_month_issued_allotment"] } }), text("**$298**"), ...END], [question])).toBe(`**$298**\n\n${SENTENCE}\n\n${LABELLED}`);
+    }
+    expect(await shown([...ca(none(flagged)), text("Not yet."), ...END], [PLAIN])).toBe(`Not yet.\n\n${SENTENCE}\n\nThis takes as given: ${flagged}. If one of these is wrong, tell me.`);
+    // The model wrote the reason itself: only whom to ask is added.
+    expect(await shown([...ca(none(flagged)), text("Axiom can't calculate the part of the first month yet."), ...END], [PLAIN])).toContain(
+      "yet.\n\nYour State's SNAP office can tell you what you get for the first month.\n\nThis takes"
+    );
+  });
+
+  it("also where only a full month was calculated, and keeps the name in the rest of the chat", async () => {
+    expect(await shown([...ca(full), text("**$298**"), ...END], [APPLIED])).toBe(`**$298**\n\n${SENTENCE}\n\n${LABELLED}`);
+    expect(await shown([...ca(full), text("**$298**"), ...END], [APPLIED, "$298", "And with two people?"])).toBe(`**$298**\n\n${LABELLED}`);
+    expect(await shown([...ca(full), text("**$298**"), ...END], [PLAIN], [{ toolName: "compute", args: { program: "us-ca-snap" }, result: none(flagged) }])).toBe(`**$298**\n\n${LABELLED}`);
+  });
+
+  it("nothing of it for anybody else, for a household without an amount, or in Colorado", async () => {
+    const line = `This takes as given: ${plain}. If one of these is wrong, tell me.`;
+    expect(await shown([...ca(full), text("**$298**"), ...END], [PLAIN])).toBe(`**$298**\n\n${line}`);
+    expect(await shown([...ca(full), text("**$298**"), ...END], ["How is the shelter deduction applied in California's SNAP?"])).toBe(`**$298**\n\n${line}`);
+    expect(await shown([...ca({ taken_as_given: { result: "$0", facts: plain } }), text("No."), ...END], [APPLIED])).toBe(`No.\n\n${line}`);
+    expect(await shown([...result("us-co-snap", full), text("**$298**"), ...END], [APPLIED])).toBe(`**$298**\n\n${LABELLED}`);
+    // The first month's own amount, with the share stated.
+    const own = `${flagged}, initial month share: $202`;
+    expect(await shown([...ca({ taken_as_given: { result: "$202", facts: own } }), text("**$202**"), ...END], [APPLIED])).toBe(`**$202**\n\nThis takes as given: ${own}. If one of these is wrong, tell me.`);
   });
 });
 
@@ -213,6 +258,15 @@ describe("the history of an open chat", () => {
     expect(messages.map((m) => m.role)).toEqual(["user", "assistant", "assistant", "user", "assistant", "tool"]);
     expect(JSON.stringify(messages)).not.toContain("485");
     expect(messages[1]).toEqual({ role: "assistant", content: GEORGIA });
+  });
+
+  it("gets both of Florida's replies for a food stamp value asked for beside the cash program", async () => {
+    const output = "recurring_monthly_benefit_for_eligible_assistance_group";
+    const [cash, snap] = [pausedReply("us-fl-tca"), pausedReply("us-fl-snap")];
+    const refused = await (createTools().compute.execute as unknown as (args: object, options: object) => Promise<object>)({ program: "us-fl-tca", extra_outputs: [output, "tca_cash_benefit_to_issue", "no_such_output"] }, { toolCallId: "t", messages: [] });
+    expect(refused).toMatchObject({ kind: "program_paused", program: "us-fl-tca", error: cash, extra_outputs_errors: [{ name: output, kind: "program_paused", program: "us-fl-snap", error: snap }] });
+    const answer = await shown([...result("us-fl-tca", refused), text("SNAP: $487 per month."), ...END], ["Cash and food stamps in Florida?"]);
+    expect(answer.split("\n\n").sort()).toEqual([snap, cash].sort());
   });
 
   it("loses Florida's food stamp amount from the cash program", () => {
@@ -435,17 +489,17 @@ describe("the routes", () => {
         call("first", "compute", { program, facts: { ...facts, ...flag } }), call("full", "compute", { program, facts }), say("**$298**."),
       ], question);
       // The app's own lines. The second says what the assistant left out here: that the amount is a full month's.
-      const [words, one, other, ...rest] = text.split("\n\n");
-      expect([words, rest]).toEqual(["**$298**.", []]);
+      const [words, office, one, other, ...rest] = text.split("\n\n");
+      expect([words, office, rest]).toEqual(["**$298**.", FIRST_MONTH_SENTENCE, []]);
       expect(one.startsWith(`The first month takes as given: you live in ${state}, 1 person, `), one).toBe(true);
       expect(other.startsWith(`$298 for a full month takes as given: you live in ${state}, 1 person, `), other).toBe(true);
       expect(results.first).toMatchObject({ outputs: expect.arrayContaining([expect.objectContaining({ name: "snap_benefit", value: null })]), not_calculated: { outputs: ["snap_benefit"] } });
       expect(JSON.stringify(results.first)).not.toContain("$0");
       expect(results.full).toMatchObject({ outputs: expect.arrayContaining([expect.objectContaining({ name: "snap_benefit", value: 298 })]) });
       expect(results.full).not.toHaveProperty("not_calculated");
-      // Nothing comes from the app but the line that it always writes.
+      // Nothing comes from the app but that sentence and the line that it always writes.
       const cash = await both([call("first", "lookup_value", { program, output: "snap_benefit", facts: { ...facts, ...flag } }), say("**Tax: $559.**")], question);
-      expect(cash.text).toMatch(/^\*\*Tax: \$559\.\*\*\n\nThis takes as given: [^\n]* If one of these is wrong, tell me\.$/);
+      expect(cash.text.replace(`${FIRST_MONTH_SENTENCE}\n\n`, "")).toMatch(/^\*\*Tax: \$559\.\*\*\n\nThis takes as given: [^\n]* If one of these is wrong, tell me\.$/);
       expect((await both([call("a", "compute", { program, facts: { ...facts, ...flag } }), say("")], `First-month SNAP in ${state}?`)).results.a).toMatchObject({ kind: "household_facts_missing" });
     }
     // New York: a member who can't get SNAP, and a call that leaves the member out.

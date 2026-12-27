@@ -85,16 +85,19 @@ function pausedProgram(slug: string): PausedProgram {
   };
 }
 
+/** The paused SNAP program that a value of this program belongs to, or null. */
+function pausedSnapNamed(program: CatalogProgram, output?: string): string | null {
+  const asked = program.outputs.find((o) => o.name === output || (o.id !== null && o.id === output));
+  return (asked && pausedSnapOf(program, asked)) ?? null;
+}
+
 /** The program, or the error to return in its place. describe_program,
  *  compute and lookup_value all start here, so a paused program never reaches
  *  the engine and its inputs are never offered. A food stamp value looked up
  *  under a paused cash program gets the reply for that State's SNAP. */
 function programOr404(slug: string, output?: string): CatalogProgram | PausedProgram | { error: string; known_slugs: string[] } {
   const program = getProgram(slug);
-  if (program && isPaused(program.slug)) {
-    const asked = program.outputs.find((o) => o.name === output || (o.id !== null && o.id === output));
-    return pausedProgram((asked && pausedSnapOf(program, asked)) ?? program.slug);
-  }
+  if (program && isPaused(program.slug)) return pausedProgram(pausedSnapNamed(program, output) ?? program.slug);
   if (program) return program;
   return {
     error: `unknown program: ${slug}`,
@@ -398,7 +401,15 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
       }),
       execute: timed(async ({ program: slug, period, facts, members, extra_outputs }) => {
         const program = programOr404(slug);
-        if (isErr(program)) return program;
+        if (isErr(program)) {
+          // A paused cash program refuses the State's paused SNAP beside it.
+          const encoded = getProgram(slug);
+          const refused = (extra_outputs ?? []).flatMap((name) => {
+            const snap = encoded && pausedSnapNamed(encoded, name);
+            return snap ? [{ name, ...pausedProgram(snap) }] : [];
+          });
+          return refused.length > 0 ? { ...program, extra_outputs_errors: refused } : program;
+        }
         try {
           // An unknown extra_outputs name must not fail the whole compute — the
           // main calculation is still valid, and failing it costs the model a

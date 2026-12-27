@@ -41,7 +41,7 @@ export default function ProgramsPage() {
         The chatbot can compute only these programs, whose rules Axiom encoded from statutes,
         regulations, and agency guidance in the rulespec-us release it pins. Encodings can contain
         errors, and outputs marked incomplete are flagged in their program specs as not fully encoded.
-        {pausedCount > 0 && " For a program marked paused, the chatbot gives no amount and no eligibility answer."}
+        {pausedCount > 0 && " Axiom doesn't calculate the programs marked paused right now."}
       </p>
       <p className="mono" style={{ fontSize: 12, color: "#6b7280", marginBottom: 24 }}>
         As of {PIN_RELEASE_DATE}: rulespec-us {catalog.release_tag} (

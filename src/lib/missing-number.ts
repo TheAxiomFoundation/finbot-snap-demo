@@ -23,6 +23,11 @@ const FIRST_MONTH = {
   own: "first_full_month_benefit_level",
 };
 
+/** What the app says about the first month in the answer (paused-answer.ts). */
+export const FIRST_MONTH_REASON = "Axiom can't calculate the part of the first month yet.";
+/** Whether the first month of this program rests on a share that nobody has. */
+export const firstMonthOpen = (slug: string): boolean => FIRST_MONTH.programs.includes(slug);
+
 interface Gap { outputs: string[]; inputs: string[]; reason: string; hint: string }
 
 /** A stated amount, as the engine reads it, or null. It would also read true as
@@ -45,9 +50,9 @@ function firstMonthGap(slug: string, facts: Facts, { outputs, provenance }: Shap
   return {
     outputs: names,
     inputs: [share],
-    reason: "Axiom can't calculate the part of the first month yet.",
+    reason: FIRST_MONTH_REASON,
     hint:
-      `${names.join(" and ")} ${names.length > 1 ? "have" : "has"} no value for the first month. Say so in your own words, with the reason from applied.disclosures, and give no amount for the first month. ` +
+      `${names.join(" and ")} ${names.length > 1 ? "have" : "has"} no value for the first month. Give no amount for it. The app writes under your answer that it can't be calculated yet, and whom to ask: don't write that yourself. ` +
       `Send ${share} only with an amount that the user stated, and calculate snap_benefit with it. ` +
       `For a full month's amount, calculate snap_benefit without ${flag}, and say that it is a full month's.`,
   };

@@ -13,8 +13,9 @@
  *   2. Fall back to the structural rewrite (statutes→statute etc.) for
  *      jurisdictions where it happens to line up.
  *
- * Only the catalog's own addresses are fetched, and those above them (a section
- * whose paragraphs are encoded), without a query and however the id is spelled.
+ * Only the catalog's own addresses are fetched, those above them (a section
+ * whose paragraphs are encoded), and the documents that amendments.ts rests on,
+ * without a query and however the id is spelled.
  * Any other was written by the model and can hold a household's facts, and the
  * address reaches our own site's host. We haven't looked at what it records.
  *
@@ -22,7 +23,7 @@
  * citation also carries the amended provision's text as `amended_by`.
  */
 import { allCorpusPaths } from "./catalog";
-import { amendmentForModule, type StatutoryAmendment } from "./amendments";
+import { amendmentForModule, STATUTORY_AMENDMENTS, type StatutoryAmendment } from "./amendments";
 import { corpusPathToUrl, legalIdToUrl } from "./legal-links";
 
 const CORPUS_API_BASE =
@@ -47,6 +48,7 @@ const CATALOG_ADDRESSES = new Map(
   [...new Set(
     Object.entries(CORPUS_PATH_BY_FILE)
       .flatMap(([id, declared]) => [declared, structuralCorpusPath(id)])
+      .concat(STATUTORY_AMENDMENTS.flatMap(({ evidence }) => evidence.map((source) => source.citation_path)))
       .flatMap((path) => path.split("/").map((_, i, parts) => parts.slice(0, i + 1).join("/")))
   )].map((path) => [documentOf(path), path])
 );
