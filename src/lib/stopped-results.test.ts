@@ -647,6 +647,9 @@ describe("in one answer", () => {
     amount = "3360";
     const given = outcome("us-ga-tanf", await call(tools.compute, { program: "us-ga-tanf" }));
     expect(await shown([asked, given], "**$280 a month.**")).toBe(`**$280 a month.**\n\n${label}`);
+    // With income there is no amount whatever the answer, so nobody asks.
+    const income = outcome("us-ga-tanf", await call(tools.compute, { program: "us-ga-tanf", facts: { assistance_unit_included_income: 500 } }));
+    expect(await shown([asked, income], "Hm.")).toBe(`Hm.\n\n${partialStops("us-ga-tanf")[0].sentence}`);
   });
 
   it("the reply for a program that is stopped as a whole stands above the text, which stays", async () => {

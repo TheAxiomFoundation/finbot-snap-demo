@@ -207,9 +207,12 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
       // A description names every gap that a program can have: only a call for
       // a result leaves something out.
       if (/^(compute|lookup_value)$/.test(outcome.toolName)) for (const { reason } of list(not_calculated)) reasons.add(String(reason));
+      // The question falls once a call gives the amount, or says that there is
+      // none with the family's income.
+      const amounts = FAMILIES.find((family) => family.program === program)?.amounts ?? [];
+      const answered = [name, ...list(outputs).map((output) => output.name), ...(kind === "result_stopped" ? list(not_calculated).flatMap((entry) => entry.outputs) : [])];
       if (kind === "family_facts_missing") questions.set(String(program), String(error));
-      const amounts = FAMILIES.find((family) => family.program === calculatedFor(outcome)?.slug)?.amounts ?? [];
-      if ([name, ...list(outputs).map((output) => output.name)].some((result) => amounts.includes(String(result)))) questions.delete(String(program));
+      else if (answered.some((result) => amounts.includes(String(result)))) questions.delete(String(program));
       if (kind === MEMBER_REFUSAL) barred.add(String(error));
       if (SNAP_REFUSALS.has(String(kind))) refusals.set(String(program), String(error));
       // The tools wait for this question, so it's shown after a result too.
