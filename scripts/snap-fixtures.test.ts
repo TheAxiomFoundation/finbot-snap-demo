@@ -7,9 +7,8 @@ import { engineAvailable, memberCheck, numericOutput, output, snapProgram, snapS
 import { SCENARIOS } from "../eval/preset-compare";
 
 describe("BBCE starter candidates", () => {
-  it("features one federal tax and one SNAP starter", () => {
-    expect(STARTERS).toHaveLength(2);
-    expect(STARTERS.some((s) => s.includes("EITC"))).toBe(true);
+  it("features one SNAP starter", () => {
+    expect(STARTERS).toHaveLength(1);
     expect(STARTERS.some((s) => s.includes("SNAP"))).toBe(true);
     expect(STARTERS.some((s) => s.includes("New York"))).toBe(false);
   });

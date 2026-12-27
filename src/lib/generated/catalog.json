@@ -71608,7 +71608,7 @@
     "alternative_minimum_tax",
     "income_tax_before_credits"
    ],
-   "primary_output": "income_tax_before_refundable_credits",
+   "primary_output": "regular_tax_before_credits",
    "outputs": [
     {
      "name": "capital_gains_zero_rate_threshold",

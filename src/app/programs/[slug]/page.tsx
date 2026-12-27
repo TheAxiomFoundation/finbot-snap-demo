@@ -10,6 +10,7 @@ import { programCoverageStatus } from "@/lib/coverage";
 import { isPaused, pausedNotice } from "@/lib/paused-programs";
 import { PIN_ENGINE_REF, PIN_ENGINE_REPO, PIN_RELEASE_DATE } from "@/lib/pin-stamp";
 import { defaultPeriodFor } from "@/lib/request-builder";
+import { CREDITS_REPLY, hasWithheldResults, shownProgram } from "@/lib/withheld-results";
 
 interface PageProps {
   params: Promise<{ slug: string }>;
@@ -21,7 +22,8 @@ export function generateStaticParams() {
 
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
   const { slug } = await params;
-  const program = getProgram(slug);
+  const encoded = getProgram(slug);
+  const program = encoded && shownProgram(encoded);
   return {
     title: program ? `${program.display_name} — Axiom rules engine` : "Program not found",
     description: program?.description,
@@ -30,8 +32,9 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 
 export default async function ProgramPage({ params }: PageProps) {
   const { slug } = await params;
-  const program = getProgram(slug);
-  if (!program) notFound();
+  const encoded = getProgram(slug);
+  if (!encoded) notFound();
+  const program = shownProgram(encoded);
   const catalog = getCatalog();
   const paused = isPaused(program.slug);
 
@@ -53,6 +56,7 @@ export default async function ProgramPage({ params }: PageProps) {
       {(paused
         ? [pausedNotice(program.slug)]
         : [
+            ...(hasWithheldResults(program.slug) ? [CREDITS_REPLY] : []),
             ...programDisclosures(program),
             ...annualUpdateNoticesAt(program, periodStartDate(defaultPeriodFor(program))),
           ]

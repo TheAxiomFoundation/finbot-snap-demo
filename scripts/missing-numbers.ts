@@ -17,10 +17,10 @@ const ROOT = path.resolve(import.meta.dirname ?? __dirname, "..");
 const ARTIFACTS = process.env.AXIOM_ARTIFACTS_DIR || path.join(ROOT, "engine", "artifacts");
 const LISTS = path.join(ROOT, "src", "lib", "missing-number-outputs.json");
 
-interface Rule { name: string; expr?: unknown; versions?: Array<{ expr: unknown }> }
+interface Rule { id: string; name: string; expr?: unknown; versions?: Array<{ expr: unknown }> }
 
 /** The names of every input or rule that a formula reads. */
-function read(formula: unknown, kind: "input" | "derived", found = new Set<string>()): Set<string> {
+export function read(formula: unknown, kind: "input" | "derived", found = new Set<string>()): Set<string> {
   if (Array.isArray(formula)) formula.forEach((part) => read(part, kind, found));
   else if (formula !== null && typeof formula === "object") {
     const node = formula as { kind?: unknown; name?: unknown };
@@ -30,8 +30,11 @@ function read(formula: unknown, kind: "input" | "derived", found = new Set<strin
   return found;
 }
 
+/** A rule's formula in every version. */
+export const formulasOf = ({ expr, versions = [] }: Rule) => [expr, ...versions.map((version) => version.expr)];
+
 export function restingOn(rules: Rule[], input: string): string[] {
-  const formulas = rules.map(({ name, expr, versions = [] }) => ({ name, parts: [expr, ...versions.map((version) => version.expr)] }));
+  const formulas = rules.map((rule) => ({ name: rule.name, parts: formulasOf(rule) }));
   const resting = new Set(formulas.filter(({ parts }) => read(parts, "input").has(input)).map(({ name }) => name));
   for (let before = -1; before !== resting.size; ) {
     before = resting.size;

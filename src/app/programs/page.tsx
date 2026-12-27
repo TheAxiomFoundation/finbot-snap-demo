@@ -8,6 +8,7 @@ import { jurisdictionCoverageStatus, programCoverageStatus } from "@/lib/coverag
 import { isPaused, pausedNotice } from "@/lib/paused-programs";
 import { PIN_ENGINE_REF, PIN_ENGINE_REPO, PIN_RELEASE_DATE } from "@/lib/pin-stamp";
 import { defaultPeriodFor } from "@/lib/request-builder";
+import { CREDITS_REPLY, hasWithheldResults, shownProgram } from "@/lib/withheld-results";
 
 export const metadata: Metadata = {
   title: "Encoded programs — Axiom rules engine",
@@ -18,7 +19,7 @@ export const metadata: Metadata = {
 export default function ProgramsPage() {
   const catalog = getCatalog();
   const byJurisdiction = new Map<string, typeof catalog.programs>();
-  for (const program of catalog.programs) {
+  for (const program of catalog.programs.map(shownProgram)) {
     if (!byJurisdiction.has(program.jurisdiction)) byJurisdiction.set(program.jurisdiction, []);
     byJurisdiction.get(program.jurisdiction)!.push(program);
   }
@@ -93,6 +94,7 @@ export default function ProgramsPage() {
                   {(isPaused(program.slug)
                     ? [pausedNotice(program.slug)]
                     : [
+                        ...(hasWithheldResults(program.slug) ? [CREDITS_REPLY] : []),
                         ...programDisclosures(program),
                         ...annualUpdateNoticesAt(program, periodStartDate(defaultPeriodFor(program))),
                       ]

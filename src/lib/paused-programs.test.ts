@@ -32,6 +32,7 @@ import * as requestBuilder from "./request-builder";
 import { STATE_QUESTION } from "./snap-household";
 import { STARTERS } from "./starters";
 import { createTools } from "./tools";
+import * as withheldResults from "./withheld-results";
 
 // No engine: a paused program must not reach it, and the others only have to.
 vi.mock("./engine", async (importOriginal) => ({
@@ -286,11 +287,11 @@ describe("what the model is told", () => {
     expect(prompt).not.toContain("if eligible, $X");
   });
 
-  it("no start question asks about a paused program", () => {
+  it("no start question asks about a paused program or a withheld credit", () => {
     for (const starter of STARTERS.filter((s) => s.includes("SNAP"))) {
       for (const slug of snap) expect(starter).not.toContain(PAUSED_PROGRAMS[slug].state);
     }
-    for (const text of [...STARTERS, copy.INPUT_PLACEHOLDER]) expect(text).not.toMatch(/tanf|cash a|welfare/i);
+    for (const text of [...STARTERS, copy.INPUT_PLACEHOLDER]) expect(text).not.toMatch(/tanf|cash a|welfare|credit|eitc/i);
   });
 });
 
@@ -307,7 +308,7 @@ describe("the pages", () => {
       "@/lib/annual-updates": annualUpdates, "@/lib/catalog": catalog, "@/lib/catalog-overlay": overlay,
       "@/lib/citations": citations, "@/lib/copy": copy, "@/lib/coverage": coverage, "@/lib/model": model,
       "@/lib/model-label": modelLabel, "@/lib/paused-programs": pausedPrograms, "@/lib/pin-stamp": pinStamp,
-      "@/lib/request-builder": requestBuilder,
+      "@/lib/request-builder": requestBuilder, "@/lib/withheld-results": withheldResults,
       ...modules,
     };
     runInNewContext(ts.transpileModule(readFileSync(filename, "utf8"), {
@@ -326,6 +327,7 @@ describe("the pages", () => {
     text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#x27;");
   /** The limitations a page shows for a program that isn't paused. */
   const limitations = (program: catalog.CatalogProgram) => [
+    ...(withheldResults.hasWithheldResults(program.slug) ? [withheldResults.CREDITS_REPLY] : []),
     ...overlay.programDisclosures(program),
     ...annualUpdates.annualUpdateNoticesAt(program, annualUpdates.periodStartDate(requestBuilder.defaultPeriodFor(program))),
   ];
@@ -345,7 +347,7 @@ describe("the pages", () => {
     expect(page).toContain(`${programs.length} programs${paused.length ? ` (${paused.length} paused)` : ""} · `);
     const cards = page.split('class="card"').slice(1);
     expect(cards).toHaveLength(programs.length);
-    for (const program of programs) {
+    for (const program of programs.map(withheldResults.shownProgram)) {
       const card = cards.find((c) => c.includes(`>${program.slug} · `))!;
       expect(card, program.slug).toBeDefined();
       const status = html(coverage.programCoverageStatus(program));
@@ -373,6 +375,10 @@ describe("the pages", () => {
       expect(page).not.toContain("readable via lookup_value");
       for (const output of program.certified_outputs) expect(page).toContain(`>${output}</span>`);
     }
+    const tax = await render("us-fiit");
+    for (const note of limitations(withheldResults.shownProgram(catalog.getProgram("us-fiit")!))) expect(tax).toContain(html(note));
+    for (const output of withheldResults.WITHHELD_RESULTS["us-fiit"].outputs) expect(tax).not.toContain(`>${output}</span>`);
+    expect(tax).toContain(">regular_tax_before_credits</span>");
     const california = await render("us-ca-snap");
     expect(california).not.toContain("Paused");
     for (const note of limitations(catalog.getProgram("us-ca-snap")!)) expect(california).toContain(html(note));

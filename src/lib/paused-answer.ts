@@ -7,11 +7,16 @@
  * - Under every SNAP result it prints what the calculation took as given
  *   (snap-given.ts). For a household that has just applied it says before that
  *   that the part of the first month can't be calculated yet, and whom to ask.
+ * - Under every federal tax result it prints that no credit is in it
+ *   (withheld-results.ts).
+ * - An answer about one of those credits holds its reply. Where nothing was
+ *   calculated, a line with a credit's name and a dollar amount is taken out.
  * - In an answer in which a tool refused a paused State's SNAP, a line with a
  *   SNAP word and a dollar amount is taken out. No other answer's text is
  *   changed.
- * - Earlier results of a paused program leave the history of an open chat
- *   before the model reads it (withoutPausedResults).
+ * - Earlier results of a paused program, and federal tax results with a
+ *   credit, leave the history of an open chat before the model reads it
+ *   (withoutPausedResults).
  *
  * It reads words, not meaning: a SNAP amount the model writes from memory,
  * without a tool, still goes out.
@@ -24,6 +29,7 @@ import { isPaused, isSnapSlug, PAUSED_PROGRAMS, pausedReply, pausedSnapOf } from
 import { givenLines, isFullMonth, type Given } from "./snap-given";
 import { SNAP_TABLE_VALUES, type ChatTurn } from "./snap-household";
 import { STATE_NAMES } from "./state-names";
+import { CREDITS, CREDITS_ANSWER, CREDITS_REPLY, creditsLine, isWithheld } from "./withheld-results";
 
 const SNAP = /\b(snap|food[- ]?stamps?|food (assistance|benefits?)|nutrition assistance|calfresh|ebt)\b/i;
 /** Cash assistance, also by the names of the States' programs. */
@@ -55,6 +61,12 @@ function refusedIn({ result }: ToolOutcome): string[] {
   return [{ kind, program }, ...skipped].flatMap((r) =>
     r.kind === "program_paused" && typeof r.program === "string" && isPaused(r.program) ? [r.program] : []
   );
+}
+
+/** Whether a tool refused one of the federal credits in this call. */
+function creditsRefusedIn({ result }: ToolOutcome): boolean {
+  const { kind, extra_outputs_errors } = fields(result);
+  return kind === "result_withheld" || list(extra_outputs_errors).some((skipped) => skipped.kind === "result_withheld");
 }
 
 /** The program a call calculated a result for, or null. */
@@ -94,13 +106,17 @@ function messageText(m: ChatMessage): string {
 export const chatTurns = (messages: readonly ChatMessage[]): ChatTurn[] =>
   messages.flatMap((m) => (m.role === "user" || m.role === "assistant" ? [{ role: m.role, text: messageText(m) }] : []));
 
-/** The paused program an earlier call gave a result for, or null. */
+/** The reply in place of an earlier call's result, or null: the result was a
+ *  paused program's, or held a federal credit. */
 function pausedResult(outcome: ToolOutcome): string | null {
   const program = calculatedFor(outcome);
   if (!program) return null;
   const ref = fields(outcome.args).output;
   const output = program.outputs.find((o) => o.name === ref || (o.id !== null && o.id === ref));
-  return (output && pausedSnapOf(program, output)) ?? (isPaused(program.slug) ? program.slug : null);
+  const paused = (output && pausedSnapOf(program, output)) ?? (isPaused(program.slug) ? program.slug : null);
+  if (paused) return pausedReply(paused);
+  const { name, outputs } = fields(outcome.result);
+  return [name, ...list(outputs).map((o) => o.name)].some((held) => isWithheld(program.slug, String(held))) ? CREDITS_ANSWER : null;
 }
 
 /** The history without results of a paused program, and the tool calls that
@@ -125,7 +141,7 @@ export function withoutPausedResults<M extends ChatMessage>(messages: readonly M
       }),
     ].map((call) => ({ toolCallId: call.toolCallId, toolName: String(call.toolName), args: call.args, result: call.result }));
     const calculated = calls.some(calculatedFor);
-    if (calculated) reply = [...new Set(calls.flatMap((call) => pausedResult(call) ?? []))].map(pausedReply).join("\n\n") || null;
+    if (calculated) reply = [...new Set(calls.flatMap((call) => pausedResult(call) ?? []))].join("\n\n") || null;
     if (reply === null || !(calculated || DOLLARS.test(messageText(message)))) {
       outcomes.push(...calls);
       return message;
@@ -160,6 +176,7 @@ const MEMBER_REFUSAL = "member_cannot_get_snap";
  *  still refuse; any other chat streams as before. */
 export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], history: ToolOutcome[] = []): StreamTextTransform<TOOLS> {
   const aboutSnap = chat.some((turn) => turn.role === "user" && SNAP.test(turn.text));
+  const aboutCredits = CREDITS.test(lastQuestion(chat));
   return () => {
     const outcomes: ToolOutcome[] = [];
     const paused = new Set<string>();
@@ -170,6 +187,9 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
     /** Programs with a SNAP result in this chat, and in this answer. */
     const calculated = new Set(history.flatMap((outcome) => snapResultFor(outcome) ?? []));
     const given: Given[] = [];
+    let creditsRefused = false;
+    /** The line under a federal tax result, once one is in this answer. */
+    let taxLine: string | null = null;
     /** Whether this answer needs the sentence on the first month, and whether
      *  this chat has spoken of one: then a full month's amount says what it is. */
     let firstMonth = false;
@@ -192,7 +212,13 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
       // Once in a chat: the tools' own question often stands between the two.
       const asked = spokenOf && !said && firstMonthOpen(String(slug)) && taken_as_given && isFullMonth(taken_as_given as Given);
       if (fields(outcome.result).not_calculated || asked) firstMonth = applied = true;
+      if (creditsRefusedIn(outcome)) creditsRefused = true;
+      taxLine = creditsLine(outcome) ?? taxLine;
     };
+    /** Whether the reply for the credits belongs in the answer: a tool refused
+     *  one, or the visitor asks for one and no tool did anything. The line under
+     *  a tax result says it already. */
+    const creditsReply = () => !taxLine && (creditsRefused || (aboutCredits && refusals.size === 0 && barred.size === 0 && !outcomes.some(calculatedFor)));
     /** The refusals to show. Once the chat has a result for a program, only a
      *  paused State's, a member's and the question are; the model reads the
      *  others. */
@@ -214,6 +240,11 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
         const written = Object.keys(PAUSED_PROGRAMS).map(pausedReply).filter((reply) => text.includes(reply) && !sent.includes(reply));
         text = written.join("\n\n");
       }
+      if (creditsReply()) {
+        text = text.replace(CREDITS_ANSWER, "").replace(CREDITS_REPLY, "");
+        text = text.split("\n").filter((line) => !(CREDITS.test(line) && DOLLARS.test(line))).join("\n");
+        replies.unshift(CREDITS_ANSWER);
+      }
       for (const reply of new Set(replies)) {
         if (sent.includes(reply)) text = text.replace(reply, "");
         else if (atEnd && !text.includes(reply)) text = [reply, text].filter((t) => t.trim()).join("\n\n");
@@ -223,6 +254,7 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
         text = `${text.trimEnd()}\n\n${(sent + text).includes(FIRST_MONTH_REASON) ? `${office} the first month.` : `${FIRST_MONTH_REASON} ${office} it.`}`;
       }
       if (atEnd && given.length > 0 && (sent + text).trim()) text = `${text.trimEnd()}\n\n${givenLines(given, applied)}`;
+      if (atEnd && taxLine && (sent + text).trim() && !sent.includes(taxLine)) text = `${text.trimEnd()}\n\n${taxLine}`;
       if (text.trim() === "") return "";
       if (sent && !/\s$/.test(sent) && !/^\s/.test(text)) text = `\n\n${text}`;
       sent += text;
@@ -231,7 +263,7 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
     return new TransformStream<TextStreamPart<TOOLS>, TextStreamPart<TOOLS>>({
       transform(part, controller) {
         if (part.type === "text-delta") {
-          if ((aboutSnap && given.length === 0) || paused.size > 0 || refusals.size > 0 || barred.size > 0) held += part.textDelta;
+          if ((aboutSnap && given.length === 0) || paused.size > 0 || refusals.size > 0 || barred.size > 0 || creditsReply()) held += part.textDelta;
           else {
             sent += part.textDelta;
             controller.enqueue(part);
@@ -255,17 +287,18 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
   };
 }
 
+const lastQuestion = (chat: readonly ChatTurn[]) => chat.findLast((turn) => turn.role === "user")?.text ?? "";
+
 // -- The compare column ------------------------------------------------------
 
 /** The reply for the column without tools, when the visitor's last message
- *  names one State, in full, and asks for a program that is paused there: SNAP,
- *  cash assistance or both. Null otherwise. */
+ *  names a federal credit, or one State, in full, and a program that is paused
+ *  there: SNAP, cash assistance or both. Null otherwise. */
 export function pausedComparison(chat: readonly ChatTurn[]): string | null {
-  const last = chat.findLast((turn) => turn.role === "user")?.text ?? "";
+  const last = lastQuestion(chat);
   const named = Object.keys(STATE_NAMES).filter((state) => STATE_NAMES[state].some((name) => new RegExp(`\\b${name}\\b`, "i").test(last)));
   // Only California's program has this name.
   if (named.length === 0 && /\bcalworks\b/i.test(last)) named.push("ca");
-  if (named.length !== 1) return null;
-  const paused = Object.keys(PAUSED_PROGRAMS).filter((slug) => slug.startsWith(`us-${named[0]}-`) && (isSnapSlug(slug) ? SNAP : CASH).test(last));
-  return paused.map(pausedReply).join("\n\n") || null;
+  const paused = named.length !== 1 ? [] : Object.keys(PAUSED_PROGRAMS).filter((slug) => slug.startsWith(`us-${named[0]}-`) && (isSnapSlug(slug) ? SNAP : CASH).test(last));
+  return [...paused.map(pausedReply), ...(CREDITS.test(last) ? [CREDITS_ANSWER] : [])].join("\n\n") || null;
 }

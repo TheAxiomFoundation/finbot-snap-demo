@@ -9,6 +9,7 @@ import { annualUpdateNoticesAt, periodStartDate } from "./annual-updates";
 import { slotDefaultAt, type CatalogProgram } from "./catalog";
 import { programDisclosures } from "./catalog-overlay";
 import { defaultPeriodFor, memberCountSlotNames, synthesizesMembers } from "./request-builder";
+import { CREDITS_REPLY, shownProgram } from "./withheld-results";
 
 /** Compact one-token slot description:
  *  `name:dtype`, `=default` when non-zero/false, `{1=joint,2=separate}` for
@@ -43,7 +44,8 @@ function commonPrefix(strings: string[]): string {
   return prefix;
 }
 
-export function describeProgramPayload(program: CatalogProgram, inputsSearch?: string) {
+export function describeProgramPayload(encoded: CatalogProgram, inputsSearch?: string) {
+  const program = shownProgram(encoded);
   const INPUT_CAP = 120;
   const filter = inputsSearch?.toLowerCase();
   const inputs: Record<string, { slots: string[]; omitted: number; aux_hidden?: number }> = {};
@@ -86,6 +88,7 @@ export function describeProgramPayload(program: CatalogProgram, inputsSearch?: s
       ...programDisclosures(program),
       ...annualUpdateNoticesAt(program, periodStart),
     ],
+    ...(program !== encoded && { not_available: CREDITS_REPLY }),
     total_outputs: program.outputs.length,
     inputs,
     ...(Object.keys(defaultOverrides).length > 0 && {

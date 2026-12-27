@@ -1642,7 +1642,11 @@ export interface ShapedResult {
   stamps: Stamps;
 }
 
+/** Labels that say more than the rule's name does. */
+const LABELS: Record<string, string> = { regular_tax_before_credits: "Federal income tax before credits" };
+
 export function labelFor(name: string): string {
+  if (LABELS[name]) return LABELS[name];
   const words = name.replace(/_/g, " ");
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
