@@ -41,9 +41,10 @@ export function SessionNotice({
           </p>
           <p>
             Messages go to {MODEL_PROVIDER}, which may keep them for a time; the facts used in
-            a calculation go to Axiom&rsquo;s engine on Modal. Our own code writes nothing
-            about your question or the answer to the server log. Google Analytics measures page views,
-            scrolling and time on the page. When you click a link to another website, it gets the link&rsquo;s full address,
+            a calculation go to Axiom&rsquo;s engine on Modal; if a calculation takes too long, an error
+            there can name the program. Our own code on this website writes nothing about your question
+            or the answer to the server log. Google Analytics measures page views, scrolling and time
+            on the page. When you click a link to another website, it gets the link&rsquo;s full address,
             also if the assistant wrote the link. PostHog measures page use and records sessions,
             with the conversation, draft messages and chat errors masked; console recording is
             disabled. Prefilled question text is removed from the page URL before analytics starts.

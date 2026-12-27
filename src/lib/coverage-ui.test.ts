@@ -215,7 +215,7 @@ describe("compact session notice", () => {
     expect(html).toContain("chat errors masked");
     expect(html).toContain("console recording is disabled");
     // True only as long as chat-privacy.test.ts holds.
-    expect(html).toContain("the facts used in a calculation go to Axiom’s engine on Modal. Our own code writes nothing about your question or the answer to the server log.");
+    expect(html).toContain("the facts used in a calculation go to Axiom’s engine on Modal; if a calculation takes too long, an error there can name the program. Our own code on this website writes nothing about your question or the answer to the server log.");
     // layout.tsx sends link.href with the outbound_click event.
     expect(html).toContain("When you click a link to another website, it gets the link’s full address, also if the assistant wrote the link.");
     expect(html).toContain("If you open a link that already contains a question, its address can appear in our hosting company’s logs.");
