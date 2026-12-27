@@ -16,6 +16,7 @@ import { citationUrl, fetchCitation } from "./citations";
 import { programDisclosures } from "./catalog-overlay";
 import { describeProgramPayload } from "./describe";
 import { EngineError } from "./engine";
+import { orFullMonth } from "./first-month";
 import { isPaused, pausedReply, pausedSnapOf } from "./paused-programs";
 import {
   UnknownInputError,
@@ -40,7 +41,6 @@ import {
   type RuleProvenance,
   type Stamps,
 } from "./request-builder";
-import { orFullMonth } from "./first-month";
 import { resultOf, takenAsGiven, type Given } from "./snap-given";
 import { ageContradiction, questionBefore, SNAP_TABLE_VALUES, type ChatTurn, type HouseholdQuestion } from "./snap-household";
 import { memberRefusal, memberRules, type MemberRefusal } from "./snap-members";

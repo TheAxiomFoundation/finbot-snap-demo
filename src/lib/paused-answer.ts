@@ -19,8 +19,8 @@
 import type { StreamTextTransform, TextStreamPart, ToolSet } from "ai";
 
 import { getProgram } from "./catalog";
-import { FIRST_PAYMENT } from "./first-month";
 import { isPaused, pausedReply, pausedSnapOf, pausedStatesIn } from "./paused-programs";
+import { FIRST_PAYMENT } from "./first-month";
 import { givenLines, type Given } from "./snap-given";
 import { SNAP_TABLE_VALUES, type ChatTurn } from "./snap-household";
 import { STATE_NAMES } from "./state-names";

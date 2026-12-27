@@ -319,15 +319,6 @@ describe("the routes", () => {
     expect(await ask(open, [{ role: "user", content: "SNAP in New York City?" }, earlier, { role: "user", content: "And if I earn $200 more?" }])).toBe(`${SNAP_QUESTION} ${CITY_QUESTION}`);
   });
 
-  it("give no amount for the others once a member can't get SNAP, also when the next call leaves the member out", async () => {
-    vi.mocked(runCompiled).mockImplementation(mockRun((rule, entity) => (/ssn/.test(rule) && entity === "person:2" ? (passing(rule) === "holds" ? "not_holds" : "holds") : passing(rule))));
-    const facts = { ...answers("us-ny-snap").facts, household_size: 2 };
-    const full = callTool("compute", { program: "us-ny-snap", facts, members: [{}, {}] });
-    const without = callTool("compute", { program: "us-ny-snap", facts: { ...facts, household_size: 1 }, members: [{}] });
-    expect(await answer([full, without, say("**$298** for you.")], "SNAP in New York? No savings, nobody is disabled.")).toBe(MEMBER_CANNOT_GET_SNAP);
-    vi.mocked(runCompiled).mockImplementation(mockRun());
-  });
-
   it("calculate a full month where the first is asked for, after every question and refusal as asked", async () => {
     const TOLD = "No savings, nobody is disabled.";
     const firstMonth = (request: ExecutionRequest) =>
@@ -390,6 +381,15 @@ describe("the routes", () => {
       const over = colorado({ ...answers("us-co-snap").facts, snap_countable_earned_income: 2200 });
       expect(await answer([over, say("You don't qualify: $0.")], `First-month SNAP in Colorado? I'm 40, live alone and earn $2,200. ${TOLD}`)).toBe(UNDETERMINED["us-co-snap"]);
     }
+    vi.mocked(runCompiled).mockImplementation(mockRun());
+  });
+
+  it("give no amount for the others once a member can't get SNAP, also when the next call leaves the member out", async () => {
+    vi.mocked(runCompiled).mockImplementation(mockRun((rule, entity) => (/ssn/.test(rule) && entity === "person:2" ? (passing(rule) === "holds" ? "not_holds" : "holds") : passing(rule))));
+    const facts = { ...answers("us-ny-snap").facts, household_size: 2 };
+    const full = callTool("compute", { program: "us-ny-snap", facts, members: [{}, {}] });
+    const without = callTool("compute", { program: "us-ny-snap", facts: { ...facts, household_size: 1 }, members: [{}] });
+    expect(await answer([full, without, say("**$298** for you.")], "SNAP in New York? No savings, nobody is disabled.")).toBe(MEMBER_CANNOT_GET_SNAP);
     vi.mocked(runCompiled).mockImplementation(mockRun());
   });
 
