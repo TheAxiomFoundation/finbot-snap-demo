@@ -11,6 +11,7 @@ import { withholdMissing } from "./missing-number";
 import { computeProgram as calculate, type Facts, type ShapedOutput, type ShapedResult } from "./request-builder";
 import { createTools, type ProvenanceAnnotation } from "./tools";
 import { takenAsGiven } from "./snap-given";
+import { utilityNote } from "./snap-utilities";
 
 const hasEngine = engineAvailable();
 if (process.env.REQUIRE_ENGINE === "1" && !hasEngine) {
@@ -77,7 +78,8 @@ describe.skipIf(!hasEngine)("SNAP for the first month, on the compiled rules", (
     const options = { program: getProgram(slug)!, period, facts, members, extraOutputs };
     const { provenance: _provenance, stamps: _stamps, ...result } = await calculate(options);
     const amount = result.outputs.find((o) => o.name === "snap_benefit")!.value as number;
-    return { ...result, taken_as_given: { result: `$${amount}`, facts: takenAsGiven(options) } };
+    const note = await utilityNote(options, "snap_benefit", amount);
+    return { ...result, taken_as_given: { result: `$${amount}`, facts: takenAsGiven(options), ...(note !== null && { note }) } };
   }
   const withheld = (result: Awaited<ReturnType<typeof before>>) => ({
     ...result,
@@ -91,7 +93,7 @@ describe.skipIf(!hasEngine)("SNAP for the first month, on the compiled rules", (
       outputs: ["snap_benefit"], missing_inputs: [SHARE],
       hint: expect.stringMatching(/^snap_benefit has no value for the first month\. .* For a full month's amount, calculate snap_benefit without household_initial_month, and say that it is a full month's\.$/),
     },
-    taken_as_given: { ...result.taken_as_given, result: "The first month" },
+    taken_as_given: { facts: result.taken_as_given.facts, result: "The first month" },
   });
   const snap = async (program: string, facts: Facts, members?: Members, extra_outputs?: string[]) => (await run("compute", { program, facts, members, extra_outputs })).result;
 

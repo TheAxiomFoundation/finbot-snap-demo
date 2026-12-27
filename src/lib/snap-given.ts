@@ -200,6 +200,8 @@ export interface Given {
   /** The result in a word, to tell two of them apart: "$571". */
   result: string;
   facts: string;
+  /** What the result doesn't count (snap-utilities.ts). */
+  note?: string;
 }
 
 /** The result of a first month whose amount is withheld. */
@@ -212,7 +214,11 @@ export function givenLines(given: readonly Given[]): string {
   const lines = byFacts.size === 1
     ? [...byFacts.keys()].map((facts) => `This takes as given: ${facts}.`)
     : [...byFacts].map(([facts, results]) => `${listed(results, "and")} takes as given: ${facts}.`);
-  return lines.length > 0 ? `${lines.join("\n\n")} If one of these is wrong, tell me.` : "";
+  const notes = [...new Set(given.flatMap(({ note }) => note ?? []))].map((note) => {
+    const about = [...new Set(given.filter((one) => one.note === note).map(({ result }) => result))];
+    return `\n\n${byFacts.size === 1 ? "This" : listed(about, "and")} ${note}`;
+  });
+  return lines.length > 0 ? `${lines.join("\n\n")} If one of these is wrong, tell me.${notes.join("")}` : "";
 }
 
 export const resultOf = (name: string, value: unknown): string => {
