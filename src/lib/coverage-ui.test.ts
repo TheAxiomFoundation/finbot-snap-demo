@@ -216,6 +216,8 @@ describe("compact session notice", () => {
     expect(html).toContain("console recording is disabled");
     // True only as long as no log line holds either (chat-privacy.test.ts).
     expect(html).toContain("the facts used in a calculation go to Axiom’s engine on Modal. Our server logs record errors, times and program names, not your messages or facts about your household.");
+    // layout.tsx sends link.href with the outbound_click event.
+    expect(html).toContain("When you click a link to another website, it gets the link’s full address, also if the assistant wrote the link.");
     expect(html).toContain("If you open a link that already contains a question, its address can appear in our hosting company’s logs.");
     expect(html).toContain(PIN_AS_OF_LINE);
   });
