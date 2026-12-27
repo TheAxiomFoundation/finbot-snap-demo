@@ -2,9 +2,9 @@
  * Plain-LLM endpoint — same model the chat uses, no tools, no axiom
  * grounding. Used by the side-by-side compare-mode in Chat.tsx so each
  * assistant turn can show what the model alone would have said next to
- * the axiom-grounded answer. A question for a program that is paused in the
- * State it names gets the same reply as on the grounded side, and `by` says
- * that it is Axiom's: a figure from memory is no better for being compared.
+ * the axiom-grounded answer. A question that names a State whose SNAP is
+ * paused gets the same reply as on the grounded side: a figure from memory is
+ * no better for being compared.
  */
 import { generateText, type CoreMessage } from "ai";
 
@@ -25,7 +25,7 @@ export async function POST(req: Request) {
   const body = (await req.json()) as { messages: CoreMessage[] };
   const { messages } = body;
   const reply = pausedComparison(chatTurns(messages));
-  if (reply) return Response.json({ text: reply, by: "axiom" });
+  if (reply) return Response.json({ text: reply });
   try {
     const r = await generateText({
       model: finbotModel(),

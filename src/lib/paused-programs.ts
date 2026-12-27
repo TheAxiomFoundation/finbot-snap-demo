@@ -58,11 +58,11 @@ export const pausedStatesIn = (text: string): string[] =>
 
 /** Whether a rule under another program is a food stamp rule. Florida's cash
  *  program is encoded from a manual that covers both, which numbers its food
- *  stamp sections xx10 (2610.0106) and its cash sections xx20; the catalog
- *  keeps that number as the rule's source. */
+ *  stamp sections xx10 (2610.0106) and its cash sections xx20, and marks the
+ *  first with "FS"; the catalog keeps that as the rule's source. */
 function isFoodStampRule(output: Pick<CatalogOutput, "name" | "source">): boolean {
   const source = output.source ?? "";
-  return (/\b\d{2}10\.\d{4}|\(FS\)/.test(source) && !/TCA/.test(source)) || /(^|_)(food_stamps?|snap|abawd)(_|$)/.test(output.name);
+  return (/\b\d{2}10\.\d{4}|\bFS\b/.test(source) && !/TCA/.test(source)) || /(^|_)(food_stamps?|snap|abawd)(_|$)/.test(output.name);
 }
 
 /** The paused SNAP program an output of another program belongs to, or null:

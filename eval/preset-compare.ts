@@ -16,7 +16,6 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { evalBaseUrl } from "../scripts/eval-url";
-import { creditsNamed } from "../src/lib/paused-credits";
 
 /** Same extraction as src/lib/grounding.ts — kept local so this harness
  *  doesn't depend on the runtime verifier. */
@@ -490,7 +489,7 @@ async function pool<T>(jobs: Array<() => Promise<T>>, size: number): Promise<T[]
 
 async function main() {
   // The chatbot gives no amount of the two paused credits.
-  const scenarios = SCENARIOS.filter((s) => (!ONLY || ONLY.includes(s.id)) && creditsNamed(s.question).length === 0);
+  const scenarios = SCENARIOS.filter((s) => (!ONLY || ONLY.includes(s.id)) && !/\b(eitc|ctc|earned income tax credit|child tax credit)\b/i.test(s.question));
   const jobs: Array<() => Promise<{ s: Scenario; r: RunResult }>> = [];
   for (let i = 0; i < RUNS; i++) {
     for (const s of scenarios) {

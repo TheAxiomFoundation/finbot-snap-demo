@@ -87,7 +87,7 @@ describe.skipIf(!hasEngine)("what the tools give", () => {
       const gone = Object.keys(all).filter((name) => !(name in left));
       expect(left, label).toEqual(Object.fromEntries(Object.entries(all).filter(([name]) => !gone.includes(name))));
       const named = (result.not_calculated ?? []).flatMap((entry: { outputs: string[] }) => entry.outputs);
-      expect(gone.sort(), label).toEqual(named.sort());
+      expect(gone.sort(), label).toEqual([...new Set(named)].sort());
       for (const name of gone) expect(JSON.stringify({ ...result, not_calculated: [] }), `${label}: ${name}`).not.toMatch(new RegExp(`\\b${name}\\b`));
     }
   }, 120_000);
@@ -108,7 +108,8 @@ describe.skipIf(!hasEngine)("what the tools give", () => {
       const no = Object.fromEntries(facts.map((fact) => [fact, false]));
       const result = await given(program, no);
       expect(new Set(Object.values(values(result))), program).toEqual(new Set([0]));
-      expect(result.not_calculated.map((entry: { reason: string }) => entry.reason), program).toEqual([none]);
+      const always = partialStops(program).filter((stop) => !stop.when).map((stop) => stop.sentence);
+      expect(result.not_calculated.map((entry: { reason: string }) => entry.reason), program).toEqual([...always, none]);
     }
     expect(await looked("us-tx-tanf", "tx_tanf_payment_standard", { tanf_case_is_non_caretaker: false })).toMatchObject({ error: FAMILIES[1].question });
   }, 60_000);

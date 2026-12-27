@@ -6,11 +6,14 @@
  * from investments, a credit that was denied before).
  *
  * Their results are entries in stopped-results.ts, so every tool, card and page
- * and an open chat's history lose them there. This file holds what the visitor
- * reads instead, with the limits that hold for everybody. The numbers and their
- * year come from the rules, through the catalogue.
+ * and an open chat's calculations lose them there. The model reads `sentence`,
+ * without a number that it could work with. The app prints `creditNotice` under
+ * the answer, with the limits that hold for everybody: their numbers and year
+ * come from the rules, through the catalogue. It doesn't read the answer, so
+ * the notice has to be true beside whatever the model wrote.
  *
- * To give the amounts again, delete the two entries in stopped-results.ts.
+ * To give the amounts again, delete the two entries in stopped-results.ts and
+ * PAUSED_LINE in copy.ts.
  */
 import { getCatalog, getProgram } from "./catalog";
 import type { TAX_NUMBERS } from "./tax-numbers";
@@ -20,10 +23,10 @@ export const TAX = "us-fiit";
 export interface PausedCredit {
   /** Every result of the federal income tax that is part of the credit. */
   outputs: readonly string[];
-  /** The whole text for the visitor. */
+  /** Why there is no amount, for the model, the cards and the pages. */
   sentence: string;
-  /** The names that people use for it. */
-  words: RegExp;
+  /** The limits and the IRS's own tool, for the visitor. */
+  limits: string;
 }
 
 const limit = (name: (typeof TAX_NUMBERS)[number]) => getCatalog().tax_numbers[name];
@@ -35,69 +38,61 @@ const results = (pattern: RegExp) => getProgram(TAX)!.outputs.map(({ name }) => 
 export const CHILD_CREDIT: PausedCredit = {
   // The last ones only carry on what a call puts in as a credit.
   outputs: results(/^ctc_|^income_tax_non_refundable_credits$|_disallowed_credits$|^credits_allowed_after_/),
-  words: new RegExp(
-    "\\b(child(ren)?s?( s)? (tax )?credits?|kids?( s)? (tax )?credits?|a?ctc|additional child tax|other dependents? (tax )?credits?|" +
-    "credits?( (do|does|can|could|would|will|is|are|there|i|we|you|they|get|gets|claim|have|available))* for (other |my |the |our |a |each |every |two |three |both )*(dependents?|kids?|sons?|daughters?|child(ren)?)(?! ?care)|" +
-    "creditos?((?! cuidado) \\w+){0,3} (por|para|de) (mis |los |las |otros |cada |tener |dos |tres )*(hij[oa]s?|nin[oa]s?|menores|dependientes?))\\b"
-  ),
-  sentence: [
-    "Axiom can't calculate your child tax credit at the moment, nor the credit for other dependents or the additional child tax credit. " +
-      "It doesn't ask yet about each child's Social Security number, about other credits, or whether the IRS denied you the credit before.",
+  sentence:
+    "Axiom can't calculate the child tax credit at the moment, nor the credit for other dependents or the additional child tax credit: " +
+    "it doesn't ask yet about each child's Social Security number, about other credits, or whether the IRS denied the credit before. A tax preparer can tell you the amount.",
+  limits: [
     `For ${YEAR}, the child tax credit takes up to ${usd("ctc_child_maximum_amount")} off your tax for each child under ${limit("ctc_child_age_ceiling_exclusive").values[0]}, ` +
       `and the credit for other dependents up to ${usd("ctc_other_dependent_amount_under_subsection_h")} for each of them. ` +
       `Both get smaller above an income of ${usd("ctc_other_phase_out_threshold_under_subsection_h")}, or ${usd("ctc_joint_phase_out_threshold_under_subsection_h")} on a joint return. ` +
       `If the child tax credit is larger than your tax, up to ${usd("ctc_refundable_child_amount")} for each child can be paid out to you, depending on what you earned: the additional child tax credit.`,
-    "The IRS's online tool (https://www.irs.gov/help/ita/does-my-childdependent-qualify-for-the-child-tax-credit-or-the-credit-for-other-dependents) " +
+    "The IRS's [online tool](https://www.irs.gov/help/ita/does-my-childdependent-qualify-for-the-child-tax-credit-or-the-credit-for-other-dependents) " +
       "says whether a child or another dependent qualifies, but not for how much. A tax preparer can tell you the amount.",
   ].join("\n\n"),
 };
 
 export const EARNED_CREDIT: PausedCredit = {
   outputs: results(/^eitc(_|$)/),
-  words: /\b(eitc|eic|earned income( tax)? credits?|creditos?( \w+){0,3} (por|de|del) (el |los )?(ingresos?|trabajo)( \w+){0,3})\b/,
-  sentence: [
-    "Axiom can't calculate your earned income tax credit (EITC) at the moment. " +
-      "It doesn't ask yet about each child's Social Security number, about income from investments, or whether the IRS denied you the credit before.",
+  sentence:
+    "Axiom can't calculate the earned income tax credit (EITC) at the moment: " +
+    "it doesn't ask yet about each child's Social Security number, about income from investments, or whether the IRS denied the credit before. " +
+    "The IRS's EITC Assistant can tell you whether you qualify and for how much.",
+  limits: [
     `The EITC is for people with low or moderate income from work. For ${YEAR} it's at most ${usd("eitc_maximum_credit_amounts")} without children, ` +
       `${usd("eitc_maximum_credit_amounts", 1)} with one child, ${usd("eitc_maximum_credit_amounts", 2)} with two, and ${usd("eitc_maximum_credit_amounts", 3)} with three or more. ` +
       `It gets smaller above an income of ${usd("eitc_threshold_phaseout_amounts_other")} without children or ${usd("eitc_threshold_phaseout_amounts_other", 1)} with children; ` +
       `on a joint return, above ${usd("eitc_threshold_phaseout_amounts_joint")} or ${usd("eitc_threshold_phaseout_amounts_joint", 1)}. ` +
       `There is none with more than ${usd("eitc_maximum_investment_income")} of income from investments. ` +
-      `Without children you have to be ${limit("eitc_childless_minimum_age").values[0]} to ${limit("eitc_childless_age_ceiling_exclusive").values[0] - 1} years old.`,
-    "The IRS's EITC Assistant (https://www.irs.gov/credits-deductions/individuals/earned-income-tax-credit/use-the-eitc-assistant) can tell you whether you qualify and for how much.",
+      // 26 USC 32(c)(1)(A)(ii)(II): either spouse, at the close of the year.
+      `Without children you have to be ${limit("eitc_childless_minimum_age").values[0]} to ${limit("eitc_childless_age_ceiling_exclusive").values[0] - 1} years old at the end of the year; on a joint return it's enough if one of you is.`,
+    "The IRS's [EITC Assistant](https://www.irs.gov/credits-deductions/individuals/earned-income-tax-credit/use-the-eitc-assistant) can tell you whether you qualify and for how much.",
   ].join("\n\n"),
 };
 
 export const PAUSED_CREDITS: readonly PausedCredit[] = [CHILD_CREDIT, EARNED_CREDIT];
 
-/** Under a calculation of the income tax in which nobody asked for a credit. */
-export const CREDITS_LEFT_OUT =
-  "Axiom doesn't calculate the child tax credit and the earned income tax credit at the moment. Ask about one of them for its limits and the IRS's own tool.";
+/** Where a calculation of the income tax left the credits out and no call asked
+ *  for one. */
+export const CREDITS_LEFT_OUT = "Axiom doesn't calculate the child tax credit and the earned income tax credit at the moment.";
 
-const plain = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ");
-/** The paused credits that a text names. */
-export const creditsNamed = (text: string): PausedCredit[] => PAUSED_CREDITS.filter(({ words }) => words.test(plain(text)));
+const PAUSED_FOR_NOW =
+  "**Paused for now: amounts of the child tax credit and the earned income tax credit.** " +
+  "If the answer above names an amount for one of them, it doesn't come from Axiom's rules and may be wrong. " +
+  "Axiom doesn't ask yet about each child's Social Security number, other credits, income from investments, or whether the IRS denied you a credit before.";
+const ASK = "Ask about one of them for its limits and the IRS's own tool.";
 
-/** Numbers that aren't amounts: percentages, the IRS's forms and phone lines. */
-const NOT_AMOUNTS =
-  /\b(form|forms|formulario|schedule|anexo|publication|publicaci[oó]n|notice)\s+\d{3,5}\b|\b(1[-. ])?\(?8\d\d\)?[-. ]\d{3}[-. ]\d{4}\b|\d[\d.,]*\s?(%|percent\b|por ciento\b)/giu;
-/** The hundreds and thousands in words, English and Spanish. */
-const IN_WORDS = /\b(hundred|thousand|million|grand|mil|mill[oó]n|cien|cientos?)\b|cient[oa]s\b|\bquinient[oa]s\b/iu;
-const NUMBER = /(\p{Sc}\s?|\busd\s?)?(\p{Nd}(?:[\p{Nd}.,'’]*\p{Nd})?)(\s?(?:\p{Sc}|k\b|dollars?\b|bucks\b|usd\b|d[oó]lares\b))?/giu;
-
-/** The whole dollars of the amounts that a text names, and every other number
- *  that could be one: from 100 on, unless it's a year. NaN stands for one that
- *  isn't written in plain digits. */
-export function amountsIn(text: string): number[] {
-  const rest = text.replace(NOT_AMOUNTS, " ");
-  const found = [...rest.matchAll(NUMBER)].flatMap(([, before, digits, after]) => {
-    if (/k$/i.test(after ?? "") || /[^0-9.,'’]/.test(digits)) return [NaN];
-    const value = Number(digits.replace(/[.,]\d{1,2}$/, "").replace(/\D/g, ""));
-    const year = /^\d{4}$/.test(digits) && value >= 1900 && value <= 2100;
-    return before || after || (value >= 100 && !year) ? [value] : [];
-  });
-  return IN_WORDS.test(rest) ? [...found, NaN] : found;
+/** The reasons of an answer's calls as the visitor reads them: what they say on
+ *  the credits becomes one notice, with the limits of those that a call asked
+ *  for, and stands last. */
+export function forVisitor(reasons: Iterable<string>): string[] {
+  const all = [...new Set(reasons)];
+  const asked = PAUSED_CREDITS.filter(({ sentence }) => all.includes(sentence));
+  const others = all.filter((reason) => reason !== CREDITS_LEFT_OUT && !asked.some(({ sentence }) => sentence === reason));
+  if (others.length === all.length) return others;
+  return [...others, [PAUSED_FOR_NOW, ...(asked.length > 0 ? asked.map(({ limits }) => limits) : [ASK])].join("\n\n")];
 }
 
-/** The IRS's tools as links, for the chat. Cards and pages show the address. */
-export const withLinks = (text: string): string => text.replace(/(online tool|EITC Assistant) \((https:\/\/www\.irs\.gov\/[^\s)]+)\)/g, "[$1]($2)");
+/** An earlier answer as the model reads it: without the limits, so that it has
+ *  no number to multiply. */
+export const forModel = (text: string): string =>
+  [CHILD_CREDIT.limits, EARNED_CREDIT.limits, ASK].reduce((rest, part) => rest.replaceAll(`\n\n${part}`, ""), text).replaceAll(PAUSED_FOR_NOW, CREDITS_LEFT_OUT);

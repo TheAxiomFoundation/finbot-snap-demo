@@ -6,39 +6,29 @@
  *   tools' question, stands in the answer whatever the model writes.
  * - Under every SNAP result it prints what the calculation took as given
  *   (snap-given.ts).
- * - The sentence for a result that stopped-results.ts takes out stands in the
- *   answer: alone where the tools refused the call and nothing else was
- *   calculated, and under the program's other results where they gave these.
- * - Where a call asked for one of the paused credits (paused-credits.ts), the
- *   app writes the whole answer: the amounts that were calculated, and what it
- *   says on the credits. No word decides that. Where no call did, but a credit
- *   is in play, the model's text stands only if every amount in it is one that
- *   the calculations of this answer gave or were given; otherwise the app
- *   writes the whole answer there too. It never takes single lines out.
  * - In an answer in which a tool refused a paused State's SNAP, a line with a
- *   SNAP word and a dollar amount is taken out. Where it refused another
- *   paused program and nothing was calculated, every line with a dollar amount
- *   is. No other answer's text is changed.
- * - Earlier results for a paused program, and those stopped-results.ts takes
- *   out, leave the history of an open chat before the model reads it
- *   (withoutPausedResults).
+ *   SNAP word and a dollar amount is taken out. No other answer's text is
+ *   changed.
+ * - Where a call left results out (stopped-results.ts), the reason stands as a
+ *   block of its own under the answer, and so does the question that stands in
+ *   place of a $0. That hangs on what the calls returned, never on words.
+ * - Earlier SNAP results for a paused State leave the history of an open chat
+ *   before the model reads it, and earlier calculations lose the results that
+ *   are left out today (withoutPausedResults).
  *
  * It reads words, not meaning: a SNAP amount the model writes from memory,
- * without a tool, still goes out, and so does an amount of a credit where
- * nothing in the answer or the question names it.
- *
- * An answer goes out in one piece, once it's complete.
+ * without a tool, still goes out, and so does an amount of a result that is
+ * left out. The notice on the paused credits says so (paused-credits.ts).
  */
 import type { StreamTextTransform, TextStreamPart, ToolSet } from "ai";
 
-import { getCatalog, getProgram } from "./catalog";
-import { isPaused, pausedReply, pausedSnapOf } from "./paused-programs";
-import { formatValue } from "./money";
-import { amountsIn, CREDITS_LEFT_OUT, creditsNamed, PAUSED_CREDITS, withLinks } from "./paused-credits";
+import { getProgram } from "./catalog";
+import { forModel, forVisitor } from "./paused-credits";
+import { isPaused, pausedReply, pausedSnapOf, pausedStatesIn } from "./paused-programs";
 import { givenLines, type Given } from "./snap-given";
 import { SNAP_TABLE_VALUES, type ChatTurn } from "./snap-household";
 import { STATE_NAMES } from "./state-names";
-import { activeStops } from "./stopped-results";
+import { cleanedResult, FAMILIES } from "./stopped-results";
 
 const SNAP = /\b(snap|food[- ]?stamps?|food (assistance|benefits?)|nutrition assistance|calfresh|ebt)\b/i;
 const DOLLARS = /\$\s?\d|\b\d[\d,.]*\s?(dollars|usd|bucks)\b/i;
@@ -101,38 +91,42 @@ export const chatTurns = (messages: readonly ChatMessage[]): ChatTurn[] =>
 function pausedResult(outcome: ToolOutcome): string | null {
   const program = calculatedFor(outcome);
   if (!program) return null;
-  // A food stamp rule in a cash program is SNAP, also where that one is stopped.
+  if (program.program_id === "snap") return isPaused(program.slug) ? program.slug : null;
   const ref = fields(outcome.args).output;
   const output = program.outputs.find((o) => o.name === ref || (o.id !== null && o.id === ref));
-  return (output && pausedSnapOf(program, output)) || (isPaused(program.slug) ? program.slug : null);
+  return output ? pausedSnapOf(program, output) : null;
 }
 
-/** What stands in place of an earlier call's result: the reply for a paused
- *  program, or the sentence for each result it shows that is now taken out. A
- *  result the tools already gave without them shows none. */
-function withheldFrom(outcome: ToolOutcome): string[] {
-  const paused = pausedResult(outcome);
-  if (paused) return [pausedReply(paused)];
+/** An earlier call's result without what is left out today: a refusal for a
+ *  program that is stopped as a whole, the others for one with some results
+ *  stopped. */
+function resultToday(outcome: ToolOutcome): unknown {
   const program = calculatedFor(outcome);
-  if (!program) return [];
+  if (!program) return outcome.result;
+  if (isPaused(program.slug)) return { error: pausedReply(program.slug), kind: "program_paused", program: program.slug };
   const { facts, members } = fields(outcome.args);
-  const { name, outputs } = fields(outcome.result);
-  const shown = [name, ...list(outputs).map((output) => output.name)];
-  return activeStops(program.slug, fields(facts), list(members).map((member) => ({ facts: fields(member.facts) })))
-    .filter((stop) => stop.outputs?.some((output) => shown.includes(output)))
-    .map((stop) => stop.sentence);
+  return cleanedResult(program, { facts: fields(facts), members: list(members).map((member) => ({ facts: fields(member.facts) })) }, fields(outcome.result));
 }
 
-/** The history without the results that are no longer given, and the tool calls
- *  that remain in it. A turn that carries one is replaced whole by the
- *  reply, tool results included: "what was my amount again?" needs no tool,
+/** The history without SNAP results for a paused State, and the tool calls
+ *  that remain in it. A turn that carries one is replaced whole by the State's
+ *  reply, its tool results included: "what was my amount again?" needs no tool,
  *  so the refusal there wouldn't stop it. Later turns that state an amount
- *  without a calculation of their own repeat it, and go too. */
+ *  without a calculation of their own repeat it, and go too. Other turns keep
+ *  their text; their calculations lose what is left out today. */
 export function withoutPausedResults<M extends ChatMessage>(messages: readonly M[]): { messages: M[]; outcomes: ToolOutcome[] } {
   const results = new Map(
     messages.filter((m) => m.role === "tool").flatMap(partsOf).map((part) => [part.toolCallId, part.result] as const)
   );
   const dropped = new Set<unknown>();
+  /** The results that lose something, by their call. */
+  const changed = new Map<unknown, unknown>();
+  const swap = (call: Record<string, unknown>) => (changed.has(call.toolCallId) ? { ...call, result: changed.get(call.toolCallId) } : call);
+  const edit = (part: Record<string, unknown>) => ({
+    ...part,
+    ...(typeof part.text === "string" && { text: forModel(part.text) }),
+    ...(part.toolInvocation !== undefined && { toolInvocation: swap(fields(part.toolInvocation)) }),
+  });
   const outcomes: ToolOutcome[] = [];
   let reply: string | null = null;
   const cleaned = messages.map((message): M => {
@@ -145,10 +139,20 @@ export function withoutPausedResults<M extends ChatMessage>(messages: readonly M
       }),
     ].map((call) => ({ toolCallId: call.toolCallId, toolName: String(call.toolName), args: call.args, result: call.result }));
     const calculated = calls.some(calculatedFor);
-    if (calculated) reply = [...new Set(calls.flatMap(withheldFrom))].join("\n\n") || null;
+    if (calculated) reply = [...new Set(calls.flatMap((call) => pausedResult(call) ?? []))].map(pausedReply).join("\n\n") || null;
     if (reply === null || !(calculated || DOLLARS.test(messageText(message)))) {
-      outcomes.push(...calls);
-      return message;
+      const today = calls.map((call) => ({ ...call, result: resultToday(call) }));
+      outcomes.push(...today);
+      today.forEach(({ toolCallId, result }, i) => {
+        if (result !== calls[i].result) changed.set(toolCallId, result);
+      });
+      return {
+        ...message,
+        ...(typeof message.content === "string" && { content: forModel(message.content) }),
+        ...(Array.isArray(message.content) && { content: list(message.content).map(edit) }),
+        ...(Array.isArray(message.parts) && { parts: list(message.parts).map(edit) }),
+        ...(Array.isArray(message.toolInvocations) && { toolInvocations: list(message.toolInvocations).map(swap) }),
+      };
     }
     for (const call of calls) dropped.add(call.toolCallId);
     const replaced: ChatMessage = { ...message, content: reply };
@@ -158,8 +162,8 @@ export function withoutPausedResults<M extends ChatMessage>(messages: readonly M
   });
   return {
     messages: cleaned.flatMap((message) => {
-      if (message.role !== "tool" || dropped.size === 0) return [message];
-      const kept = partsOf(message).filter((part) => !dropped.has(part.toolCallId));
+      if (message.role !== "tool" || (dropped.size === 0 && changed.size === 0)) return [message];
+      const kept = partsOf(message).filter((part) => !dropped.has(part.toolCallId)).map(swap);
       return kept.length > 0 ? [{ ...message, content: kept }] : [];
     }),
     outcomes,
@@ -169,118 +173,17 @@ export function withoutPausedResults<M extends ChatMessage>(messages: readonly M
 // -- The running answer ------------------------------------------------------
 
 /** What the tools return in place of a SNAP result for the other States
- *  (snap-household.ts, snap-members.ts, snap-undetermined.ts), and the question
- *  in place of a $0 (stopped-results.ts). */
-const REFUSALS = new Set([
-  "family_facts_missing",
+ *  (snap-household.ts, snap-members.ts, snap-undetermined.ts). */
+const SNAP_REFUSALS = new Set([
   "household_facts_missing", "age_contradicts_answer", "student_facts_missing", "members_missing", "snap_not_determined",
 ]);
 const MEMBER_REFUSAL = "member_cannot_get_snap";
-const STOPPED = "result_stopped";
 
-const NEEDS_INCOME = "To calculate your regular tax, Axiom needs your taxable income: your income less your deductions.";
-
-/** An amount among a call's facts, or null. */
-const amountIn = (value: unknown): number | null =>
-  (typeof value === "number" || (typeof value === "string" && value.trim() !== "")) && Number.isFinite(Number(value)) ? Number(value) : null;
-
-/** The regular tax in the app's words, with the taxable income that the call
- *  gave: without one, its $0 isn't a result. */
-function regularTax({ args, result }: ToolOutcome, amount: string): string {
-  const { taxable_income, adjusted_gross_income } = fields(fields(args).facts);
-  const [taxable, income] = [amountIn(taxable_income), amountIn(adjusted_gross_income)];
-  if (taxable === null) return NEEDS_INCOME;
-  const dollars = (value: number) => formatValue(value, "USD");
-  const deductions = income !== null && income > taxable ? ` (${dollars(income)} less ${dollars(income - taxable)} of deductions)` : "";
-  return `**Your regular tax for ${String(fields(fields(result).applied).period).slice(0, 4)}, before credits, is ${amount}**, on a taxable income of ${dollars(taxable)}${deductions}.`;
-}
-
-/** The amounts that the calculations of an answer give, in the app's own words:
- *  a program's main result, or every one that the call gave where it has none,
- *  and each value that was looked up. The last call for a result counts. */
-export function resultLines(outcomes: readonly ToolOutcome[]): string[] {
-  const lines = new Map<string, string>();
-  for (const outcome of outcomes) {
-    const program = calculatedFor(outcome);
-    if (!program) continue;
-    const { outputs, primary_output, applied } = fields(outcome.result);
-    const { notes } = fields(applied);
-    const found = Array.isArray(outputs) ? list(outputs) : [fields(outcome.result)];
-    for (const { name, label, value, unit } of primary_output ? found.filter((output) => output.name === primary_output) : found) {
-      const amount = typeof value === "number" ? formatValue(value, unit as string | null) : value === "holds" ? "yes" : value === "not_holds" ? "no" : null;
-      if (amount === null) continue;
-      const key = `${program.slug} ${name}`;
-      if (name === "regular_tax_before_credits") {
-        const line = regularTax(outcome, amount);
-        if (line !== NEEDS_INCOME || !lines.has(key)) lines.set(key, line);
-        continue;
-      }
-      // Nor is another $0 for want of an income: the model was told so.
-      if (value === 0 && Array.isArray(notes) && notes.some((note) => String(note).startsWith(`WARNING: ${name} is $0`))) continue;
-      lines.set(key, name === "snap_benefit" ? `**${program.display_name}: ${amount} a month.**` : `**${program.display_name}: ${amount}** (${label}).`);
-    }
-  }
-  const all = [...lines.values()];
-  return all.some((line) => line !== NEEDS_INCOME) ? [...all, "The cards of this answer show how it was calculated."] : all;
-}
-
-const wholeDollars = (amounts: readonly number[]) => amounts.flatMap((amount) => [Math.floor(amount), Math.round(amount)]);
-/** Every number in these values but those of a credit, which a call can only
- *  have brought along, and those in the tools' own sentences. */
-const numbersIn = (values: unknown): number[] =>
-  (JSON.stringify(values, (key, value) => (/credit|ctc|eitc|^(error|not_calculated|extra_outputs_errors)$/.test(key) ? undefined : value))
-    .match(/\d{1,3}(,\d{3})+(\.\d+)?|\d+(\.\d+)?/g) ?? []).map((digits) => Number(digits.replace(/,/g, "")));
-
-/** The amounts that these calculations gave, by the month or the year, and
- *  those that they were given. */
-function calculatedAmounts(outcomes: readonly ToolOutcome[]): number[] {
-  const results = outcomes.filter(calculatedFor);
-  const values = results.flatMap(({ result }) => [fields(result).value, ...list(fields(result).outputs).map((output) => output.value)])
-    .filter((value): value is number => typeof value === "number");
-  return [...numbersIn(results.map(({ args, result }) => [args, result])), ...values.flatMap((value) => [value * 12, value / 12])];
-}
-
-/** The brackets by the program's codes for the filing status. */
-const BRACKET_TABLES: Record<number, string> = { 0: "single", 2: "separate", 3: "head_of_household" };
-/** The steps of the regular tax on a taxable income: where each bracket starts,
- *  the income in it, the tax on that, and the tax up to there. */
-function bracketSteps(status: unknown, taxable: number): number[] {
-  const { tax_numbers: numbers } = getCatalog();
-  const table = BRACKET_TABLES[Number(status ?? 0)] ?? "joint";
-  const starts = [0, ...numbers[`income_tax_bracket_thresholds_${table}`].values];
-  let total = 0;
-  return starts.flatMap((start, i) => {
-    const income = Math.max(0, Math.min(taxable, starts[i + 1] ?? Infinity) - start);
-    const tax = income * numbers.income_tax_bracket_rates.values[i];
-    total += tax;
-    return [start, income, tax, total];
-  });
-}
-
-/** The amounts that also have a source where nobody speaks of a credit: what
- *  the visitor wrote, what another tool read, the deductions between an income
- *  and the taxable income of a call, and the steps of the tax on that. */
-function otherAmounts(outcomes: readonly ToolOutcome[], chat: readonly ChatTurn[]): number[] {
-  const written = chat.flatMap((turn) => (turn.role === "user" ? amountsIn(turn.text) : []));
-  const read = outcomes.filter((outcome) => !calculatedFor(outcome) && creditsNamed(JSON.stringify(outcome.result ?? "")).length === 0);
-  const steps = outcomes.filter(calculatedFor).flatMap(({ args }) => {
-    const { taxable_income, adjusted_gross_income, filing_status } = fields(fields(args).facts);
-    const taxable = amountIn(taxable_income);
-    if (taxable === null) return [];
-    return [...[...written, amountIn(adjusted_gross_income) ?? 0].map((income) => income - taxable), ...bracketSteps(filing_status, taxable)];
-  });
-  return [0, ...written, ...numbersIn(read.map(({ result }) => result)), ...steps];
-}
-
-/** For streamText's experimental_transform. The text is held until the answer
- *  is complete: only then is it clear what the tools refused, and whether an
- *  amount in it is one they gave. */
+/** For streamText's experimental_transform. In a chat that speaks of SNAP the
+ *  text of a step is held until the step is complete, as long as the tools may
+ *  still refuse; any other chat streams as before. */
 export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], history: ToolOutcome[] = []): StreamTextTransform<TOOLS> {
-  const lastOf = (role: ChatTurn["role"]) => chat.findLast((turn) => turn.role === role)?.text ?? "";
-  // The credits that the question names, and those that the answer before it was
-  // about: "just a rough figure" asks for the same amount again.
-  const inQuestion = creditsNamed(lastOf("user"));
-  const before = PAUSED_CREDITS.filter(({ sentence }) => lastOf("assistant").includes(withLinks(sentence)));
+  const aboutSnap = chat.some((turn) => turn.role === "user" && SNAP.test(turn.text));
   return () => {
     const outcomes: ToolOutcome[] = [];
     const paused = new Set<string>();
@@ -288,30 +191,30 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
      *  SNAP. */
     const refusals = new Map<string, string>();
     const barred = new Set<string>();
-    /** The sentences for the results that were taken out: of a whole call, and
-     *  of one that gave others. */
-    const stopped = new Set<string>();
-    const leftOut = new Set<string>();
-    /** Programs with a SNAP result in this chat, or any result in this
-     *  answer. */
+    /** Programs with a SNAP result in this chat, and in this answer. */
     const calculated = new Set(history.flatMap((outcome) => snapResultFor(outcome) ?? []));
     const given: Given[] = [];
+    /** Why results were left out, and the question in place of a $0 for each
+     *  program: the blocks under the answer. */
+    const reasons = new Set<string>();
+    const questions = new Map<string, string>();
     let held = "";
-    let done = false;
+    let sent = "";
     const note = (outcome: ToolOutcome) => {
       outcomes.push(outcome);
       for (const slug of refusedIn(outcome)) paused.add(slug);
-      const { kind, program, error, taken_as_given, not_calculated } = fields(outcome.result);
-      if (kind === STOPPED) stopped.add(String(error));
-      // Only a calculation leaves something out: a description names every gap
-      // that a program can have.
-      if (calculatedFor(outcome)) for (const { reason } of list(not_calculated)) leftOut.add(String(reason));
+      const { kind, program, error, taken_as_given, not_calculated, name, outputs } = fields(outcome.result);
+      // A description names every gap that a program can have: only a call for
+      // a result leaves something out.
+      if (/^(compute|lookup_value)$/.test(outcome.toolName)) for (const { reason } of list(not_calculated)) reasons.add(String(reason));
+      if (kind === "family_facts_missing") questions.set(String(program), String(error));
+      const amounts = FAMILIES.find((family) => family.program === calculatedFor(outcome)?.slug)?.amounts ?? [];
+      if ([name, ...list(outputs).map((output) => output.name)].some((result) => amounts.includes(String(result)))) questions.delete(String(program));
       if (kind === MEMBER_REFUSAL) barred.add(String(error));
-      if (REFUSALS.has(String(kind))) refusals.set(String(program), String(error));
+      if (SNAP_REFUSALS.has(String(kind))) refusals.set(String(program), String(error));
       // The tools wait for this question, so it's shown after a result too.
       if (kind === "household_facts_missing") calculated.delete(String(program));
-      const other = calculatedFor(outcome);
-      const slug = other && other.program_id !== "snap" ? other.slug : snapResultFor(outcome);
+      const slug = snapResultFor(outcome);
       if (slug) calculated.add(slug);
       if (taken_as_given) given.push(taken_as_given as Given);
     };
@@ -321,96 +224,65 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
     const shown = () => [
       ...[...paused].map(pausedReply),
       ...barred,
-      ...stopped,
       ...[...refusals].flatMap(([program, text]) => (calculated.has(program) ? [] : [text])),
     ];
-    /** The app's own answer where one of the paused credits is in play, or null
-     *  where the model's text stands. */
-    const ownAnswer = (): string | null => {
-      const refused = PAUSED_CREDITS.filter(({ sentence }) => stopped.has(sentence) || leftOut.has(sentence));
-      // A turn that calculated something has moved on from the one before.
-      const named = [...inQuestion, ...(outcomes.some(calculatedFor) ? [] : before), ...creditsNamed(held)];
-      if (refused.length === 0) {
-        if (named.length === 0 && !leftOut.has(CREDITS_LEFT_OUT)) return null;
-        const known = new Set(wholeDollars(calculatedAmounts(outcomes)));
-        // "Your credit is $0" isn't a tax of $0.
-        if (named.length > 0) known.delete(0);
-        else for (const amount of wholeDollars(otherAmounts(outcomes, chat))) known.add(amount);
-        if (amountsIn(held).every((amount) => known.has(amount)) && (held.trim() || named.length === 0)) return null;
-      }
-      const speaksOf = refused.length > 0 ? [...refused, ...inQuestion] : named;
-      const about = PAUSED_CREDITS.filter((credit) => speaksOf.includes(credit)).map(({ sentence }) => sentence);
-      const others = (texts: Iterable<string>) => [...texts].filter((text) => text !== CREDITS_LEFT_OUT && !PAUSED_CREDITS.some(({ sentence }) => sentence === text));
-      return [
-        ...others(shown()), ...resultLines(outcomes), ...others(leftOut), ...(given.length > 0 ? [givenLines(given)] : []),
-        ...(about.length > 0 ? about : [CREDITS_LEFT_OUT]),
-      ].join("\n\n");
-    };
-    /** The model's text, with what the tools refused and left out. */
-    const modelAnswer = (): string => {
-      let text = held.trimEnd();
+    const release = (atEnd: boolean): string => {
+      let text = held;
+      held = "";
       const replies = shown();
-      const without = (pattern: RegExp) => {
-        text = text.split("\n").filter((line) => !(pattern.test(line) && DOLLARS.test(line))).join("\n");
-      };
-      const snapPaused = [...paused].some((slug) => getProgram(slug)?.program_id === "snap");
-      if (snapPaused && given.length === 0) without(SNAP);
-      // No other tool gave an amount, so none in the text has a source.
-      if ([...paused].some((slug) => getProgram(slug)?.program_id !== "snap") && !outcomes.some(calculatedFor)) without(DOLLARS);
+      if ([...paused].some((slug) => getProgram(slug)?.program_id === "snap") && given.length === 0) {
+        text = text.split("\n").filter((line) => !(SNAP.test(line) && DOLLARS.test(line))).join("\n");
+      }
       // The question is the whole reply, unless the answer calculated something.
       if (replies.length > paused.size && !outcomes.some(calculatedFor)) text = "";
       for (const reply of new Set(replies)) {
-        if (!text.includes(reply)) text = [reply, text].filter((t) => t.trim()).join("\n\n");
+        if (sent.includes(reply)) text = text.replace(reply, "");
+        else if (atEnd && !text.includes(reply)) text = [reply, text].filter((t) => t.trim()).join("\n\n");
+      }
+      if (atEnd && given.length > 0 && (sent + text).trim()) text = `${text.trimEnd()}\n\n${givenLines(given)}`;
+      for (const block of atEnd ? forVisitor([...questions.values(), ...reasons]) : []) {
+        if (!(sent + text).includes(block)) text = (sent + text).trim() ? `${text.trimEnd()}\n\n${block}` : block;
       }
       if (text.trim() === "") return "";
-      for (const reason of leftOut) if (!text.includes(reason)) text = `${text.trimEnd()}\n\n${reason}`;
-      return given.length > 0 ? `${text.trimEnd()}\n\n${givenLines(given)}` : text;
-    };
-    let calledTool = false;
-    const finish = (controller: TransformStreamDefaultController<TextStreamPart<TOOLS>>) => {
-      if (done) return;
-      done = true;
-      const text = withLinks(ownAnswer() ?? modelAnswer());
-      if (text) controller.enqueue({ type: "text-delta", textDelta: text });
+      if (sent && !/\s$/.test(sent) && !/^\s/.test(text)) text = `\n\n${text}`;
+      sent += text;
+      return text;
     };
     return new TransformStream<TextStreamPart<TOOLS>, TextStreamPart<TOOLS>>({
       transform(part, controller) {
         if (part.type === "text-delta") {
-          held += part.textDelta;
+          if ((aboutSnap && given.length === 0) || paused.size > 0 || refusals.size > 0 || barred.size > 0) held += part.textDelta;
+          else {
+            sent += part.textDelta;
+            controller.enqueue(part);
+          }
           return;
         }
-        if (part.type === "tool-result") {
-          note(part as unknown as ToolOutcome);
-          calledTool = true;
+        if (part.type === "tool-result") note(part as unknown as ToolOutcome);
+        if (part.type === "step-finish" || part.type === "finish" || part.type === "error") {
+          const last = part.type === "finish" || (part.type === "step-finish" && part.finishReason !== "tool-calls");
+          const text = release(last);
+          if (text) controller.enqueue({ type: "text-delta", textDelta: text });
+          if (last) given.length = 0;
         }
-        // After a step with a tool call the model goes on.
-        if (part.type === "step-finish" && calledTool) {
-          calledTool = false;
-          if (held.trim()) held = `${held.trimEnd()}\n\n`;
-        } else if (part.type === "step-finish" || part.type === "finish" || part.type === "error") finish(controller);
         controller.enqueue(part);
       },
-      flush: finish,
+      flush(controller) {
+        const text = release(true);
+        if (text) controller.enqueue({ type: "text-delta", textDelta: text });
+      },
     });
   };
 }
 
 // -- The compare column ------------------------------------------------------
 
-/** The words that ask for a kind of program. */
-const ASKED: Array<{ kinds: string[]; words: RegExp }> = [
-  { kinds: ["snap"], words: SNAP },
-  { kinds: ["tanf", "tca"], words: /\b(tanf|tca|tfa|calworks|welfare|cash (assistance|aid|benefits?)|temporary (cash|family) assistance)\b/i },
-  { kinds: ["scretd"], words: /\b(property|real[- ]estate) tax(es)? deferral\b|\bdefer\b.*\b(property|real[- ]estate) tax(es)?\b/i },
-];
-
-/** The reply for the column without tools, when the visitor's last message
- *  names one State, in full, and asks for a program that is paused there, or
- *  names a paused credit; null otherwise. */
+/** The paused State's reply for the column without tools, when the visitor's
+ *  last message asks for SNAP and names that State, in full, and no other;
+ *  null otherwise. */
 export function pausedComparison(chat: readonly ChatTurn[]): string | null {
   const last = chat.findLast((turn) => turn.role === "user")?.text ?? "";
-  const named = Object.keys(STATE_NAMES).filter((code) => STATE_NAMES[code].some((name) => new RegExp(`\\b${name}\\b`, "i").test(last)));
-  const kinds = named.length === 1 ? ASKED.filter(({ words }) => words.test(last)).flatMap((asked) => asked.kinds) : [];
-  const programs = getCatalog().programs.filter((p) => p.jurisdiction === `us-${named[0]}` && kinds.includes(p.program_id) && isPaused(p.slug));
-  return [...programs.map((p) => pausedReply(p.slug)), ...creditsNamed(last).map(({ sentence }) => withLinks(sentence))].join("\n\n") || null;
+  const paused = pausedStatesIn(last);
+  const named = Object.values(STATE_NAMES).filter((names) => names.some((name) => new RegExp(`\\b${name}\\b`, "i").test(last)));
+  return SNAP.test(last) && paused.length === 1 && named.length === 1 ? pausedReply(paused[0]) : null;
 }

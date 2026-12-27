@@ -205,6 +205,18 @@ describe("another program or another State's program", () => {
     }
   }
 
+  it("knows Florida's food stamp rules by every way the manual marks them", () => {
+    const tca = catalog.getProgram("us-fl-tca")!;
+    const marked = (name: string) => pausedSnapOf(tca, tca.outputs.find((o) => o.name === name)!);
+    for (const name of [
+      "sanctioned_individual_added_back_without_new_application", "financial_account_funds_countable_as_asset_to_individual", "able_account_verification_must_be_requested",
+      "recurring_monthly_benefit_for_eligible_assistance_group",
+    ]) expect(marked(name), name).toBe("us-fl-snap");
+    // Pages for both programs stay with the cash program.
+    for (const name of ["qualifying_quarters_requirement_satisfied", "tca_cash_benefit_to_issue"]) expect(marked(name), name).toBeNull();
+    for (const { name, source } of tca.outputs) if (/\bFS\b/.test(source ?? "") && !/TCA/.test(source!)) expect(marked(name), name).toBe("us-fl-snap");
+  });
+
   it("keeps every cash and tax value, published or not", () => {
     for (const program of programs.filter((p) => p.program_id !== "snap")) {
       const hidden = program.outputs.filter((o) => pausedSnapOf(program, o));
@@ -367,6 +379,10 @@ describe("the pages", () => {
       const { published_outputs } = publishedResults(program);
       const page = await render(program.slug);
       expect(page.split("not calculated yet"), program.slug).toHaveLength(program.certified_outputs.length - published_outputs.length + 1);
+      // The number of other rules counts those that lookup_value answers.
+      const never = partialStops(program.slug).filter((stop) => !stop.when).flatMap((stop) => stop.outputs!);
+      const others = program.outputs.filter(({ name }) => !program.certified_outputs.includes(name) && !never.includes(name)).length;
+      if (others > 0) expect(page.replaceAll("<!-- -->", ""), program.slug).toContain(`(+${others} more encoded rules readable via lookup_value)`);
       for (const { sentence } of partialStops(program.slug)) expect(page, program.slug).toContain(html(sentence));
     }
     const california = await render("us-ca-snap");

@@ -2,13 +2,13 @@
 import { useChat } from "@ai-sdk/react";
 import { useEffect, useRef, useState } from "react";
 
-import { INPUT_PLACEHOLDER } from "@/lib/copy";
+import { INPUT_PLACEHOLDER, PAUSED_LINE, PAUSED_LINE_HREF } from "@/lib/copy";
 import { isFramed, parseChatLaunch } from "@/lib/chat-launch";
 import type { ProgramCoverageStatuses } from "@/lib/coverage";
 import { STARTERS } from "@/lib/starters";
 
 import { AssistantTurn } from "./AssistantTurn";
-import { Column, RawColumn, rawReply, type RawReply } from "./CompareColumns";
+import { MarkdownText } from "./MarkdownText";
 import { RunningPill } from "./RunningPill";
 
 export function Chat({ programCoverage = {} }: { programCoverage?: ProgramCoverageStatuses } = {}) {
@@ -29,9 +29,9 @@ export function Chat({ programCoverage = {} }: { programCoverage?: ProgramCovera
 
   const [compareMode, setCompareMode] = useState(false);
   /** Raw-LLM responses keyed by the id of the user message they answer.
-   *  null = pending (request in flight); a reply = completed; absent = no
+   *  null = pending (request in flight); string = completed text; absent = no
    *  request was made (compare mode was off when the user submitted). */
-  const [rawResponses, setRawResponses] = useState<Record<string, RawReply | null>>({});
+  const [rawResponses, setRawResponses] = useState<Record<string, string | null>>({});
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const launchApplied = useRef(false);
 
@@ -71,10 +71,10 @@ export function Chat({ programCoverage = {} }: { programCoverage?: ProgramCovera
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ messages: messagesForRaw }),
       });
-      const reply = rawReply(await r.json());
-      setRawResponses((m) => ({ ...m, [userMsgId]: reply }));
+      const json = (await r.json()) as { text?: string; error?: string };
+      setRawResponses((m) => ({ ...m, [userMsgId]: json.text ?? `error: ${json.error ?? "no text"}` }));
     } catch (e) {
-      setRawResponses((m) => ({ ...m, [userMsgId]: rawReply({ error: String(e) }) }));
+      setRawResponses((m) => ({ ...m, [userMsgId]: `error: ${String(e)}` }));
     }
   }
 
@@ -111,8 +111,8 @@ export function Chat({ programCoverage = {} }: { programCoverage?: ProgramCovera
       const prevRaw = rawResponses[m.id];
       // Include this user's raw reply only if we already have a completed one
       // (skips the currently-in-flight turn we're about to fire).
-      if (prevRaw) {
-        rawHistory.push({ role: "assistant", content: prevRaw.text });
+      if (typeof prevRaw === "string") {
+        rawHistory.push({ role: "assistant", content: prevRaw });
       }
     }
     void fanOutRaw(rawHistory, last.id);
@@ -174,7 +174,9 @@ export function Chat({ programCoverage = {} }: { programCoverage?: ProgramCovera
 
             return (
               <div key={m.id} className="compare-grid">
-                <RawColumn reply={rawForTurn} />
+                <Column title="OpenAI alone" caption={RAW_COLUMN_CAPTION} tone="neutral">
+                  {rawForTurn === null ? <RunningPill label="running" /> : <RawBubble text={rawForTurn} />}
+                </Column>
                 <Column title="OpenAI + Axiom" tone="grounded">
                   {axiomTurn}
                 </Column>
@@ -198,9 +200,14 @@ export function Chat({ programCoverage = {} }: { programCoverage?: ProgramCovera
             && messages[messages.length - 1]?.role === "user"
             && (() => {
               const lastUserId = messages[messages.length - 1].id;
+              const rawForUser = rawResponses[lastUserId];
               return (
                 <div className="compare-grid">
-                  <RawColumn reply={rawResponses[lastUserId] ?? null} />
+                  <Column title="OpenAI alone" caption={RAW_COLUMN_CAPTION} tone="neutral">
+                    {typeof rawForUser === "string"
+                      ? <RawBubble text={rawForUser} />
+                      : <RunningPill label="running" />}
+                  </Column>
                   <Column title="OpenAI + Axiom" tone="grounded">
                     <RunningPill label="working" />
                   </Column>
@@ -289,7 +296,54 @@ export function Chat({ programCoverage = {} }: { programCoverage?: ProgramCovera
         AI-generated estimates, not official determinations.{" "}
         <a href="#about-this-assistant">About this assistant</a>
       </p>
+      <p className="composer-disclaimer">
+        {PAUSED_LINE}{" "}
+        <a href={PAUSED_LINE_HREF} target="_blank" rel="noreferrer">
+          Why<span className="sr-only"> (opens in a new tab)</span>
+        </a>
+      </p>
       </div>
+    </div>
+  );
+}
+
+/** The plain-model column has no rules engine behind it; say so on every turn. */
+const RAW_COLUMN_CAPTION = "Same model, no rules engine. Shown for comparison; don't rely on its figures.";
+
+function Column({
+  title,
+  caption,
+  tone,
+  children,
+}: {
+  title: string;
+  caption?: string;
+  tone: "neutral" | "grounded";
+  children: React.ReactNode;
+}) {
+  return (
+    <div
+      className="card"
+      style={{
+        background: tone === "grounded" ? "#f0fdfa" : "white",
+        display: "flex",
+        flexDirection: "column",
+        gap: 10,
+      }}
+    >
+      <div>
+        <div style={{ fontWeight: 700, fontSize: 14 }}>{title}</div>
+        {caption && <div style={{ fontSize: 12, color: "var(--ink-mute)", marginTop: 2 }}>{caption}</div>}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function RawBubble({ text }: { text: string }) {
+  return (
+    <div className="bubble bubble-assistant" style={{ maxWidth: "none" }}>
+      <MarkdownText source={text} />
     </div>
   );
 }

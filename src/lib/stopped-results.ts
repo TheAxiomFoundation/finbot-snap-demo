@@ -174,7 +174,7 @@ export const STOPS: Stop[] = [
     program: "us-tx-tanf",
     missing: ["household_passes_recognizable_needs_test"],
     outputs: ["tx_tanf"],
-    under: ["tx_tanf_payment_standard"],
+    under: ["tx_tanf_payment_standard", "recommended_tanf_grant_amount", "recommended_tanf_grant_amount_for_month", "tanf_first_month_grant_amount"],
     sentence: `Axiom can't say yet whether a family in Texas qualifies for cash assistance: its rules don't apply the needs test. ${CASH_OFFICE}`,
   },
   {
@@ -328,20 +328,15 @@ const stated = (value: unknown) =>
 const sent = (facts: Facts, members: Members, slots: readonly string[], check: (value: unknown) => boolean) =>
   [facts, ...members.map((m) => m.facts ?? {})].some((f) => slots.some((slot) => check(f[slot])));
 
-const covers = (stop: Stop, other: Stop) => other.outputs!.every((name) => stop.outputs!.includes(name));
-
-/** The entries that hold for these facts, and those in `earlier`. An entry
- *  whose results another one takes out as well is left to that one. */
+/** The entries that hold for these facts, and those in `earlier`. */
 export function activeStops(slug: string, facts: Facts = {}, members: Members = [], earlier: Iterable<Stop> = []): Stop[] {
-  const holds = ({ when }: Stop) => !when || sent(facts, members, when.given, stated);
   const before = new Set(earlier);
-  const active = partialStops(slug).filter((stop) => before.has(stop) || holds(stop));
-  return active.filter((stop) => !active.some((other) => other !== stop && covers(other, stop)));
+  return partialStops(slug).filter((stop) => before.has(stop) || !stop.when || sent(facts, members, stop.when.given, stated));
 }
 
 /** Why some results are missing from this one, for the card and the answer. */
 export interface NotCalculated {
-  /** The results left out: the published ones, and any other the call asked for. */
+  /** The results left out: the published ones, and those the call named. */
   outputs: string[];
   reason: string;
 }
@@ -350,10 +345,11 @@ type Published = { slug: string; certified_outputs: readonly string[]; primary_o
 
 export const notCalculated = (program: Published, stops: readonly Stop[], asked: readonly string[] = []): NotCalculated[] =>
   stops.map((stop) => {
-    const outputs = [...new Set([...program.certified_outputs, ...asked])].filter((name) => stop.outputs?.includes(name));
-    // A result that the program doesn't publish is there because a call asked for it.
-    const byName = outputs.some((name) => !program.certified_outputs.includes(name));
-    return { outputs, reason: byName ? stop.sentence : stop.brief ?? stop.sentence };
+    const among = (list: readonly string[]) => list.filter((name) => stop.outputs?.includes(name));
+    return {
+      outputs: among([...new Set([...program.certified_outputs, ...asked])]),
+      reason: among(asked).length > 0 ? stop.sentence : stop.brief ?? stop.sentence,
+    };
   });
 
 /** The entries with the same words as one. */
@@ -389,10 +385,13 @@ export function besideLookup(slug: string, stops: readonly Stop[], name: string,
   return [...new Set(reasons)].map((reason) => ({ outputs: [], reason }));
 }
 
+/** The results that a program never gives, whatever the facts. */
+export const neverGiven = (slug: string): Set<string> => names(partialStops(slug).filter((stop) => !stop.when));
+
 /** What a program publishes without the results it never gives: for the
  *  system prompt, describe_program and list_programs. */
 export function publishedResults(program: Published) {
-  const never = names(partialStops(program.slug).filter((stop) => !stop.when));
+  const never = neverGiven(program.slug);
   const given = (list: readonly string[]) => list.filter((name) => !never.has(name));
   return {
     primary_output: never.has(program.primary_output) ? null : program.primary_output,
@@ -401,16 +400,49 @@ export function publishedResults(program: Published) {
   };
 }
 
+/** What stands in place of a call that asked only for results that `stops` take
+ *  out. */
+export function stoppedCall(program: Published, stops: readonly Stop[], asked: readonly string[] = []) {
+  const not_calculated = together(notCalculated(program, stops, asked));
+  return {
+    error: not_calculated.map(({ reason }) => reason).join(" "),
+    kind: "result_stopped" as const,
+    program: program.slug,
+    not_calculated,
+    hint:
+      "Say in one short sentence that Axiom doesn't calculate this yet, and answer the rest of the question. The app prints the reason under your answer, so don't write it yourself. " +
+      "Never put in an amount, a range or a limit from memory or worked out by you, and don't say $0, \"not met\" or \"not eligible\". Don't try again without a fact the user gave or with a deduction or limit of your own.",
+  };
+}
+
+/** An earlier result without what is now taken out, for the history of an open
+ *  chat; the same object where nothing is. */
+export function cleanedResult(program: Published, args: { facts?: Facts; members?: Members }, result: Record<string, unknown>): Record<string, unknown> {
+  const outputs = Array.isArray(result.outputs) ? (result.outputs as Array<{ name: string }>) : [{ name: String(result.name) }];
+  const shown = outputs.map(({ name }) => name);
+  const stops = activeStops(program.slug, args.facts, args.members).filter((stop) => shown.some((name) => stop.outputs!.includes(name)));
+  if (stops.length === 0) return result;
+  const stopped = names(stops);
+  const kept = outputs.filter(({ name }) => !stopped.has(name));
+  if (kept.length === 0) return stoppedCall(program, stops, shown);
+  return {
+    program: program.slug, period: result.period, primary_output: stopped.has(String(result.primary_output)) ? null : result.primary_output,
+    // Only the values: a calculation's notes and checks can name what went.
+    outputs: kept.map((output) => Object.fromEntries(Object.entries(output).filter(([key]) => /^(name|label|value|unit)$/.test(key)))),
+    not_calculated: together(notCalculated(program, stops)),
+  };
+}
+
 export type GivenResult = Omit<ShapedResult, "primary_output"> & { primary_output: string | null; not_calculated?: NotCalculated[] };
 
 /** The one place where a result loses what `stops` names, before it leaves the
  *  server: the outputs, and every note or check that speaks of them. It says
  *  what is missing, under an amount without income that it is one, and under a
- *  $0 for want of a child who the program is for (`none`). */
-export function withoutStopped(program: Published, result: ShapedResult, stops: readonly Stop[], none?: string): GivenResult {
-  const amounts = withoutIncome(program.slug, stops);
-  const labels = (none ? [none] : amounts
-    .filter((stop) => !stops.some((other) => covers(stop, other)) && result.outputs.some(({ name, value }) => value !== null && stop.outputs!.includes(name)))
+ *  $0 for want of a child who the program is for (`none`). `asked` are the
+ *  results that the call named. */
+export function withoutStopped(program: Published, result: ShapedResult, stops: readonly Stop[], none?: string, asked: readonly string[] = []): GivenResult {
+  const labels = (none ? [none] : withoutIncome(program.slug, stops)
+    .filter((stop) => result.outputs.some(({ name, value }) => value !== null && stop.outputs!.includes(name)))
     .map((stop) => stop.without!)
   ).map((reason) => ({ outputs: [] as string[], reason }));
   if (stops.length === 0) return labels.length > 0 ? { ...result, not_calculated: labels } : result;
@@ -431,15 +463,11 @@ export function withoutStopped(program: Published, result: ShapedResult, stops: 
     if (!word.test(note)) return [note];
     return next?.value === 0 && note.startsWith(`WARNING: ${result.primary_output} is $0,`) ? [note.replace(result.primary_output, next.name)] : [];
   });
-  const missing = notCalculated(program, stops, result.outputs.map((output) => output.name)).map((entry, i) => {
-    const amount = amounts.find((stop) => covers(stop, stops[i]));
-    return amount ? { ...entry, reason: none ?? amount.without! } : entry;
-  });
   return {
     ...result,
     primary_output: stopped.has(result.primary_output) ? null : result.primary_output,
     outputs,
-    not_calculated: [...together(missing), ...labels.filter(({ reason }) => !missing.some((entry) => entry.reason === reason))],
+    not_calculated: [...together(notCalculated(program, stops, asked)), ...labels],
     ...(result.member_checks && {
       member_checks: result.member_checks.map((member) => ({ ...member, ...(member.checks && { checks: kept(member.checks) }) })),
     }),

@@ -44,9 +44,9 @@ ${lines.join("\n")}
 
 For these results, these rules win over everything below:
 - Never state one: not from memory, not worked out from other results, not as $0, "not met" or "not eligible". The program's other results stand; give them as usual, each under its own name, and don't call one of them the missing result.
-- Under your answer the app prints each sentence from \`not_calculated\`. Don't write it yourself.
-- The federal child tax credit (with the credit for other dependents and the additional child tax credit) and the earned income tax credit are left out whatever facts the user gives. When the user asks about one of them, call lookup_value once for ${TAX}, output \`ctc_after_advance_payments\` or \`eitc\`, without facts. The app then writes the whole answer, with the limits that hold for everybody and the IRS's own tool; it also gives the amounts of other programs you calculated. Ask the user for no facts about these credits.
-- On \`kind: result_stopped\`, reply with the sentences in \`error\`, word for word, with no other section around them. Never leave out or change a fact the user gave, and never fill in a deduction or a limit yourself, to get an amount.`;
+- Under your answer the app prints each sentence from \`not_calculated\`. Don't write it yourself; say in one short sentence that Axiom doesn't calculate this yet, and answer the rest of the question.
+- The federal child tax credit (with the credit for other dependents and the additional child tax credit) and the earned income tax credit are left out whatever facts the user gives. When a question touches one of them, in any language, also when it asks only for the most or for a rough figure, call lookup_value once for ${TAX}, output \`ctc_after_advance_payments\` or \`eitc\`, without facts: that call makes the app print the limits that hold for everybody and the IRS's own tool under your answer. Name no amount, maximum, income limit or refund for these credits yourself, and ask the user for no facts about them.
+- Never leave out or change a fact the user gave, and never fill in a deduction or a limit yourself, to get an amount.`;
 }
 
 export function buildSystemPrompt(): string {

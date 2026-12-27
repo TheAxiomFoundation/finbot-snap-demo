@@ -44,7 +44,7 @@ import { resultOf, takenAsGiven, type Given } from "./snap-given";
 import { ageContradiction, questionBefore, SNAP_TABLE_VALUES, type ChatTurn, type HouseholdQuestion } from "./snap-household";
 import { memberRefusal, memberRules, type MemberRefusal } from "./snap-members";
 import { undeterminedSnap } from "./snap-undetermined";
-import { activeStops, besideLookup, familyAtZero, partialStops, publishedResults, withoutStopped, type Family, type Stop } from "./stopped-results";
+import { activeStops, besideLookup, familyAtZero, publishedResults, stoppedCall, withoutStopped, type Family, type Stop } from "./stopped-results";
 
 const FactsSchema = z
   .record(z.union([z.boolean(), z.number(), z.string()]))
@@ -84,18 +84,6 @@ function pausedProgram(slug: string): PausedProgram {
     kind: "program_paused",
     program: slug,
     hint: "Reply with the sentences in `error`, word for word. Give no amount, limit or eligibility opinion for this program from memory, the federal rules, a legal text or another State's program, and don't try another tool to get one.",
-  };
-}
-
-/** In place of a result that stopped-results.ts takes out. */
-type StoppedCall = { error: string; kind: "result_stopped"; program: string; hint: string };
-
-function stoppedCall(slug: string, stops: readonly Stop[]): StoppedCall {
-  return {
-    error: stops.map((stop) => stop.sentence).join(" "),
-    kind: "result_stopped",
-    program: slug,
-    hint: "Reply with the sentences in `error`, word for word. Don't say $0, \"not met\" or \"not eligible\", and don't try again without a fact the user gave or with a deduction or limit of your own.",
   };
 }
 
@@ -299,6 +287,13 @@ function engineFailure(err: unknown): { error: string; hint: string } {
   };
 }
 
+/** A tool's refusals and questions: none is a fault, so the log gets no more
+ *  than the program and the kind, and nothing of what the household stated. */
+const REFUSALS: ReadonlySet<unknown> = new Set([
+  "program_paused", "result_stopped", "family_facts_missing",
+  "household_facts_missing", "age_contradicts_answer", "student_facts_missing", "members_missing", "member_cannot_get_snap", "snap_not_determined",
+]);
+
 /** Wrap a tool executor so every object result carries `_ms` (execution time)
  *  and the server logs a timing line. This is how we attribute latency between
  *  engine work (fast) and LLM round-trips (slow). */
@@ -309,7 +304,10 @@ function timed<A, R>(name: string, execute: (args: A) => Promise<R>): (args: A) 
     const ms = Date.now() - started;
     const bytes = JSON.stringify(result)?.length ?? 0;
     console.log(`[finbot:timing] tool ${name} ${ms}ms ${bytes}B`);
-    if (isErr(result)) {
+    const { kind, program } = (result && typeof result === "object" ? result : {}) as { kind?: unknown; program?: unknown };
+    if (REFUSALS.has(kind)) {
+      console.log(`[finbot:refusal] ${name} ${program} ${kind}`);
+    } else if (isErr(result)) {
       const shownArgs = JSON.stringify(args, (_, v) => (typeof v === "string" && v.length > 80 ? shownValue(v) : v));
       console.warn(`[finbot:tool-error] ${name} args=${shownArgs} result=${JSON.stringify(result)}`);
     }
@@ -453,10 +451,13 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           // full retry round-trip (the dominant latency flake before this).
           // Skip unknown names and report them with suggestions instead.
           const extraErrors: Array<{ name: string; error: string; suggestions?: string[]; kind?: string; program?: string }> = [];
+          const asked: string[] = [];
           const validExtras = extra_outputs?.filter((name) => {
             try {
-              const paused = pausedSnapOf(program, resolveOutput(program, name));
+              const output = resolveOutput(program, name);
+              const paused = pausedSnapOf(program, output);
               if (paused) extraErrors.push({ name, ...pausedProgram(paused) });
+              else asked.push(output.name);
               return !paused;
             } catch (err) {
               if (err instanceof UnknownOutputError) {
@@ -466,18 +467,21 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
               throw err;
             }
           });
-          const options: BuildOptions = { program, period, facts, members, extraOutputs: validExtras };
+          // Before the calculation: one that fails has shown the family's
+          // income as well.
+          const stops = stopsFor({ program, facts, members });
+          const isStopped = (name: string) => stops.some((stop) => stop.outputs?.includes(name));
+          const options: BuildOptions = { program, period, facts, members, extraOutputs: validExtras?.filter((_, i) => !isStopped(asked[i])) };
           const refusal = beforeSnap(options, false, chat) ?? barredHere.get(program.slug);
           if (refusal) return refusal;
+          if ([...program.certified_outputs, ...asked].every(isStopped)) return stoppedCall(program, stops, asked);
           const [full, barred, undetermined] = await Promise.all([computeProgram(options), memberRefusal(options), undeterminedSnap(options)]);
           if (barred) noteBarred(barred);
           const withheld = barred ?? undetermined;
           if (withheld) return withheld;
-          const stops = stopsFor(options);
-          if (program.certified_outputs.every((name) => stops.some((stop) => stop.outputs?.includes(name)))) return stoppedCall(program.slug, stops);
           const family = familyAtZero(program.slug, stops, facts, members, full.outputs);
           if (family && !family.answered) return familyQuestion(family);
-          const { provenance, stamps, ...rest } = withoutStopped(program, full, stops, family?.none);
+          const { provenance, stamps, ...rest } = withoutStopped(program, full, stops, family?.none, asked);
           const headline = rest.outputs.find((o) => o.name === program.primary_output) ?? rest.outputs.find((o) => o.published_output);
           const result = { ...rest, ...given(options, headline?.name ?? program.primary_output, headline?.value) };
           onProvenance?.({ type: "provenance", tool: "compute", program: program.slug, stamps, provenance });
@@ -520,13 +524,15 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           const meta = resolveOutput(program, output);
           const paused = pausedSnapOf(program, meta);
           if (paused) return pausedProgram(paused);
-          // A paused credit is refused before the facts are read: none opens it.
-          const credit = partialStops(program.slug).find((stop) => stop.brief && stop.outputs?.includes(meta.name));
-          if (credit) return stoppedCall(program.slug, [credit]);
           const options: BuildOptions = { program, period, facts, members, outputsOverride: [meta.name] };
           const tableValue = SNAP_TABLE_VALUES.has(meta.name);
           const refusal = beforeSnap(options, tableValue, chat) ?? (tableValue ? undefined : barredHere.get(program.slug));
           if (refusal) return refusal;
+          const stops = stopsFor(options);
+          const stopped = stops.filter(({ outputs }) => outputs?.includes(meta.name));
+          // A member who can't get SNAP comes first: that holds for the rest of
+          // the answer.
+          if (stopped.length > 0 && program.program_id !== "snap") return stoppedCall(program, stopped, [meta.name]);
           // A rule about one person (citizenship, say) rests on no income limit.
           const personal = tableValue || memberRules(program).some((rule) => rule.name === meta.name);
           const [shaped, barred, undetermined] = await Promise.all([
@@ -535,9 +541,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           if (barred) noteBarred(barred);
           const withheld = barred ?? undetermined;
           if (withheld) return withheld;
-          const stops = stopsFor(options);
-          const stop = stops.find(({ outputs }) => outputs?.includes(meta.name));
-          if (stop) return stoppedCall(program.slug, [stop]);
+          if (stopped.length > 0) return stoppedCall(program, stopped, [meta.name]);
           const family = familyAtZero(program.slug, stops, facts, members, shaped.outputs);
           if (family && !family.answered) return familyQuestion(family);
           onProvenance?.({

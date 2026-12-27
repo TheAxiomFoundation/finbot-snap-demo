@@ -10,7 +10,7 @@ import { programCoverageStatus } from "@/lib/coverage";
 import { isPaused, pausedNotice } from "@/lib/paused-programs";
 import { PIN_ENGINE_REF, PIN_ENGINE_REPO, PIN_RELEASE_DATE } from "@/lib/pin-stamp";
 import { defaultPeriodFor } from "@/lib/request-builder";
-import { partialStops, publishedResults } from "@/lib/stopped-results";
+import { neverGiven, partialStops, publishedResults } from "@/lib/stopped-results";
 
 interface PageProps {
   params: Promise<{ slug: string }>;
@@ -40,7 +40,8 @@ export default async function ProgramPage({ params }: PageProps) {
   const incompleteSet = new Set(program.acknowledged_incomplete);
   const given = new Set(publishedResults(program).published_outputs);
   const publishedOutputs = program.outputs.filter((o) => publishedSet.has(o.name));
-  const otherOutputCount = program.outputs.length - publishedOutputs.length;
+  const never = neverGiven(program.slug);
+  const otherOutputCount = program.outputs.filter((o) => !publishedSet.has(o.name) && !never.has(o.name)).length;
 
   return (
     <main style={{ maxWidth: 980, margin: "0 auto", padding: "40px 20px 80px" }}>
