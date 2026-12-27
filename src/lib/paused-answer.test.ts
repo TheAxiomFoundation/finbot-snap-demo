@@ -326,7 +326,7 @@ describe("the history of an open chat", () => {
       parts: [...calls(result).map((toolInvocation) => ({ type: "tool-invocation", toolInvocation })), { type: "text", text }],
     });
     const asked = "What was my CalFresh estimate again, and what if I enroll in college?";
-    const open = (answer: object) => [user("CalFresh and CalWORKs? My rent is $900."), answer, user("Per year?"), { role: "assistant", content: "CalFresh: $3,576. I used a rent of $900. The law says up to $2,200 for each child." }, user(asked)];
+    const open = (answer: ReturnType<typeof page>) => [user("CalFresh and CalWORKs? My rent is $900."), answer, user("Per year?"), { role: "assistant", content: "CalFresh: $3,576. I used a rent of $900. The law says up to $2,200 for each child." }, user(asked)];
     const { messages, outcomes } = withoutPausedResults(open(page("CalFresh: **$298** a month.\nCalWORKs: **$480** a month.\nRent: $900.", cash)));
     expect(messages).toEqual(open(page("CalFresh: **$298** a month.\nRent: $900.", now)));
     // The question on college stands in the answer beside the earlier amount, as without the cash question.
