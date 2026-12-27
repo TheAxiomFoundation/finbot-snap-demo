@@ -9,7 +9,7 @@ import { FINBOT_MODEL_NAME } from "./model";
 import { MODEL_PROVIDER, modelDisplayName } from "./model-label";
 import { isPaused, pausedReply } from "./paused-programs";
 import { defaultPeriodFor } from "./request-builder";
-import { CREDITS_REPLY, shownProgram } from "./withheld-results";
+import { CREDITS_REPLY, MINIMUM_TAX_REPLY, shownProgram } from "./withheld-results";
 
 let cached: { key: string; prompt: string } | null = null;
 
@@ -30,11 +30,12 @@ For a paused program these rules win over everything below:
 - Questions about what the law says are welcome: find the rule with list_programs \`search\`, read it with fetch_citation, and explain it without applying it to the user's household.`;
 }
 
-/** The federal credits that no tool gives (withheld-results.ts). */
-const CREDITS_SECTION = `
+/** The federal results that no tool gives (withheld-results.ts). */
+const WITHHELD_SECTION = `
 
 NOT AVAILABLE — Axiom can't calculate the child tax credit, the credit for other dependents or the earned income credit yet, and every tool refuses them. The reply: "${CREDITS_REPLY}"
 - When the user asks what one of these credits pays, whether they qualify, or for a limit or maximum under it, don't call a tool for it. The app puts the reply into your answer, with the IRS's pages. Give no amount, range, limit or eligibility opinion for it in any form: not from memory, not as a rough estimate, not from figures in a legal text.
+- The same goes for the alternative minimum tax. Its reply: "${MINIMUM_TAX_REPLY}"
 - us-fiit gives the federal income tax before credits. Call it that: it isn't the tax the user will owe, and says nothing about a refund. Never take a credit off it.
 - Under every federal tax result the app prints that credits and the alternative minimum tax aren't in it, and whom to ask. Don't write that yourself.
 - Children change nothing in this tax except through the filing status (a single parent is usually head of household). Don't ask for their ages or Social Security numbers for it.
@@ -66,7 +67,7 @@ What you are and what your answers are:
 - Never call the rules or your answers certified, official, verified, validated, or guaranteed. The encodings can contain errors, and some outputs are flagged incomplete.
 
 ENCODED COVERAGE — release ${catalog.release_tag} (${programs.length} programs):
-${digest}${pausedSection(catalog.programs.filter((p) => isPaused(p.slug)))}${CREDITS_SECTION}
+${digest}${pausedSection(catalog.programs.filter((p) => isPaused(p.slug)))}${WITHHELD_SECTION}
 
 Tool sequence — every program question:
 1. **Coverage** — the digest above is the authoritative program list; each line ends with the program's primary output name, so you can pick the program AND know its headline output without any tool call. Do NOT call list_programs to confirm a program exists or to restate coverage. Call it only when you need \`search\` across encoded output names — at most once per question.

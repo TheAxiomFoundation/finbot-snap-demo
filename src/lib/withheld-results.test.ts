@@ -1,6 +1,6 @@
-/** The federal credits, which the chatbot doesn't give: what the list holds,
- *  what the tools, the pages and the prompt show without them, and what the app
- *  writes itself. */
+/** The federal credits and the alternative minimum tax, which the chatbot doesn't
+ *  give: what the list holds, what the tools, the pages and the prompt show
+ *  without them, and what the app writes itself. */
 import type { CoreMessage } from "ai";
 import { convertArrayToReadableStream } from "ai/test";
 import { describe, expect, it } from "vitest";
@@ -18,7 +18,7 @@ import { computeProgram, type Facts, type MemberSpec, type ShapedResult } from "
 import type { ChatTurn } from "./snap-household";
 import { createTools, type ProvenanceAnnotation } from "./tools";
 import {
-  CREDITS_ANSWER, CREDITS_REPLY, creditsLine, isWithheld, MINIMUM_TAX_REASON, shownProgram, WITHHELD_RESULTS, withoutWithheld,
+  CREDITS_ANSWER, CREDITS_REPLY, creditsLine, MINIMUM_TAX_REPLY, REASONS, shownProgram, WITHHELD_RESULTS, withheldFor, withoutWithheld,
 } from "./withheld-results";
 
 const hasEngine = engineAvailable();
@@ -27,7 +27,8 @@ if (process.env.REQUIRE_ENGINE === "1" && !hasEngine) {
 }
 const [slug, headline] = ["us-fiit", "regular_tax_before_credits"];
 const fiit = getProgram(slug)!;
-const { outputs: withheld, inputs, headline_inputs } = WITHHELD_RESULTS[slug];
+const { reasons, inputs, headline_inputs } = WITHHELD_RESULTS[slug];
+const withheld = Object.values(reasons).flatMap(({ outputs }) => outputs);
 const LINE =
   "This is the tax before credits, and without the alternative minimum tax. Credits for children and for people with lower wages can reduce it or be paid out to you; Axiom can't calculate them yet. The IRS can tell you which ones you qualify for.";
 const plain = (text: string | null) => text?.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1") ?? null;
@@ -63,24 +64,26 @@ describe("the list", () => {
     expect(Object.keys(WITHHELD_RESULTS)).toEqual([slug]);
     expect(fiit.outputs.map((o) => o.name)).toEqual(expect.arrayContaining(withheld));
     expect(Object.values(fiit.inputs).flat().map((slot) => slot.name)).toEqual(expect.arrayContaining([...inputs, ...headline_inputs]));
-    expect(withheld).toEqual(expect.arrayContaining(["eitc", "ctc_after_advance_payments", "income_tax_before_refundable_credits"]));
+    expect(Object.keys(reasons)).toEqual(Object.keys(REASONS));
+    expect(reasons.credits.outputs).toEqual(expect.arrayContaining(["eitc", "ctc_after_advance_payments", "income_tax_before_refundable_credits"]));
+    expect(reasons.minimum_tax.outputs).toEqual(expect.arrayContaining(["alternative_minimum_tax", "income_tax_before_credits"]));
+    expect(new Set(withheld).size).toBe(withheld.length);
     expect(withheld).not.toContain(headline);
     expect(inputs.filter((name) => headline_inputs.includes(name))).toEqual([]);
     expect(fiit.primary_output).toBe(headline);
   });
 
-  // Fails when a release adds a result that reads a credit: `bun run withheld-results` rewrites the list.
-  it.skipIf(!hasEngine || hostedOnly([slug]))("holds exactly what the compiled rules rest on the credits", () => {
+  // Fails when a release adds a result that rests on one of these: `bun run withheld-results` rewrites the list.
+  it.skipIf(!hasEngine || hostedOnly([slug]))("holds exactly what rests on them in the compiled rules", () => {
     expect(compiledRules(slug).length).toBeGreaterThan(100);
-    const { outputs, inputs, headline_inputs } = WITHHELD_RESULTS[slug];
-    expect({ outputs, inputs, headline_inputs }).toEqual(withheldBy(slug, WITHHELD_RESULTS[slug]));
+    expect(WITHHELD_RESULTS[slug]).toEqual(withheldBy(slug, WITHHELD_RESULTS[slug]));
   });
 
   it("leaves every other program as it is", () => {
     for (const program of getCatalog().programs.filter((p) => p.slug !== slug)) {
       const result = { outputs: [], applied: { notes: [] } } as unknown as ShapedResult;
       expect(shownProgram(program), program.slug).toBe(program);
-      expect(withoutWithheld(program, result), program.slug).toEqual({ result, unanswered: [] });
+      expect(withoutWithheld(program, result), program.slug).toBe(result);
       expect(creditsLine({ toolName: "compute", args: { program: program.slug }, result }), program.slug).toBeNull();
     }
   });
@@ -88,14 +91,17 @@ describe("the list", () => {
 
 describe("the tools", () => {
   it("refuse every one of these results, by name and by id, before the engine", async () => {
-    for (const { name, id } of fiit.outputs.filter((o) => isWithheld(slug, o.name))) {
-      for (const output of [name, id!]) expect(await look(output), output).toMatchObject({ kind: "result_withheld", program: slug, error: CREDITS_REPLY });
+    for (const { name, id } of fiit.outputs.filter((o) => withheld.includes(o.name))) {
+      const reason = withheldFor(slug, name)!;
+      for (const output of [name, id!]) expect(await look(output), output).toMatchObject({ kind: "result_withheld", program: slug, reason, error: REASONS[reason].reply });
     }
+    expect(await look("eitc")).toMatchObject({ error: CREDITS_REPLY });
+    expect(await look("alternative_minimum_tax")).toMatchObject({ error: MINIMUM_TAX_REPLY });
   });
 
   it("describe the program, list it and find its rules without them", async () => {
     const described = describeProgramPayload(fiit);
-    expect(described).toMatchObject({ not_available: CREDITS_REPLY });
+    expect(described).toMatchObject({ not_available: [CREDITS_REPLY, MINIMUM_TAX_REPLY] });
     expect(named(described)).toEqual([]);
     for (const name of inputs) expect(JSON.stringify(described)).not.toMatch(new RegExp(`\\b${name}\\b`));
     const listed = (await call(tools.list_programs, { search: "earned income credit maximum" })) as { programs: Array<{ slug: string }>; search_matches: Array<{ program: string; name: string; not_available?: true }> };
@@ -107,7 +113,7 @@ describe("the tools", () => {
 
   it("name none of them in the prompt or before a question", () => {
     const prompt = buildSystemPrompt();
-    expect(prompt).toContain(CREDITS_REPLY);
+    for (const { reply } of Object.values(REASONS)) expect(prompt).toContain(reply);
     expect(named(prompt)).toEqual([]);
     expect(named(prefetchSection("What's my federal income tax on $60,000?"))).toEqual([]);
     expect(detectProgramSlugs("What's my federal income tax on $60,000?")).toEqual([slug]);
@@ -156,14 +162,24 @@ describe.skipIf(!hasEngine)("a federal tax, on the compiled rules", () => {
     expect(plain(creditsLine({ toolName: "compute", args: { program: slug }, result }))).toContain("without the tax on long-term capital gains and qualified dividends or the alternative minimum tax.");
   });
 
-  it("no alternative minimum tax while its questions are open", async () => {
-    const result = await compute(SINGLE, undefined, ["eitc", "alternative_minimum_tax", "standard_deduction_amount"]);
-    expect(values(result).map(([name]) => name)).not.toEqual(expect.arrayContaining(["alternative_minimum_tax"]));
-    expect(result.extra_outputs_errors).toEqual(expect.arrayContaining([
-      expect.objectContaining({ name: "eitc", kind: "result_withheld", error: CREDITS_REPLY }),
-      { name: "alternative_minimum_tax", error: MINIMUM_TAX_REASON },
-    ]));
-    for (const output of ["alternative_minimum_tax", "income_tax_before_credits"]) expect(await look(output, SINGLE), output).toMatchObject({ error: MINIMUM_TAX_REASON });
+  it("no alternative minimum tax, also when every question behind it is answered", async () => {
+    const answered = Object.fromEntries(Object.values(fiit.inputs).flat().filter((slot) => /^section_5/.test(slot.name) && slot.dtype === "bool").map((slot) => [slot.name, true]));
+    expect(Object.keys(answered).length).toBeGreaterThan(10);
+    const all = { ...SINGLE, no_other_section_56_adjustment: true, no_other_section_59_special_rule_affects_completed_individual_amt: true, ...answered };
+    expect((await computeProgram({ program: fiit, period: "2026", facts: all, outputsOverride: ["section_55_verified_domain_is_satisfied"] })).outputs[0].value).toBe("holds");
+    for (const facts of [SINGLE, all]) {
+      const result = await compute(facts, undefined, ["eitc", "alternative_minimum_tax", "income_tax_bracket_1_threshold"]);
+      expect(values(result).filter(([name]) => name !== "income_tax_bracket_1_threshold")).toEqual([[headline, 5020]]);
+      expect(result.extra_outputs_errors).toEqual(expect.arrayContaining([
+        expect.objectContaining({ name: "eitc", kind: "result_withheld", error: CREDITS_REPLY }),
+        expect.objectContaining({ name: "alternative_minimum_tax", kind: "result_withheld", error: MINIMUM_TAX_REPLY }),
+      ]));
+      const { facts_applied, ...applied } = result.applied!;
+      expect(facts_applied).toBeDefined();
+      const { extra_outputs_errors, ...rest } = result;
+      expect(extra_outputs_errors).toHaveLength(2);
+      expect(named({ ...rest, applied })).toEqual([]);
+    }
     expect(await look(headline, SINGLE)).toMatchObject({ value: 5020 });
   });
 });
@@ -173,7 +189,7 @@ describe("the answer", () => {
   const text = (textDelta: string) => ({ type: "text-delta", textDelta });
   const result = (program: string, value: object, toolName = "compute") => [{ type: "tool-result", toolCallId: "x", toolName, args: { program }, result: value }, { type: "step-finish", finishReason: "tool-calls" }];
   const tax = result(slug, { outputs: [{ name: headline, value: 5020 }] });
-  const refused = result(slug, { error: CREDITS_REPLY, kind: "result_withheld", program: slug }, "lookup_value");
+  const refused = result(slug, { error: CREDITS_REPLY, kind: "result_withheld", reason: "credits", program: slug }, "lookup_value");
   const chat = (...texts: string[]): ChatTurn[] => texts.map((text, i) => ({ role: i % 2 ? "assistant" : "user", text }));
   async function shown(parts: object[], ...texts: string[]): Promise<string> {
     const stream = answerStream(chat(...texts))({ tools: {}, stopStream() {} } as never) as unknown as TransformStream<object, { type: string; textDelta?: string }>;
@@ -205,6 +221,23 @@ describe("the answer", () => {
     }
     expect(await shown([...refused, ...END], "And what do I get back?")).toBe(CREDITS_ANSWER);
     expect(await shown([text("Hello."), ...END], "Hello")).toBe("Hello.");
+  });
+
+  it("holds the reply for the alternative minimum tax, beside the tax only when asked", async () => {
+    const minimum = result(slug, { error: MINIMUM_TAX_REPLY, kind: "result_withheld", reason: "minimum_tax", program: slug }, "lookup_value");
+    for (const question of ["Do I owe the AMT?", "What's my alternative minimum tax?"]) {
+      for (const parts of [[], minimum]) {
+        expect(await shown([...parts, text("Your AMT is $58,760.\nAnything else?"), ...END], question), question).toBe(`${MINIMUM_TAX_REPLY}\n\nAnything else?`);
+        expect(await shown([...parts, text(MINIMUM_TAX_REPLY), ...END], question), question).toBe(MINIMUM_TAX_REPLY);
+      }
+      expect(plain(await shown([...tax, text("**$5,020** without the alternative minimum tax"), ...END], question)), question).toBe(
+        `${MINIMUM_TAX_REPLY}\n\n**$5,020** without the alternative minimum tax\n\n${LINE}`
+      );
+      expect(pausedComparison(chat(question)), question).toBe(MINIMUM_TAX_REPLY);
+    }
+    const extra = result(slug, { outputs: [{ name: headline, value: 5020 }], extra_outputs_errors: [{ name: "alternative_minimum_tax", kind: "result_withheld", reason: "minimum_tax", error: MINIMUM_TAX_REPLY }] });
+    expect(plain(await shown([...extra, text("**$5,020**"), ...END], "My federal income tax?"))).toBe(`**$5,020**\n\n${LINE}`);
+    expect(await shown([text("Up to $298."), ...END], "What's the max amt of SNAP?")).toBe("Up to $298.");
   });
 
   it("the comparison column gives the reply too, beside a paused State's", () => {

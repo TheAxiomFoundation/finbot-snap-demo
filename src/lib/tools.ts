@@ -43,7 +43,7 @@ import { FIRST_MONTH, resultOf, takenAsGiven, type Given } from "./snap-given";
 import { ageContradiction, questionBefore, SNAP_TABLE_VALUES, type ChatTurn, type HouseholdQuestion } from "./snap-household";
 import { memberRefusal, memberRules, type MemberRefusal } from "./snap-members";
 import { undeterminedSnap } from "./snap-undetermined";
-import { isWithheld, MINIMUM_TAX_REASON, shownProgram, withheldReply, withoutWithheld } from "./withheld-results";
+import { shownProgram, withheldFor, withheldReply, withoutWithheld } from "./withheld-results";
 
 const FactsSchema = z
   .record(z.union([z.boolean(), z.number(), z.string()]))
@@ -364,7 +364,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
               semantics: m.output.semantics,
               unit: m.output.unit,
               published_output: m.output.certified,
-              ...(isWithheld(m.program, m.output.name) && { not_available: true }),
+              ...(withheldFor(m.program, m.output.name) && { not_available: true }),
               ...(m.unmatched && { unmatched_terms: m.unmatched }),
             })),
           }),
@@ -423,8 +423,9 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
             try {
               const output = resolveOutput(program, name);
               const paused = pausedSnapOf(program, output);
+              const withheld = withheldFor(program.slug, output.name);
               if (paused) extraErrors.push({ name, ...pausedProgram(paused) });
-              else if (isWithheld(program.slug, output.name)) extraErrors.push({ name, ...withheldReply(program.slug) });
+              else if (withheld) extraErrors.push({ name, ...withheldReply(program.slug, withheld) });
               else return true;
               return false;
             } catch (err) {
@@ -442,9 +443,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           if (barred) noteBarred(barred);
           const withheld = barred ?? undetermined;
           if (withheld) return withheld;
-          const { result: shown, unanswered } = withoutWithheld(program, full);
-          for (const name of unanswered) if (validExtras?.includes(name)) extraErrors.push({ name, error: MINIMUM_TAX_REASON });
-          const { provenance, stamps, ...rest } = shown;
+          const { provenance, stamps, ...rest } = withoutWithheld(program, full);
           const headline = rest.outputs.find((o) => o.name === program.primary_output);
           const result = { ...rest, ...given(options, program.primary_output, headline?.value, rest.not_calculated?.outputs.includes(program.primary_output)) };
           onProvenance?.({ type: "provenance", tool: "compute", program: program.slug, stamps, provenance });
@@ -483,7 +482,8 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           const meta = resolveOutput(program, output);
           const paused = pausedSnapOf(program, meta);
           if (paused) return pausedProgram(paused);
-          if (isWithheld(program.slug, meta.name)) return withheldReply(program.slug);
+          const reason = withheldFor(program.slug, meta.name);
+          if (reason) return withheldReply(program.slug, reason);
           const options: BuildOptions = { program, period, facts, members, outputsOverride: [meta.name] };
           const tableValue = SNAP_TABLE_VALUES.has(meta.name);
           const refusal = beforeSnap(options, tableValue, chat) ?? (tableValue ? undefined : barredHere.get(program.slug));
@@ -496,8 +496,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           if (barred) noteBarred(barred);
           const withheld = barred ?? undetermined;
           if (withheld) return withheld;
-          const { result: shaped, unanswered } = withoutWithheld(program, full);
-          if (unanswered.length > 0) return { error: MINIMUM_TAX_REASON, hint: "Say so, and give no amount for it: its rules need answers that nobody gave." };
+          const shaped = withoutWithheld(program, full);
           onProvenance?.({
             type: "provenance",
             tool: "lookup_value",

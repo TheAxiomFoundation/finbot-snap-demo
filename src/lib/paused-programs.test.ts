@@ -327,7 +327,7 @@ describe("the pages", () => {
     text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#x27;");
   /** The limitations a page shows for a program that isn't paused. */
   const limitations = (program: catalog.CatalogProgram) => [
-    ...(withheldResults.hasWithheldResults(program.slug) ? [withheldResults.CREDITS_REPLY] : []),
+    ...withheldResults.withheldReplies(program.slug),
     ...overlay.programDisclosures(program),
     ...annualUpdates.annualUpdateNoticesAt(program, annualUpdates.periodStartDate(requestBuilder.defaultPeriodFor(program))),
   ];
@@ -377,7 +377,7 @@ describe("the pages", () => {
     }
     const tax = await render("us-fiit");
     for (const note of limitations(withheldResults.shownProgram(catalog.getProgram("us-fiit")!))) expect(tax).toContain(html(note));
-    for (const output of withheldResults.WITHHELD_RESULTS["us-fiit"].outputs) expect(tax).not.toContain(`>${output}</span>`);
+    for (const output of Object.values(withheldResults.WITHHELD_RESULTS["us-fiit"].reasons).flatMap((reason) => reason.outputs)) expect(tax).not.toContain(`>${output}</span>`);
     expect(tax).toContain(">regular_tax_before_credits</span>");
     const california = await render("us-ca-snap");
     expect(california).not.toContain("Paused");

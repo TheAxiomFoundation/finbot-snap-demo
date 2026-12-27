@@ -8,7 +8,7 @@ import { jurisdictionCoverageStatus, programCoverageStatus } from "@/lib/coverag
 import { isPaused, pausedNotice } from "@/lib/paused-programs";
 import { PIN_ENGINE_REF, PIN_ENGINE_REPO, PIN_RELEASE_DATE } from "@/lib/pin-stamp";
 import { defaultPeriodFor } from "@/lib/request-builder";
-import { CREDITS_REPLY, hasWithheldResults, shownProgram } from "@/lib/withheld-results";
+import { shownProgram, withheldReplies } from "@/lib/withheld-results";
 
 export const metadata: Metadata = {
   title: "Encoded programs — Axiom rules engine",
@@ -94,7 +94,7 @@ export default function ProgramsPage() {
                   {(isPaused(program.slug)
                     ? [pausedNotice(program.slug)]
                     : [
-                        ...(hasWithheldResults(program.slug) ? [CREDITS_REPLY] : []),
+                        ...withheldReplies(program.slug),
                         ...programDisclosures(program),
                         ...annualUpdateNoticesAt(program, periodStartDate(defaultPeriodFor(program))),
                       ]
