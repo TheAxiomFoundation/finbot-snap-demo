@@ -134,7 +134,7 @@ describe.skipIf(!hasEngine)("on the compiled rules", () => {
     for (const facts of [
       { ...PARENT, [REGISTERED]: false }, { ...PARENT, [REGISTERED]: false, gross_countable_income: 3_595 },
       { adult_caretaker_is_nonparent_caretaker_relative_applying_for_child_only: true, [REGISTERED]: false },
-    ]) {
+    ] as Facts[]) {
       const live = await calculate({ program, period, facts, extraOutputs });
       const known = await calculate({ program, period, facts: { ...facts, [BASE_YEAR]: 100_000, [CURRENT]: 25_000 }, extraOutputs });
       const valueIn = (outputs: ShapedOutput[], name: string) => outputs.find((o) => o.name === name)?.value;
