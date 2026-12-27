@@ -14,6 +14,7 @@ import { z } from "zod";
 import { getCatalog, getProgram, searchOutputs, type CatalogProgram } from "./catalog";
 import { citationUrl, fetchCitation } from "./citations";
 import { programDisclosures } from "./catalog-overlay";
+import { computeProgram } from "./missing-number";
 import { describeProgramPayload } from "./describe";
 import { EngineError } from "./engine";
 import { isPaused, pausedReply, pausedSnapOf } from "./paused-programs";
@@ -28,19 +29,17 @@ import {
   UnknownRelationError,
   UnstatedCitizenshipError,
   buildRequest,
-  computeProgram,
   defaultPeriodFor,
   labelFor,
   lookupAmendment,
   memberCountSlotNames,
   nearestNames,
   resolveOutput,
-  shownValue,
   type BuildOptions,
   type RuleProvenance,
   type Stamps,
 } from "./request-builder";
-import { resultOf, takenAsGiven, type Given } from "./snap-given";
+import { FIRST_MONTH, resultOf, takenAsGiven, type Given } from "./snap-given";
 import { ageContradiction, questionBefore, SNAP_TABLE_VALUES, type ChatTurn, type HouseholdQuestion } from "./snap-household";
 import { memberRefusal, memberRules, type MemberRefusal } from "./snap-members";
 import { undeterminedSnap } from "./snap-undetermined";
@@ -88,10 +87,15 @@ function pausedProgram(slug: string): PausedProgram {
 
 /** The program, or the error to return in its place. describe_program,
  *  compute and lookup_value all start here, so a paused program never reaches
- *  the engine and its inputs are never offered. */
-function programOr404(slug: string): CatalogProgram | PausedProgram | { error: string; known_slugs: string[] } {
+ *  the engine and its inputs are never offered. A food stamp value looked up
+ *  under a paused cash program gets the reply for that State's SNAP. */
+function programOr404(slug: string, output?: string): CatalogProgram | PausedProgram | { error: string; known_slugs: string[] } {
   const program = getProgram(slug);
-  if (program) return isPaused(program.slug) ? pausedProgram(program.slug) : program;
+  if (program && isPaused(program.slug)) {
+    const asked = program.outputs.find((o) => o.name === output || (o.id !== null && o.id === output));
+    return pausedProgram((asked && pausedSnapOf(program, asked)) ?? program.slug);
+  }
+  if (program) return program;
   return {
     error: `unknown program: ${slug}`,
     known_slugs: nearestNames(slug, getCatalog().programs.map((p) => p.slug), 8),
@@ -265,20 +269,13 @@ function engineFailure(err: unknown): { error: string; hint: string } {
   };
 }
 
-/** Wrap a tool executor so every object result carries `_ms` (execution time)
- *  and the server logs a timing line. This is how we attribute latency between
- *  engine work (fast) and LLM round-trips (slow). */
-function timed<A, R>(name: string, execute: (args: A) => Promise<R>): (args: A) => Promise<R> {
+/** Wrap a tool executor so every object result carries `_ms` (execution time),
+ *  which the tool cards show. */
+function timed<A, R>(execute: (args: A) => Promise<R>): (args: A) => Promise<R> {
   return async (args: A) => {
     const started = Date.now();
     const result = await execute(args);
     const ms = Date.now() - started;
-    const bytes = JSON.stringify(result)?.length ?? 0;
-    console.log(`[finbot:timing] tool ${name} ${ms}ms ${bytes}B`);
-    if (isErr(result)) {
-      const shownArgs = JSON.stringify(args, (_, v) => (typeof v === "string" && v.length > 80 ? shownValue(v) : v));
-      console.warn(`[finbot:tool-error] ${name} args=${shownArgs} result=${JSON.stringify(result)}`);
-    }
     if (result && typeof result === "object" && !Array.isArray(result)) {
       return { ...(result as object), _ms: ms } as R;
     }
@@ -314,8 +311,8 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
     if (chat && refusal.kind === "member_cannot_get_snap") barredHere.set(refusal.program, refusal);
   };
   /** What a SNAP result took as given, for the line under the answer. */
-  const given = (options: BuildOptions, name: string, value: unknown): { taken_as_given?: Given } =>
-    options.program.program_id === "snap" ? { taken_as_given: { result: resultOf(name, value), facts: takenAsGiven(options) } } : {};
+  const given = (options: BuildOptions, name: string, value: unknown, firstMonth = false): { taken_as_given?: Given } =>
+    options.program.program_id === "snap" ? { taken_as_given: { result: firstMonth ? FIRST_MONTH : resultOf(name, value), facts: takenAsGiven(options) } } : {};
   return {
     list_programs: tool({
       description:
@@ -330,7 +327,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           .optional()
           .describe("Case-insensitive multi-word search across all encoded output names in every program. Numbers also match the rule's legal citation ('exemption amount 151' finds 26 USC 151 rules); years and filler words are ignored. If no output matches every word, the closest matches come back with `unmatched_terms`."),
       }),
-      execute: timed("list_programs", async ({ jurisdiction, search }) => {
+      execute: timed(async ({ jurisdiction, search }) => {
         const catalog = getCatalog();
         const programs = catalog.programs
           .filter((p) => !jurisdiction || p.jurisdiction === jurisdiction)
@@ -379,7 +376,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           .optional()
           .describe("Case-insensitive filter over input slot names, e.g. 'income' or 'shelter'."),
       }),
-      execute: timed("describe_program", async ({ program: slug, inputs_search }) => {
+      execute: timed(async ({ program: slug, inputs_search }) => {
         const program = programOr404(slug);
         if (isErr(program)) return program;
         return describeProgramPayload(program, inputs_search);
@@ -399,7 +396,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           .optional()
           .describe("Additional encoded output names to include in the same run (e.g. intermediate deductions for a breakdown)."),
       }),
-      execute: timed("compute", async ({ program: slug, period, facts, members, extra_outputs }) => {
+      execute: timed(async ({ program: slug, period, facts, members, extra_outputs }) => {
         const program = programOr404(slug);
         if (isErr(program)) return program;
         try {
@@ -430,7 +427,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           if (withheld) return withheld;
           const { provenance, stamps, ...rest } = full;
           const headline = rest.outputs.find((o) => o.name === program.primary_output);
-          const result = { ...rest, ...given(options, program.primary_output, headline?.value) };
+          const result = { ...rest, ...given(options, program.primary_output, headline?.value, rest.not_calculated?.outputs.includes(program.primary_output)) };
           onProvenance?.({ type: "provenance", tool: "compute", program: program.slug, stamps, provenance });
           return extraErrors.length === 0
             ? result
@@ -444,7 +441,6 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           try {
             return asToolError(err, program, period);
           } catch {
-            console.error("[finbot] compute failed:", err, "program:", slug, "facts:", facts);
             return engineFailure(err);
           }
         }
@@ -461,8 +457,8 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
         facts: FactsSchema.optional(),
         members: MembersSchema.optional(),
       }),
-      execute: timed("lookup_value", async ({ program: slug, output, period, facts, members }) => {
-        const program = programOr404(slug);
+      execute: timed(async ({ program: slug, output, period, facts, members }) => {
+        const program = programOr404(slug, output);
         if (isErr(program)) return program;
         try {
           const meta = resolveOutput(program, output);
@@ -502,11 +498,12 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
             semantics: meta.semantics,
             unit: meta.unit,
             value: value?.value ?? null,
+            ...(shaped.not_calculated && { not_calculated: shaped.not_calculated }),
             // With a members list: the gates this value counts members
             // through, or the looked-up gate itself (`value` is member 1's),
             // per member, read like compute's.
             ...(shaped.member_checks && { member_checks: shaped.member_checks }),
-            ...(meta.semantics === "judgment" && (meta.requires || value?.requires_any) && {
+            ...(!shaped.not_calculated && meta.semantics === "judgment" && (meta.requires || value?.requires_any) && {
               ...(requires && { requires }),
               ...(value?.requires_any && { requires_any: value.requires_any }),
               ...(meta.requires_partial && { requires_partial: true }),
@@ -520,13 +517,12 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
             url: meta.id ? citationUrl(meta.id) : null,
             ...(amended && { amended_by: amended }),
             applied: shaped.applied,
-            ...(!tableValue && given(options, meta.name, value?.value)),
+            ...(!tableValue && given(options, meta.name, value?.value, shaped.not_calculated !== undefined)),
           };
         } catch (err) {
           try {
             return asToolError(err, program, period);
           } catch {
-            console.error("[finbot] lookup_value failed:", err, "program:", slug, "output:", output);
             return engineFailure(err);
           }
         }
@@ -541,14 +537,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           .string()
           .describe("Legal id from a compute/lookup result or citation list. Strip any '#rule_name' suffix."),
       }),
-      execute: timed("fetch_citation", async ({ legal_id }) => {
-        try {
-          return await fetchCitation(legal_id);
-        } catch (err) {
-          console.error("[finbot] fetch_citation failed:", err);
-          throw err;
-        }
-      }),
+      execute: timed(({ legal_id }) => fetchCitation(legal_id)),
     }),
   };
 }

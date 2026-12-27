@@ -9,7 +9,7 @@
  * - In an answer in which a tool refused a paused State's SNAP, a line with a
  *   SNAP word and a dollar amount is taken out. No other answer's text is
  *   changed.
- * - Earlier SNAP results for a paused State leave the history of an open chat
+ * - Earlier results of a paused program leave the history of an open chat
  *   before the model reads it (withoutPausedResults).
  *
  * It reads words, not meaning: a SNAP amount the model writes from memory,
@@ -18,7 +18,7 @@
 import type { StreamTextTransform, TextStreamPart, ToolSet } from "ai";
 
 import { getProgram } from "./catalog";
-import { isPaused, pausedReply, pausedSnapOf, pausedStatesIn } from "./paused-programs";
+import { isPaused, isSnapSlug, pausedReply, pausedSnapOf, pausedStatesIn } from "./paused-programs";
 import { givenLines, type Given } from "./snap-given";
 import { SNAP_TABLE_VALUES, type ChatTurn } from "./snap-household";
 import { STATE_NAMES } from "./state-names";
@@ -80,18 +80,17 @@ function messageText(m: ChatMessage): string {
 export const chatTurns = (messages: readonly ChatMessage[]): ChatTurn[] =>
   messages.flatMap((m) => (m.role === "user" || m.role === "assistant" ? [{ role: m.role, text: messageText(m) }] : []));
 
-/** The paused SNAP program an earlier call gave a result for, or null. */
+/** The paused program an earlier call gave a result for, or null. */
 function pausedResult(outcome: ToolOutcome): string | null {
   const program = calculatedFor(outcome);
   if (!program) return null;
-  if (isPaused(program.slug)) return program.slug;
   const ref = fields(outcome.args).output;
   const output = program.outputs.find((o) => o.name === ref || (o.id !== null && o.id === ref));
-  return output ? pausedSnapOf(program, output) : null;
+  return (output && pausedSnapOf(program, output)) ?? (isPaused(program.slug) ? program.slug : null);
 }
 
-/** The history without SNAP results for a paused State, and the tool calls
- *  that remain in it. A turn that carries one is replaced whole by the State's
+/** The history without results of a paused program, and the tool calls that
+ *  remain in it. A turn that carries one is replaced whole by the program's
  *  reply, its tool results included: "what was my amount again?" needs no tool,
  *  so the refusal there wouldn't stop it. Later turns that state an amount
  *  without a calculation of their own repeat it, and go too. */
@@ -183,7 +182,7 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
       let text = held;
       held = "";
       const replies = shown();
-      if (paused.size > 0 && given.length === 0) {
+      if ([...paused].some(isSnapSlug) && given.length === 0) {
         text = text.split("\n").filter((line) => !(SNAP.test(line) && DOLLARS.test(line))).join("\n");
       }
       // The question is the whole reply, unless the answer calculated something.

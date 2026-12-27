@@ -165,11 +165,23 @@ describe("the tools", () => {
       const [, request] = vi.mocked(runCompiled).mock.calls.find(([program]) => program === slug)!;
       expect(sentIn(request, SAVINGS[slug])["household:1"]).toBe(700);
     }
-    expect(await tools.compute.execute!({ program: "us-ga-tanf" }, context)).not.toHaveProperty("taken_as_given");
+    expect(await tools.compute.execute!({ program: "us-fiit" }, context)).not.toHaveProperty("taken_as_given");
   });
 });
 
 describe("the line under an answer", () => {
+  it("calls an amount a full month's beside a first month without one, but not a first month's own", () => {
+    const lines = (...given: Given[]) => givenLines(given);
+    const [first, own] = ["2 people, household initial month: yes", "2 people, household initial month: yes, initial month share: $202"];
+    expect(lines({ result: "The first month", facts: first }, { result: "$298", facts: "2 people" })).toBe(
+      `The first month takes as given: ${first}.\n\n$298 for a full month takes as given: 2 people. If one of these is wrong, tell me.`
+    );
+    expect(lines({ result: "The first month", facts: first }, { result: "$202", facts: own }, { result: "Snap net income ($900)", facts: "2 people" })).toBe(
+      `The first month takes as given: ${first}.\n\n$202 takes as given: ${own}.\n\nSnap net income ($900) takes as given: 2 people. If one of these is wrong, tell me.`
+    );
+    expect(lines({ result: "$0", facts: first }, { result: "$298", facts: "2 people" })).not.toContain("full month");
+  });
+
   it("stands once for one set of facts, and once for each when they differ", () => {
     expect(givenLines([])).toBe("");
     expect(givenLines([{ result: "$571", facts: "A" }, { result: "Snap net income ($900)", facts: "A" }])).toBe("This takes as given: A. If one of these is wrong, tell me.");
