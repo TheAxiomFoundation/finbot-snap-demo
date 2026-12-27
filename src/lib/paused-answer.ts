@@ -5,7 +5,8 @@
  * - A refusal is the server's to state: the paused State's reply, or the
  *   tools' question, stands in the answer whatever the model writes.
  * - Under every SNAP result it prints what the calculation took as given
- *   (snap-given.ts).
+ *   (snap-given.ts), and once under a full month's amount that was asked for
+ *   the first month, what the first payment leaves out (first-month.ts).
  * - In an answer in which a tool refused a paused State's SNAP, a line with a
  *   SNAP word and a dollar amount is taken out. No other answer's text is
  *   changed.
@@ -18,6 +19,7 @@
 import type { StreamTextTransform, TextStreamPart, ToolSet } from "ai";
 
 import { getProgram } from "./catalog";
+import { FIRST_PAYMENT } from "./first-month";
 import { isPaused, pausedReply, pausedSnapOf, pausedStatesIn } from "./paused-programs";
 import { givenLines, type Given } from "./snap-given";
 import { SNAP_TABLE_VALUES, type ChatTurn } from "./snap-household";
@@ -192,7 +194,15 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
         if (sent.includes(reply)) text = text.replace(reply, "");
         else if (atEnd && !text.includes(reply)) text = [reply, text].filter((t) => t.trim()).join("\n\n");
       }
-      if (atEnd && given.length > 0 && (sent + text).trim()) text = `${text.trimEnd()}\n\n${givenLines(given)}`;
+      if (atEnd && given.length > 0) {
+        const written = sent + text;
+        const below = [
+          // Also under an answer without text: the amount is on the tool's card.
+          given.some((result) => result.full_month) && !written.includes(FIRST_PAYMENT) && FIRST_PAYMENT,
+          written.trim() !== "" && givenLines(given),
+        ].filter(Boolean).join("\n\n");
+        if (below) text = written.trim() ? `${text.trimEnd()}\n\n${below}` : below;
+      }
       if (text.trim() === "") return "";
       if (sent && !/\s$/.test(sent) && !/^\s/.test(text)) text = `\n\n${text}`;
       sent += text;

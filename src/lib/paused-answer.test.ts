@@ -9,7 +9,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mockRun, passing } from "../../scripts/mock-engine";
 import { answers } from "../../scripts/snap-scenarios";
 import * as copy from "./copy";
-import { runCompiled } from "./engine";
+import { EngineError, runCompiled, type ExecutionRequest } from "./engine";
+import { FIRST_PAYMENT } from "./first-month";
 import * as grounding from "./grounding";
 import * as pausedAnswers from "./paused-answer";
 import { answerStream, chatTurns, pausedComparison, withoutPausedResults, type ToolOutcome } from "./paused-answer";
@@ -101,6 +102,17 @@ describe("the line under a SNAP amount", () => {
     expect(await shown([text("I'll look."), ...base, { type: "finish" }], [NY])).toBe(`I'll look.\n\n${LINE}`);
     // No result, no line.
     expect(await shown([...result("us-ny-tanf", { outputs: [] }), text("**TANF: $789.**"), ...END], ["TANF in New York?"])).toBe("**TANF: $789.**");
+  });
+
+  it("stands under the sentence on the first payment, which is printed once, also without any text", async () => {
+    const first = result("us-ny-snap", { taken_as_given: { ...given(298, "A").taken_as_given, full_month: true } });
+    const amount = "**$298**";
+    expect(await shown([...first, text(amount), ...END], [NY])).toBe(`${amount}\n\n${FIRST_PAYMENT}\n\n${LINE}`);
+    expect(await shown([...first, ...first, text(amount), ...END], [NY])).toBe(`${amount}\n\n${FIRST_PAYMENT}\n\n${LINE}`);
+    expect(await shown([...first, ...END], [NY])).toBe(FIRST_PAYMENT);
+    // The model wrote it itself, after the calculation or before.
+    expect(await shown([...first, text(`${amount} ${FIRST_PAYMENT}`), ...END], [NY])).toBe(`${amount} ${FIRST_PAYMENT}\n\n${LINE}`);
+    expect(await shown([text(FIRST_PAYMENT), ...first, text(`\n\n${amount}`), ...END], [NY])).toBe(`${FIRST_PAYMENT}\n\n${amount}\n\n${LINE}`);
   });
 
   it("a refusal beside a result: only a paused State's, a member's and the question are shown", async () => {
@@ -316,45 +328,67 @@ describe("the routes", () => {
     vi.mocked(runCompiled).mockImplementation(mockRun());
   });
 
-  it("calculate a full month where the first is asked for, and put every question and refusal as without it", async () => {
+  it("calculate a full month where the first is asked for, after every question and refusal as asked", async () => {
     const TOLD = "No savings, nobody is disabled.";
-    const NO_FLAG = (flag: string) => vi.mocked(runCompiled).mock.calls.every(([, request]) =>
-      request.dataset.inputs.filter((i) => i.name.endsWith(`#input.${flag}`)).every((i) => i.value.value === false));
-    // The amount, with the sentence under it whatever the model writes.
-    vi.mocked(runCompiled).mockImplementation(async (slug, request) => {
-      const response = await mockRun()(slug, request);
+    const firstMonth = (request: ExecutionRequest) =>
+      request.dataset.inputs.some((i) => /#input\.(household_initial_month|initial_application_month)$/.test(i.name) && i.value.value === true);
+    // One person's amount: $298, and $0 for the first month in New York and California, as on the real engine.
+    const engine = (outcome = passing): typeof runCompiled => async (slug, request) => {
+      const response = await mockRun(outcome)(slug, request);
       request.queries.forEach((query, i) => {
         const key = query.outputs.find((o) => /(^|#)snap_benefit$/.test(o));
-        if (key) response.results[i].outputs[key] = { kind: "scalar", name: "snap_benefit", id: key, dtype: "decimal", value: { kind: "decimal", value: "298" } };
+        const value = firstMonth(request) && slug !== "us-co-snap" ? "0" : "298";
+        if (key) response.results[i].outputs[key] = { kind: "scalar", name: "snap_benefit", id: key, dtype: "decimal", value: { kind: "decimal", value } };
       });
       return response;
-    });
-    const MAY_BE_LESS = "This is the amount for a full month. In the first month it may be less, depending on the day of the application; Axiom can't calculate that part yet.";
+    };
+    /** The same, but the full month's calculation fails. */
+    const failing = (outcome = passing): typeof runCompiled => async (slug, request) => {
+      if (slug.endsWith("-snap") && request.mode === "explain" && !firstMonth(request)) throw new EngineError("axiom-engine 503: ");
+      return engine(outcome)(slug, request);
+    };
     for (const [program, flag, state] of [
       ["us-ny-snap", "household_initial_month", "New York City"], ["us-ca-snap", "household_initial_month", "California"], ["us-co-snap", "initial_application_month", "Colorado"],
     ] as const) {
       const first = callTool("compute", { program, facts: { ...answers(program).facts, [flag]: true }, members: [{}] });
-      const text = await answer([first, say("**December: $298.**")], `I applied for SNAP in ${state} on December 16. ${TOLD}`);
-      expect(text.startsWith(`**December: $298.**\n\n${MAY_BE_LESS}\n\nThis takes as given: you live in ${state}, 1 person, `), text).toBe(true);
-      expect(text).not.toMatch(/initial|application month/);
-      expect(NO_FLAG(flag), program).toBe(true);
+      const question = `I applied for SNAP in ${state} on December 16. ${TOLD}`;
+      vi.mocked(runCompiled).mockClear().mockImplementation(engine());
+      const reply = await answer([first, say("**$298.**")], question);
+      expect(reply.startsWith(`**$298.**\n\n${FIRST_PAYMENT}\n\nThis takes as given: you live in ${state}, 1 person, `), reply).toBe(true);
+      expect(reply).not.toMatch(/initial|application month/);
+      // As asked in every check, and the full month last.
+      const asked = vi.mocked(runCompiled).mock.calls.map(([, request]) => firstMonth(request));
+      expect(asked.length, program).toBeGreaterThan(1);
+      expect(asked, program).toEqual(asked.map((_, i) => i < asked.length - 1));
+      // An empty last step, and another program's answer.
+      expect(await answer([first, say("")], question)).toBe(FIRST_PAYMENT);
+      expect(await answer([first, say("**TANF: $559/month.**")], question)).toContain(`**TANF: $559/month.**\n\n${FIRST_PAYMENT}\n\n`);
+      // The full month fails: an error of the engine, no amount and no sentence.
+      vi.mocked(runCompiled).mockImplementation(failing());
+      expect(await answer([first, say("That didn't work.")], question)).toBe("That didn't work.");
+      const failed = await createTools(undefined, chat(question)).compute.execute!({ program, facts: { ...answers(program).facts, [flag]: true }, members: [{}] }, { toolCallId: "t", messages: [] });
+      expect(failed).toMatchObject({ error: "calculation failed: axiom-engine 503: " });
+      expect(failed).not.toHaveProperty("outputs");
     }
-    // Colorado: the question beside another program's answer, and no "not eligible".
-    const colorado = (facts: object) => callTool("compute", { program: "us-co-snap", facts: { ...facts, initial_application_month: true, application_date: "2026-12-16" } });
+    const extra_outputs = ["snap_maximum_allotment"];
+    const colorado = (facts: object) => callTool("compute", { program: "us-co-snap", facts: { ...facts, initial_application_month: true, application_date: "2026-12-16" }, extra_outputs });
     const tanf = callTool("lookup_value", { program: "us-co-tanf", output: "co_tanf" });
-    const both = "First-month SNAP and TANF in Colorado?";
-    for (const calls of [[...colorado({}), ...tanf], [...tanf, ...colorado({})]]) {
-      expect(await answer([calls, say("**TANF: $559/month.**")], both)).toBe(`${QUESTION}\n\n**TANF: $559/month.**`);
-    }
-    vi.mocked(runCompiled).mockImplementation(mockRun((rule) => (rule === "snap_eligible" ? "not_holds" : passing(rule))));
-    const over = colorado({ ...answers("us-co-snap").facts, snap_countable_earned_income: 2200 });
-    expect(await answer([over, say("You don't qualify: $0.")], `First-month SNAP in Colorado? I'm 40, live alone and earn $2,200. ${TOLD}`)).toBe(UNDETERMINED["us-co-snap"]);
-    // New York: a member who can't get SNAP, and a second call that leaves the member out.
-    vi.mocked(runCompiled).mockImplementation(mockRun());
     const facts = { ...answers("us-ny-snap").facts, household_initial_month: true };
-    const full = callTool("compute", { program: "us-ny-snap", facts: { ...facts, household_size: 2, household_member_ineligible_to_participate_in_snap: true }, members: [{}, {}] });
+    const everybody = callTool("compute", { program: "us-ny-snap", facts: { ...facts, household_size: 2, household_member_ineligible_to_participate_in_snap: true }, members: [{}, {}], extra_outputs });
     const without = callTool("compute", { program: "us-ny-snap", facts, members: [{}] });
-    expect(await answer([full, without, say("**$298** for you.")], `First-month SNAP in New York? ${TOLD}`)).toBe(MEMBER_CANNOT_GET_SNAP);
+    for (const run of [engine, failing]) {
+      // Colorado: the question beside another program's answer, and no "not eligible".
+      vi.mocked(runCompiled).mockImplementation(run());
+      for (const calls of [[...colorado({}), ...tanf], [...tanf, ...colorado({})]]) {
+        expect(await answer([calls, say("**TANF: $559/month.**")], "First-month SNAP and TANF in Colorado?")).toBe(`${QUESTION}\n\n**TANF: $559/month.**`);
+      }
+      // New York: a member who can't get SNAP, and a second call that leaves the member out.
+      expect(await answer([everybody, without, say("**$298** for you.")], `First-month SNAP in New York? ${TOLD}`)).toBe(MEMBER_CANNOT_GET_SNAP);
+      vi.mocked(runCompiled).mockImplementation(run((rule) => (rule === "snap_eligible" ? "not_holds" : passing(rule))));
+      const over = colorado({ ...answers("us-co-snap").facts, snap_countable_earned_income: 2200 });
+      expect(await answer([over, say("You don't qualify: $0.")], `First-month SNAP in Colorado? I'm 40, live alone and earn $2,200. ${TOLD}`)).toBe(UNDETERMINED["us-co-snap"]);
+    }
+    vi.mocked(runCompiled).mockImplementation(mockRun());
   });
 
   it("answer about another program in the same State, and give the reply beside it", async () => {

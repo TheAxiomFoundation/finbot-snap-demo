@@ -1,63 +1,31 @@
-/** SNAP for the first month: the tools calculate a full month in the same call,
- *  as if the first month hadn't been named, and add one sentence. What the
- *  visitor sees is tested through the chat's own route (paused-answer.test.ts). */
+/** SNAP for the first month: the tools calculate as asked, then a full month,
+ *  and the app prints what the first payment leaves out. What the visitor sees,
+ *  and a failure in between, are tested through the chat's own route
+ *  (paused-answer.test.ts). */
 import { describe, expect, it } from "vitest";
 
 import { answers, engineAvailable } from "../../scripts/snap-scenarios";
-import { getProgram } from "./catalog";
-import { fullMonth } from "./first-month";
 import type { Facts } from "./request-builder";
-import { givenLines } from "./snap-given";
 import { tools } from "./tools";
 
 const hasEngine = engineAvailable();
 if (process.env.REQUIRE_ENGINE === "1" && !hasEngine) {
   throw new Error("REQUIRE_ENGINE=1 but no hosted or local engine is available");
 }
-const note = "This is the amount for a full month. In the first month it may be less, depending on the day of the application; Axiom can't calculate that part yet.";
-const FIRST: Record<string, { facts: Facts; earned: string }> = {
-  "us-ca-snap": { facts: { household_initial_month: true }, earned: "snap_gross_monthly_earned_income" },
-  "us-ny-snap": { facts: { household_initial_month: true }, earned: "snap_gross_monthly_earned_income" },
-  "us-co-snap": { facts: { initial_application_month: true, application_date: "2026-01-16" }, earned: "snap_countable_earned_income" },
+const SHARE = "snap_initial_month_prorated_allotment";
+const NOT_DETERMINED = "snap_not_determined";
+/** For each State the first month's facts, the slot for earnings, and what one
+ *  person gets for a full month in January 2026 on $0, $900, $1,300, $1,600 and
+ *  $9,000 of them: $298 less 30% of what is left after 20% and $209, and at
+ *  least $24. Colorado's own check refuses the last two as asked. */
+const FIRST: Record<string, { facts: Facts; earned: string; amounts: Array<number | string> }> = {
+  "us-ca-snap": { facts: { household_initial_month: true }, earned: "snap_gross_monthly_earned_income", amounts: [298, 144, 48, 24, 0] },
+  "us-ny-snap": { facts: { household_initial_month: true }, earned: "snap_gross_monthly_earned_income", amounts: [298, 144, 48, 24, 0] },
+  "us-co-snap": { facts: { initial_application_month: true, application_date: "2026-01-16" }, earned: "snap_countable_earned_income", amounts: [298, 144, 48, NOT_DETERMINED, NOT_DETERMINED] },
 };
 const slugs = Object.keys(FIRST);
-const SHARE = "snap_initial_month_prorated_allotment";
 
-describe("a benefit asked for the first month", () => {
-  const asked = (slug: string, facts: Facts, more: object = {}) => ({ program: getProgram(slug)!, period: "2026-01", facts, ...more });
-
-  it.each(slugs)("%s: is calculated without the fact, wherever it stands, and with the sentence", (slug) => {
-    const { facts } = FIRST[slug];
-    const members = [{ facts: { member_age: 30, ...facts }, relations: ["member_of_household"] }, {}];
-    for (const more of [{}, { outputsOverride: ["snap_benefit"] }]) {
-      expect(fullMonth(asked(slug, { household_size: 2, ...facts }, { members, ...more }))).toEqual({
-        options: asked(slug, { household_size: 2 }, { members: [{ facts: { member_age: 30 }, relations: ["member_of_household"] }, { facts: {} }], ...more }), note,
-      });
-    }
-  });
-
-  it("changes nothing else that is asked", () => {
-    for (const options of [
-      ...slugs.flatMap((slug) => [
-        asked(slug, {}), asked(slug, Object.fromEntries(Object.keys(FIRST[slug].facts).slice(0, 1).map((name) => [name, false]))),
-        // A judgment, a table value, Colorado's own prorated allotment.
-        ...["snap_eligible", "snap_maximum_allotment", "snap_monthly_allotment"].map((name) => asked(slug, FIRST[slug].facts, { outputsOverride: [name] })),
-      ]),
-      asked("us-ny-snap", { household_initial_month: true, [SHARE]: 153 }), asked("us-ca-snap", { household_initial_month: true, [SHARE]: 153 }),
-      asked("us-co-snap", FIRST["us-co-snap"].facts, { outputsOverride: ["snap_allotment"] }),
-      asked("us-co-snap", { application_date: "2025-12-16" }), asked("us-ny-tanf", { family_size: 3 }),
-    ]) expect(fullMonth(options)).toEqual({ options });
-  });
-
-  it("says the sentence once, before what the results took as given", () => {
-    expect(givenLines([{ result: "$298", facts: "A", note }, { result: "$298", facts: "A" }])).toBe(`${note}\n\nThis takes as given: A. If one of these is wrong, tell me.`);
-    expect(givenLines([{ result: "$298", facts: "A", note }, { result: "$546", facts: "B", note }])).toBe(
-      `${note}\n\n$298 takes as given: A.\n\n$546 takes as given: B. If one of these is wrong, tell me.`
-    );
-  });
-});
-
-type Result = Record<string, unknown> & { outputs: Array<{ name: string; value: unknown }>; taken_as_given: { note?: string }; applied: { notes: string[]; unstated_ages?: object[] } };
+type Result = Record<string, unknown> & { outputs: Array<{ name: string; value: unknown }>; taken_as_given: { full_month?: true }; applied: { notes: string[]; unstated_ages?: object[] } };
 const run = async (name: "compute" | "lookup_value", args: object) => {
   const { _ms, ...result } = await (tools[name].execute as unknown as (args: object, options: object) => Promise<Result>)(args, { toolCallId: "t", messages: [] });
   expect(typeof _ms).toBe("number");
@@ -66,29 +34,48 @@ const run = async (name: "compute" | "lookup_value", args: object) => {
 const valueOf = (result: Result, name: string) => result.outputs.find((o) => o.name === name)?.value;
 
 describe.skipIf(!hasEngine)("on the real engine", () => {
-  it.each(slugs)("%s: gives the full month's result in one call, unchanged but for the sentence", async (program) => {
-    const { facts: first, earned } = FIRST[program];
-    const seen: unknown[] = [];
-    // The last two get less than $24, or nothing: the minimum benefit counts in a full month.
-    for (const income of [0, 900, 1300, 1600, 2400]) {
-      const { facts } = answers(program);
-      const full = await run("compute", { program, period: "2026-01", facts: { ...facts, [earned]: income } });
-      const result = await run("compute", { program, period: "2026-01", facts: { ...facts, [earned]: income, ...first } });
-      const amount = "error" in full ? null : valueOf(full, "snap_benefit");
-      seen.push(amount);
-      expect(result, String(income)).toEqual(Number(amount) > 0 ? { ...full, taken_as_given: { ...full.taken_as_given, note } } : full);
-      const looked = await run("lookup_value", { program, output: "snap_benefit", period: "2026-01", facts: { ...facts, [earned]: income, ...first } });
-      if (Number(amount) > 0) expect(looked, String(income)).toMatchObject({ value: amount, taken_as_given: { note } });
+  it.each(slugs)("%s: gives the full month's result, and says that it is one", async (program) => {
+    const { facts: first, earned, amounts } = FIRST[program];
+    for (const [i, income] of [0, 900, 1300, 1600, 9000].entries()) {
+      const facts = { ...answers(program).facts, [earned]: income };
+      const result = await run("compute", { program, period: "2026-01", facts: { ...facts, ...first } });
+      const looked = await run("lookup_value", { program, output: "snap_benefit", period: "2026-01", facts: { ...facts, ...first } });
+      const amount = amounts[i];
+      if (typeof amount === "string") {
+        expect([result.kind, looked.kind], String(income)).toEqual([amount, amount]);
+        continue;
+      }
+      expect([valueOf(result, "snap_benefit"), looked.value], String(income)).toEqual([amount, amount]);
+      expect([valueOf(result, "snap_eligible"), result.taken_as_given.full_month, looked.taken_as_given.full_month], String(income))
+        .toEqual(amount > 0 ? ["holds", true, true] : ["not_holds", undefined, undefined]);
+      const full = await run("compute", { program, period: "2026-01", facts });
+      if (amount > 0) expect(result, String(income)).toEqual({ ...full, taken_as_given: { ...full.taken_as_given, full_month: true } });
     }
-    expect(seen[0]).toBe(298);
-    expect(seen).toContain(24);
   }, 60_000);
 
-  it("uses a stated share as before", async () => {
+  it("uses a stated share as before, $0 too", async () => {
     for (const program of ["us-ca-snap", "us-ny-snap"]) {
-      const result = await run("compute", { program, period: "2026-01", facts: { ...answers(program).facts, household_initial_month: true, [SHARE]: 153 } });
-      expect(valueOf(result, "snap_benefit"), program).toBe(153);
-      expect(result.taken_as_given.note, program).toBeUndefined();
+      for (const share of [153, 0]) {
+        const facts = { ...answers(program).facts, household_initial_month: true, [SHARE]: share };
+        const result = await run("compute", { program, period: "2026-01", facts });
+        const looked = await run("lookup_value", { program, output: "snap_benefit", period: "2026-01", facts });
+        expect([valueOf(result, "snap_benefit"), looked.value], program).toEqual([share, share]);
+        expect([result.taken_as_given.full_month, looked.taken_as_given.full_month], program).toEqual([undefined, undefined]);
+      }
+    }
+  });
+
+  it("still names facts of a member that speak against the household's, and text in place of true or false", async () => {
+    const household = (program: string, first: Facts, member: Facts) =>
+      run("compute", { program, period: "2026-01", facts: { ...answers(program).facts, ...first }, members: [{ facts: member }] });
+    const flag = { household_initial_month: true };
+    expect(await household("us-ny-snap", flag, { household_initial_month: false })).toHaveProperty("kind", "not_member_input");
+    expect(await household("us-ny-snap", flag, { household_initial_month: "false" })).toHaveProperty("kind", "not_boolean_input");
+    const colorado = FIRST["us-co-snap"].facts;
+    expect(await household("us-co-snap", colorado, { application_date: "2026-01-06" })).toHaveProperty("kind", "not_member_input");
+    // A copy of the household's own value is none.
+    for (const [program, first] of [["us-ny-snap", flag], ["us-co-snap", colorado]] as const) {
+      expect(valueOf(await household(program, first, first), "snap_benefit"), program).toBe(298);
     }
   });
 
@@ -99,7 +86,7 @@ describe.skipIf(!hasEngine)("on the real engine", () => {
       expect(await run("lookup_value", { program, output: "snap_eligible", period: "2026-01", facts }), program).toMatchObject({ value: "holds" });
       if (program === "us-co-snap") continue;
       const elsewhere = await run("compute", { program, period: "2026-01", facts: { ...facts, household_lives_in_application_state: false } });
-      expect([valueOf(elsewhere, "snap_eligible"), valueOf(elsewhere, "snap_benefit"), elsewhere.taken_as_given.note], program).toEqual(["not_holds", 0, undefined]);
+      expect([valueOf(elsewhere, "snap_eligible"), valueOf(elsewhere, "snap_benefit"), elsewhere.taken_as_given.full_month], program).toEqual(["not_holds", 0, undefined]);
     }
   });
 
@@ -107,17 +94,15 @@ describe.skipIf(!hasEngine)("on the real engine", () => {
     const program = "us-co-snap";
     const { facts } = answers(program);
     const first = { ...facts, ...FIRST[program].facts };
-    const looked = async (output: string) => (await run("lookup_value", { program, output, period: "2026-01", facts: first })).value;
-    const [allotment, judgment] = [await looked("snap_allotment"), await looked("household_initial_month")];
-    expect(allotment).toBeGreaterThan(0);
-    expect(allotment).toBeLessThan(298);
-    expect(judgment).toBe("holds");
-    for (const [output, value] of [["snap_allotment", allotment], ["household_initial_month", judgment]] as const) {
+    // As before this change. From January 16 it is $153 by the rule: the app's
+    // month ends a day later than the rule expects.
+    for (const [output, value] of [["snap_allotment", 158], ["household_initial_month", "holds"]] as const) {
+      expect((await run("lookup_value", { program, output, period: "2026-01", facts: first })).value, output).toBe(value);
       const computed = await run("compute", { program, period: "2026-01", facts: first, extra_outputs: [output] });
-      expect([valueOf(computed, "snap_benefit"), valueOf(computed, output), computed.taken_as_given.note]).toEqual([298, value, note]);
+      expect([valueOf(computed, "snap_benefit"), valueOf(computed, output), computed.taken_as_given.full_month]).toEqual([298, value, true]);
     }
     const before = await run("compute", { program, period: "2026-01", facts: { ...facts, application_date: "2025-12-16" } });
-    expect([valueOf(before, "snap_benefit"), before.taken_as_given.note]).toEqual([298, undefined]);
+    expect([valueOf(before, "snap_benefit"), before.taken_as_given.full_month]).toEqual([298, undefined]);
     expect(before.applied.notes.join("\n")).toContain('fact "application_date" targets an auxiliary slot');
   });
 

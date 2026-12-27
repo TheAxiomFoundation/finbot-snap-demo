@@ -40,7 +40,7 @@ import {
   type RuleProvenance,
   type Stamps,
 } from "./request-builder";
-import { fullMonth, withExtras } from "./first-month";
+import { orFullMonth } from "./first-month";
 import { resultOf, takenAsGiven, type Given } from "./snap-given";
 import { ageContradiction, questionBefore, SNAP_TABLE_VALUES, type ChatTurn, type HouseholdQuestion } from "./snap-household";
 import { memberRefusal, memberRules, type MemberRefusal } from "./snap-members";
@@ -315,9 +315,9 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
     if (chat && refusal.kind === "member_cannot_get_snap") barredHere.set(refusal.program, refusal);
   };
   /** What a SNAP result took as given, for the line under the answer. */
-  const given = (options: BuildOptions, name: string, value: unknown, note?: string): { taken_as_given?: Given } =>
+  const given = (options: BuildOptions, name: string, value: unknown, full_month?: true): { taken_as_given?: Given } =>
     options.program.program_id === "snap"
-      ? { taken_as_given: { result: resultOf(name, value), facts: takenAsGiven(options), ...(note && Number(value) > 0 && { note }) } }
+      ? { taken_as_given: { result: resultOf(name, value), facts: takenAsGiven(options), ...(full_month && Number(value) > 0 && { full_month }) } }
       : {};
   return {
     list_programs: tool({
@@ -424,19 +424,16 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
               throw err;
             }
           });
-          const asked: BuildOptions = { program, period, facts, members, extraOutputs: validExtras };
-          const { options, note } = fullMonth(asked);
+          const options: BuildOptions = { program, period, facts, members, extraOutputs: validExtras };
           const refusal = beforeSnap(options, false, chat) ?? barredHere.get(program.slug);
           if (refusal) return refusal;
-          const [full, barred, undetermined, first] = await Promise.all([
-            computeProgram(options), memberRefusal(options), undeterminedSnap(options), note && validExtras?.length ? computeProgram(asked) : null,
-          ]);
+          const [full, barred, undetermined] = await Promise.all([computeProgram(options), memberRefusal(options), undeterminedSnap(options)]);
           if (barred) noteBarred(barred);
           const withheld = barred ?? undetermined;
           if (withheld) return withheld;
-          const { provenance, stamps, ...rest } = first ? withExtras(full, first, program.certified_outputs) : full;
+          const { options: used, result: { provenance, stamps, ...rest }, full_month } = await orFullMonth(options, full);
           const headline = rest.outputs.find((o) => o.name === program.primary_output);
-          const result = { ...rest, ...given(options, program.primary_output, headline?.value, note) };
+          const result = { ...rest, ...given(used, program.primary_output, headline?.value, full_month) };
           onProvenance?.({ type: "provenance", tool: "compute", program: program.slug, stamps, provenance });
           return extraErrors.length === 0
             ? result
@@ -474,18 +471,19 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           const meta = resolveOutput(program, output);
           const paused = pausedSnapOf(program, meta);
           if (paused) return pausedProgram(paused);
-          const { options, note } = fullMonth({ program, period, facts, members, outputsOverride: [meta.name] });
+          const options: BuildOptions = { program, period, facts, members, outputsOverride: [meta.name] };
           const tableValue = SNAP_TABLE_VALUES.has(meta.name);
           const refusal = beforeSnap(options, tableValue, chat) ?? (tableValue ? undefined : barredHere.get(program.slug));
           if (refusal) return refusal;
           // A rule about one person (citizenship, say) rests on no income limit.
           const personal = tableValue || memberRules(program).some((rule) => rule.name === meta.name);
-          const [shaped, barred, undetermined] = await Promise.all([
+          const [asked, barred, undetermined] = await Promise.all([
             computeProgram(options), tableValue ? null : memberRefusal(options), personal ? null : undeterminedSnap(options),
           ]);
           if (barred) noteBarred(barred);
           const withheld = barred ?? undetermined;
           if (withheld) return withheld;
+          const { options: used, result: shaped, full_month } = await orFullMonth(options, asked);
           onProvenance?.({
             type: "provenance",
             tool: "lookup_value",
@@ -526,7 +524,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
             url: meta.id ? citationUrl(meta.id) : null,
             ...(amended && { amended_by: amended }),
             applied: shaped.applied,
-            ...(!tableValue && given(options, meta.name, value?.value, note)),
+            ...(!tableValue && given(used, meta.name, value?.value, full_month)),
           };
         } catch (err) {
           try {

@@ -200,20 +200,18 @@ export interface Given {
   /** The result in a word, to tell two of them apart: "$571". */
   result: string;
   facts: string;
-  /** What to say of the amount itself (first-month.ts). */
-  note?: string;
+  /** Asked for the first month, calculated for a full one (first-month.ts). */
+  full_month?: true;
 }
 
-/** The line under an answer: one for each calculation whose facts differ, and
- *  before them what is to be said of an amount itself. */
+/** The line under an answer: one for each calculation whose facts differ. */
 export function givenLines(given: readonly Given[]): string {
   const byFacts = new Map<string, string[]>();
   for (const { result, facts } of given) byFacts.set(facts, [...new Set([...(byFacts.get(facts) ?? []), result])]);
   const lines = byFacts.size === 1
     ? [...byFacts.keys()].map((facts) => `This takes as given: ${facts}.`)
     : [...byFacts].map(([facts, results]) => `${listed(results, "and")} takes as given: ${facts}.`);
-  const notes = [...new Set(given.flatMap(({ note }) => note ?? []))];
-  return lines.length > 0 ? `${[...notes, ...lines].join("\n\n")} If one of these is wrong, tell me.` : "";
+  return lines.length > 0 ? `${lines.join("\n\n")} If one of these is wrong, tell me.` : "";
 }
 
 export const resultOf = (name: string, value: unknown): string => {

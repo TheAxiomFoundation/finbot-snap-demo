@@ -4,11 +4,12 @@
  *
  * California's and New York's rules take that month's share as an input, 0
  * when nobody states it, so with the flag alone a household that qualifies got
- * $0. Colorado's benefit doesn't read the day. The tools then calculate a full
- * month and say so. Every other output is looked up as asked, Colorado's own
- * prorated allotment included.
+ * $0. Colorado's benefit doesn't read the day. So once a benefit for the first
+ * month has passed every check as asked, the tools calculate it for a full
+ * month, and the app says under the answer what it leaves out. Every other
+ * output stays as asked, Colorado's own prorated allotment included.
  */
-import type { BuildOptions, Facts, ShapedResult } from "./request-builder";
+import { computeProgram, type BuildOptions, type Facts, type ShapedResult } from "./request-builder";
 
 const SHARE = { flag: "household_initial_month", share: "snap_initial_month_prorated_allotment" };
 const FIRST_MONTH: Record<string, { flag: string; share?: string; date?: string }> = {
@@ -16,29 +17,31 @@ const FIRST_MONTH: Record<string, { flag: string; share?: string; date?: string 
   "us-ny-snap": SHARE,
   "us-co-snap": { flag: "initial_application_month", date: "application_date" },
 };
-const FULL_MONTH = "This is the amount for a full month. In the first month it may be less, depending on the day of the application; Axiom can't calculate that part yet.";
 
-/** The calculation to run when a SNAP benefit is asked for the first month
- *  without its share: the full month's, and the sentence that goes with it. */
-export function fullMonth(asked: BuildOptions): { options: BuildOptions; note?: string } {
-  const { program, facts, members, outputsOverride } = asked;
+/** Printed by the app (paused-answer.ts), so it has to be true under any
+ *  answer. */
+export const FIRST_PAYMENT = "If SNAP starts during a month, the first payment covers only part of that month. Axiom can't calculate that part yet.";
+
+/** What to give for a result calculated as asked: itself, or the full month's
+ *  where it has a benefit for the first month and nobody stated its share. */
+export async function orFullMonth(options: BuildOptions, result: ShapedResult): Promise<{ options: BuildOptions; result: ShapedResult; full_month?: true }> {
+  const { program, facts, members } = options;
   const first = FIRST_MONTH[program.slug];
-  if (!first || facts?.[first.flag] !== true || (first.share && Number(facts[first.share] ?? 0) > 0)) return { options: asked };
-  if (outputsOverride && !outputsOverride.includes(program.primary_output)) return { options: asked };
-  const without = (given: Facts = {}): Facts => Object.fromEntries(Object.entries(given).filter(([name]) => name !== first.flag && name !== first.date));
+  if (!first || facts?.[first.flag] !== true || (first.share && facts[first.share] !== undefined)) return { options, result };
+  const given = new Map(result.outputs.map((o) => [o.name, o.value]));
+  if (!given.has(program.primary_output) || given.get("snap_eligible") === "not_holds") return { options, result };
+  const without = (stated: Facts = {}): Facts => Object.fromEntries(Object.entries(stated).filter(([name]) => name !== first.flag && name !== first.date));
+  const month = { ...options, facts: without(facts), members: members?.map((member) => ({ ...member, facts: without(member.facts) })) };
+  const full = await computeProgram(month);
+  // An output that was asked for beside the benefit can be about the first month itself.
+  const extras = new Map(result.outputs.filter((o) => !program.certified_outputs.includes(o.name)).map((o) => [o.name, o]));
   return {
-    options: { ...asked, facts: without(facts), members: members?.map((member) => ({ ...member, facts: without(member.facts) })) },
-    note: FULL_MONTH,
-  };
-}
-
-/** The full month's result with the extra outputs as they were asked: one of
- *  them may be about the first month itself. */
-export function withExtras(full: ShapedResult, asked: ShapedResult, published: readonly string[]): ShapedResult {
-  const extras = asked.outputs.filter((o) => !published.includes(o.name));
-  return {
-    ...full,
-    outputs: full.outputs.map((o) => extras.find((extra) => extra.name === o.name) ?? o),
-    provenance: { ...full.provenance, ...Object.fromEntries(extras.flatMap((o) => (o.name in asked.provenance ? [[o.name, asked.provenance[o.name]]] : []))) },
+    options: month,
+    result: {
+      ...full,
+      outputs: full.outputs.map((o) => extras.get(o.name) ?? o),
+      provenance: { ...full.provenance, ...Object.fromEntries(Object.entries(result.provenance).filter(([name]) => extras.has(name))) },
+    },
+    full_month: true,
   };
 }
