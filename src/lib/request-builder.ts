@@ -236,7 +236,7 @@ export class NoMemberEntityError extends Error {
 /** name=value as given, and each place it was: "top-level facts", "member 2". */
 type GivenFact = { fact: string; in: string[] };
 
-/** A value cut at 80 characters, for errors and logs. */
+/** A value cut at 80 characters, for errors. */
 export function shownValue(value: unknown): string {
   const text = JSON.stringify(value);
   return text.length > 80 ? `${text.slice(0, 80)}…` : text;
@@ -2160,16 +2160,12 @@ async function lookupMemberChecks(
     try {
       const checkedBuilt = buildRequest({ ...options, memberChecks: attempt.map((g) => g.name) });
       const checked = shapeResult(program, checkedBuilt, await runCompiled(program.slug, checkedBuilt.request));
-      if (values(checked) !== values(shaped)) {
-        console.error("[finbot] lookup member checks changed the outputs; dropped that run:", program.slug, values(shaped), values(checked));
-        continue;
-      }
+      if (values(checked) !== values(shaped)) continue;
       const run: Parameters<typeof settle> = [checked, attempt, pendingCountWarnings.get(checkedBuilt)];
       if (attempt.every((g) => unanswered(checked, g).length === 0)) return settle(...run);
-      console.error("[finbot] lookup member checks came back incomplete:", program.slug);
       partial ??= run;
-    } catch (err) {
-      console.error("[finbot] lookup member checks failed; dropped that run:", err, "program:", program.slug);
+    } catch {
+      // Left out, as if this run hadn't been made.
     }
   }
   return partial ? settle(...partial) : settle(shaped, []);
@@ -2202,8 +2198,7 @@ async function confirmCountWarning(options: BuildOptions, warning: PendingCountW
     if (meant.length === 0) return null;
     const one = meant.length === 1;
     return `${warning.lead} ${one ? `Member ${meant[0]} fails` : `Members ${meant.join(", ")} fail`} it only on facts no one stated: with the unmet \`requires\`, and one group of each open \`requires_any\` entry, set as member_checks list them, ${one ? "it holds" : "each holds"}. If the user's description says ${one ? "that member" : "one of them"} should count, set those facts on it and look the value up again once; otherwise this value stands.`;
-  } catch (err) {
-    console.error("[finbot] count-warning check failed; left the warning out:", err, "program:", program.slug, "gate:", gate.name);
+  } catch {
     return null;
   }
 }
@@ -2277,8 +2272,7 @@ async function checkUnstatedAges(
         const probeResponse = await runCompiled(program.slug, probeBuilt.request);
         const after = valuesOf(shapeResult(program, probeBuilt, probeResponse).outputs);
         return { entry, age, after, rules: tracedRules(memberOneTrace(program, probeBuilt, probeResponse)) };
-      } catch (err) {
-        console.error("[finbot] unstated-age probe failed:", err, "program:", program.slug, "slot:", entry.slot);
+      } catch {
         return null;
       }
     })

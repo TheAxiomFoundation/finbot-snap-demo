@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { mockRun, passing } from "../../scripts/mock-engine";
 import { answers } from "../../scripts/snap-scenarios";
+import * as answeringRoutes from "./answering";
 import * as copy from "./copy";
 import { runCompiled } from "./engine";
 import * as grounding from "./grounding";
@@ -231,7 +232,7 @@ describe("the routes", () => {
     const modules: Record<string, unknown> = {
       ai, "@/lib/copy": copy, "@/lib/grounding": grounding, "@/lib/paused-answer": pausedAnswers,
       "@/lib/prefetch": prefetch, "@/lib/prompts": prompts, "@/lib/tools": { createTools },
-      "@/lib/rate-limit": { enforceRateLimit: () => null },
+      "@/lib/rate-limit": { enforceRateLimit: () => null }, "@/lib/answering": answeringRoutes,
       "@/lib/model": { FINBOT_MODEL_NAME: "offline-test", REASONING_EFFORT: "low", finbotModel: () => model },
     };
     const exports = {} as { POST: (request: Request) => Promise<Response> };

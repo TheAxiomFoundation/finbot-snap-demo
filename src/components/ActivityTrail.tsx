@@ -52,7 +52,7 @@ function stepPhrases(inv: ToolInvocation): { running: string; done: string } {
     }
     case "fetch_citation": {
       const id = typeof args.legal_id === "string" ? clip(args.legal_id, 64) : "the legal source";
-      return { running: `fetching ${id}`, done: `fetched ${id}` };
+      return { running: `looking up ${id}`, done: `looked up ${id}` };
     }
     default:
       return { running: `running ${inv.toolName}`, done: inv.toolName };

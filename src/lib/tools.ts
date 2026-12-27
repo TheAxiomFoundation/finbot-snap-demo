@@ -35,7 +35,6 @@ import {
   memberCountSlotNames,
   nearestNames,
   resolveOutput,
-  shownValue,
   type BuildOptions,
   type RuleProvenance,
   type Stamps,
@@ -265,20 +264,13 @@ function engineFailure(err: unknown): { error: string; hint: string } {
   };
 }
 
-/** Wrap a tool executor so every object result carries `_ms` (execution time)
- *  and the server logs a timing line. This is how we attribute latency between
- *  engine work (fast) and LLM round-trips (slow). */
-function timed<A, R>(name: string, execute: (args: A) => Promise<R>): (args: A) => Promise<R> {
+/** Wrap a tool executor so every object result carries `_ms` (execution time),
+ *  which the tool cards show. */
+function timed<A, R>(execute: (args: A) => Promise<R>): (args: A) => Promise<R> {
   return async (args: A) => {
     const started = Date.now();
     const result = await execute(args);
     const ms = Date.now() - started;
-    const bytes = JSON.stringify(result)?.length ?? 0;
-    console.log(`[finbot:timing] tool ${name} ${ms}ms ${bytes}B`);
-    if (isErr(result)) {
-      const shownArgs = JSON.stringify(args, (_, v) => (typeof v === "string" && v.length > 80 ? shownValue(v) : v));
-      console.warn(`[finbot:tool-error] ${name} args=${shownArgs} result=${JSON.stringify(result)}`);
-    }
     if (result && typeof result === "object" && !Array.isArray(result)) {
       return { ...(result as object), _ms: ms } as R;
     }
@@ -330,7 +322,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           .optional()
           .describe("Case-insensitive multi-word search across all encoded output names in every program. Numbers also match the rule's legal citation ('exemption amount 151' finds 26 USC 151 rules); years and filler words are ignored. If no output matches every word, the closest matches come back with `unmatched_terms`."),
       }),
-      execute: timed("list_programs", async ({ jurisdiction, search }) => {
+      execute: timed(async ({ jurisdiction, search }) => {
         const catalog = getCatalog();
         const programs = catalog.programs
           .filter((p) => !jurisdiction || p.jurisdiction === jurisdiction)
@@ -379,7 +371,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           .optional()
           .describe("Case-insensitive filter over input slot names, e.g. 'income' or 'shelter'."),
       }),
-      execute: timed("describe_program", async ({ program: slug, inputs_search }) => {
+      execute: timed(async ({ program: slug, inputs_search }) => {
         const program = programOr404(slug);
         if (isErr(program)) return program;
         return describeProgramPayload(program, inputs_search);
@@ -399,7 +391,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           .optional()
           .describe("Additional encoded output names to include in the same run (e.g. intermediate deductions for a breakdown)."),
       }),
-      execute: timed("compute", async ({ program: slug, period, facts, members, extra_outputs }) => {
+      execute: timed(async ({ program: slug, period, facts, members, extra_outputs }) => {
         const program = programOr404(slug);
         if (isErr(program)) return program;
         try {
@@ -444,7 +436,6 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           try {
             return asToolError(err, program, period);
           } catch {
-            console.error("[finbot] compute failed:", err, "program:", slug, "facts:", facts);
             return engineFailure(err);
           }
         }
@@ -461,7 +452,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
         facts: FactsSchema.optional(),
         members: MembersSchema.optional(),
       }),
-      execute: timed("lookup_value", async ({ program: slug, output, period, facts, members }) => {
+      execute: timed(async ({ program: slug, output, period, facts, members }) => {
         const program = programOr404(slug);
         if (isErr(program)) return program;
         try {
@@ -526,7 +517,6 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           try {
             return asToolError(err, program, period);
           } catch {
-            console.error("[finbot] lookup_value failed:", err, "program:", slug, "output:", output);
             return engineFailure(err);
           }
         }
@@ -541,14 +531,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           .string()
           .describe("Legal id from a compute/lookup result or citation list. Strip any '#rule_name' suffix."),
       }),
-      execute: timed("fetch_citation", async ({ legal_id }) => {
-        try {
-          return await fetchCitation(legal_id);
-        } catch (err) {
-          console.error("[finbot] fetch_citation failed:", err);
-          throw err;
-        }
-      }),
+      execute: timed(({ legal_id }) => fetchCitation(legal_id)),
     }),
   };
 }
