@@ -202,6 +202,9 @@ export interface Given {
   facts: string;
 }
 
+/** The result of a first month whose amount is withheld. */
+export const FIRST_MONTH = "The first month";
+
 /** The line under an answer: one for each calculation whose facts differ. */
 export function givenLines(given: readonly Given[]): string {
   const byFacts = new Map<string, string[]>();

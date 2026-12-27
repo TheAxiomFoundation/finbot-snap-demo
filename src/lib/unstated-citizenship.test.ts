@@ -213,7 +213,7 @@ describe("text or a number in a true/false fact", () => {
     );
   });
 
-  it("keeps errors and their log line short for long values", async () => {
+  it("keeps errors short for long values, and the values out of the log", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const long = "x".repeat(100_000);
     for (const facts of [{ member_is_refugee: long }, { member_qualifying_quarters: long }] as Facts[]) {
@@ -222,11 +222,7 @@ describe("text or a number in a true/false fact", () => {
       expect(JSON.stringify(result)).toContain(Object.keys(facts)[0]);
       expect((result as { given: unknown[] }).given).toHaveLength(1);
     }
-    expect(warn).toHaveBeenCalledTimes(2);
-    for (const [line] of warn.mock.calls) expect(line.length).toBeLessThan(2_500);
-    await compute({ member_is_refugee: "x".repeat(80), member_is_asylee: "x".repeat(81) });
-    const shownArgs = warn.mock.calls[2][0].split(" result=")[0];
-    expect([shownArgs.includes("x".repeat(80)), shownArgs.includes("x".repeat(81))]).toEqual([true, false]);
+    expect(warn).not.toHaveBeenCalled();
     warn.mockRestore();
   });
 });

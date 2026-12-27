@@ -1,8 +1,11 @@
 import fc from "fast-check";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { STATUTORY_AMENDMENTS } from "./amendments";
 import { allCorpusPaths, getCatalog } from "./catalog";
-import { corpusPathToUrl } from "./legal-links";
+import { corpusPathToUrl, legalIdToUrl } from "./legal-links";
+
+const corpusPathOf = (url: string) => url.slice(corpusPathToUrl("").length);
 
 // Corpus documents as the live API served them on 2026-10-26, trimmed.
 const REGULATION_273_4 = {
@@ -47,6 +50,113 @@ afterEach(() => {
 const load = () => import("./citations");
 const EARLIER =
   "For periods that end before 2025-07-04, the law then in force was 7 CFR 273.4 as it stood before P.L. 119-21, §10108; this result does not establish which version of the text it returns.";
+
+describe("the address of a citation", () => {
+  it("is the catalog's own, or one above it, however the id is spelled, and no other is fetched", async () => {
+    const requested = stubCorpus({ "us/statute/7/2015": STATUTE_2015_F, "us/statute/7/2015/f": STATUTE_2015_F, "us/regulation/7/273/4": REGULATION_273_4 });
+    const { fetchCitation } = await load();
+    for (const [id, path] of [
+      ["us:statutes/7/2015/f?rent=2846", "us/statute/7/2015/f"], ["us:statute/7/2015/f", "us/statute/7/2015/f"], ["us:statutes/7/2015/F/", "us/statute/7/2015/f"],
+      ["us/statute/7/2015/f", "us/statute/7/2015/f"], ["us:statutes/7/2015", "us/statute/7/2015"], ["us:statute/7/2015", "us/statute/7/2015"],
+      ["us:regulations/7/273/4", "us/regulation/7/273/4"], ["us:regulations/7/273/./4", "us/regulation/7/273/4"],
+      ["us:regulations/7/273/5/../4", "us/regulation/7/273/4"], ["us:regulations//7/273/4", "us/regulation/7/273/4"],
+      ["us:regulations/../../../documents/us/regulation/7/273/4", "us/regulation/7/273/4"], ["us:regulation/7/273/4#snap_member_eligible", "us/regulation/7/273/4"],
+    ]) {
+      requested.length = 0;
+      expect(await fetchCitation(id), id).toMatchObject({ resolved: true, citation_path: path, url: corpusPathToUrl(path), body_excerpt: expect.any(String) });
+      expect(requested, id).toEqual([path]);
+    }
+    requested.length = 0;
+    for (const id of ["us:statutes/7/2015/f/rent/2846", "us:statutes/7/2015/f&rent=2846", "us:statutes/99/1", "us:statutes/7/2015/../rent/2846", "us:regulations/../../../../us/regulation/7/273/4", "rent $2846", "", "constructor", "us:statutes/7/2015/\ud800"]) {
+      expect(await fetchCitation(id), id).toMatchObject({ resolved: false, resolution: "not_fetched", body_excerpt: null });
+    }
+    expect(requested).toEqual([]);
+    const above = (path: string) => path.split("/").map((_, i, parts) => parts.slice(0, i + 1).join("/"));
+    const byStructure = (id: string) => corpusPathOf(legalIdToUrl(id));
+    const evidence = STATUTORY_AMENDMENTS.flatMap((amendment) => amendment.evidence.map((source) => source.citation_path));
+    const catalog = new Set([...Object.entries(allCorpusPaths()).flatMap(([id, declared]) => [...above(declared), ...above(byStructure(id))]), ...evidence.flatMap(above)]);
+    await fc.assert(fc.asyncProperty(fc.constantFrom("us:statutes/", "us:regulations/7/", ""), fc.string(), async (start, text) => {
+      requested.length = 0;
+      await fetchCitation(start + text);
+      expect(requested.filter((path) => !catalog.has(path))).toEqual([]);
+    }), { numRuns: 300, seed: 98 });
+  });
+
+  it("is fetched for every document that an amendment rests on", async () => {
+    const { fetchCitation } = await load();
+    const paths = [...new Set(STATUTORY_AMENDMENTS.flatMap((amendment) => amendment.evidence.map((source) => source.citation_path)))];
+    expect(paths.length).toBeGreaterThan(0);
+    for (const path of paths) {
+      const requested = stubCorpus({ [path]: STATUTE_2015_F });
+      const id = path.replace("/", ":");
+      expect(await fetchCitation(id), id).toMatchObject({ resolved: true, citation_path: path });
+      expect(requested, id).toEqual([path]);
+    }
+  });
+
+  it("comes from the id as it was written, with its query, and each spelling has its own place in the cache", async () => {
+    // The catalog gives this id another document than its own path does.
+    const [id, session] = ["us-ga:statutes/48/48-7-20", "us-ga/statute/session-laws/2026/hb463/document-1"];
+    expect(allCorpusPaths()[id]).toBe(session);
+    const requested = stubCorpus({ "us-ga/statute/48/48-7-20": { heading: "The Code section", body: "Its text" }, [session]: { heading: "The session law", body: "..." } });
+    const { fetchCitation } = await load();
+    expect(await fetchCitation(id)).toMatchObject({ heading: "The session law", body_excerpt: null, resolution: "rulespec_declared" });
+    expect(await fetchCitation(`${id}?text`)).toMatchObject({ heading: "The Code section", body_excerpt: "Its text", citation_path: "us-ga/statute/48/48-7-20" });
+    expect(await fetchCitation(id)).toMatchObject({ heading: "The session law" });
+    expect(requested).toEqual([session, "us-ga/statute/48/48-7-20"]);
+  });
+
+  it("says that there is no text only when our site says so, and otherwise that it can't be had now", async () => {
+    const answers: Record<string, () => Response> = {
+      none: () => new Response("{}", { status: 404 }), down: () => new Response("", { status: 503 }), busy: () => new Response("", { status: 429 }),
+      broken: () => new Response("<html>"), away: () => { throw new TypeError("fetch failed"); }, found: () => Response.json({ data: { heading: "Found", body: "Text" } }),
+    };
+    // 7 CFR 273.9 is asked for at its path in the catalog first, then at its own.
+    for (const [first, second, resolution] of [
+      ["none", "none", "not_found"], ["down", "down", "unavailable"], ["busy", "busy", "unavailable"], ["broken", "broken", "unavailable"], ["away", "away", "unavailable"],
+      ["down", "none", "unavailable"], ["none", "away", "unavailable"], ["down", "found", "structural_fallback"], ["found", "down", "rulespec_declared"],
+    ]) {
+      vi.resetModules();
+      const turns = [first, second];
+      vi.stubGlobal("fetch", vi.fn(async () => answers[turns.shift()!]()));
+      const { fetchCitation } = await load();
+      const found = resolution !== "not_found" && resolution !== "unavailable";
+      expect(await fetchCitation("us:regulations/7-cfr/273/9"), `${first}, ${second}`).toMatchObject({ resolution, resolved: found, body_excerpt: found ? "Text" : null });
+    }
+  });
+
+  it("is the same as before for every id in the catalog and those above them", async () => {
+    // Before, an id went to its declared path, then to its own, whatever they were.
+    // 7 USC 2015(f) goes first: 7 CFR 273.4 fetches it too, as the law that amended it, and it stays in the cache.
+    const ids = [...new Set(["us:statutes/7/2015/f", ...Object.keys(allCorpusPaths()).flatMap((id) => id.split("/").map((_, i, parts) => parts.slice(0, i + 1).join("/")))])];
+    expect(ids.length).toBeGreaterThan(6_000);
+    const requested = stubCorpus({});
+    const { fetchCitation } = await load();
+    const wrong: string[] = [];
+    for (const id of ids) {
+      requested.length = 0;
+      await fetchCitation(id);
+      const declared = allCorpusPaths()[id];
+      if (JSON.stringify(requested) !== JSON.stringify([...(declared ? [declared] : []), corpusPathOf(legalIdToUrl(id))])) wrong.push(id);
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  it("is fetched for every id in the catalog", async () => {
+    const requested = stubCorpus({});
+    const { fetchCitation } = await load();
+    const fetched = await Promise.all(Object.keys(allCorpusPaths()).map((id) => fetchCitation(id)));
+    expect(fetched.filter(({ resolution }) => resolution !== "not_found")).toEqual([]);
+    const seen = new Set(requested);
+    expect(Object.values(allCorpusPaths()).filter((path) => !seen.has(path))).toEqual([]);
+  });
+
+  it("has a path in the catalog for every id that a result can cite", () => {
+    const known = allCorpusPaths();
+    const cited = getCatalog().programs.flatMap((program) => program.outputs.flatMap((output) => (output.id ? [output.id.split("#")[0]] : [])));
+    expect(cited.filter((id) => !known[id])).toEqual([]);
+  });
+});
 
 describe("fetchCitation on an amended module", () => {
   it("returns the CFR text with the amended statute it applies, at the declared corpus paths", async () => {

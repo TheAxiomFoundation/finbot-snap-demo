@@ -1,0 +1,24 @@
+{
+  "us-ca-snap": {
+    "snap_initial_month_prorated_allotment": [
+      "snap_benefit",
+      "snap_initial_month_issued_allotment"
+    ],
+    "determined_prorated_allotment": [
+      "monthly_issuance_after_minimum_prorated_allotment_rule",
+      "prorated_allotment_rounded_down_to_whole_dollar"
+    ],
+    "full_month_benefits": [
+      "first_month_allotment_computed_by_reciprocal_table_or_formula"
+    ]
+  },
+  "us-ny-snap": {
+    "snap_initial_month_prorated_allotment": [
+      "snap_benefit",
+      "snap_initial_month_issued_allotment"
+    ],
+    "first_full_month_benefit_level": [
+      "initial_month_benefit_level"
+    ]
+  }
+}

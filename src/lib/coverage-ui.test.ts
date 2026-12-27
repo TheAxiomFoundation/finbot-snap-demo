@@ -64,6 +64,30 @@ describe("catalog coverage in tool cards", () => {
     for (const status of Object.values(statuses)) expect(html).toContain(status);
   });
 
+  it("says of a law without its text only what is known", () => {
+    const card = (resolution: string) => renderToStaticMarkup(ToolCallCard({
+      invocation: {
+        state: "result", toolCallId: "law", toolName: "fetch_citation", args: {},
+        result: { legal_id: "us:statutes/7/2011", url: "https://example.com/us/statute/7/2011", heading: null, body_excerpt: null, resolution },
+      },
+      programCoverage: statuses,
+    }));
+    expect(card("not_fetched")).toContain("No excerpt is available here.");
+    expect(card("not_fetched")).toContain('href="https://example.com/us/statute/7/2011"');
+    expect(card("not_fetched")).not.toContain("corpus");
+    expect(card("not_found")).toContain("The Axiom corpus has no text for this legal id yet.");
+    expect(card("unavailable")).toContain("The text isn’t available right now.");
+    expect(card("unavailable")).not.toContain("corpus");
+    // The line about the step says the same whatever came of it.
+    const { ActivityTrail } = loadComponent<{ ActivityTrail: (props: { invocations: ToolInvocation[] }) => React.ReactElement }>("ActivityTrail.tsx", { "react/jsx-runtime": jsxRuntime });
+    const step = { toolCallId: "law", toolName: "fetch_citation", args: { legal_id: "us:statutes/7/2011" } };
+    const line = (invocation: ToolInvocation) => renderToStaticMarkup(ActivityTrail({ invocations: [invocation] }));
+    expect(line({ ...step, state: "call" })).toContain("looking up us:statutes/7/2011");
+    for (const resolution of ["not_fetched", "unavailable", "not_found", "structural_fallback"]) {
+      expect(line({ ...step, state: "result", result: { resolution } }), resolution).toContain("looked up us:statutes/7/2011");
+    }
+  });
+
   it("shows the failed gate behind a $0 output", () => {
     const gate = {
       name: "eitc_allowed",
@@ -192,6 +216,26 @@ describe("catalog coverage in tool cards", () => {
   });
 });
 
+describe("the activity trail", () => {
+  const { ActivityTrail } = loadComponent<{ ActivityTrail: (props: { invocations: ToolInvocation[] }) => React.ReactElement }>("ActivityTrail.tsx", { "react/jsx-runtime": jsxRuntime });
+
+  it("says of a calculation whether it gave its headline, other results or none", () => {
+    const call = { toolCallId: "a", toolName: "compute", args: { program: "us-ct-tanf" } };
+    const trail = (invocation: ToolInvocation) => renderToStaticMarkup(ActivityTrail({ invocations: [invocation] }));
+    const result = (value: number | null, other: string | null = "holds") => ({ primary_output: "ct_tfa", outputs: [{ name: "ct_tfa", value }, { name: "ct_tfa_resources_eligible", value: other }] });
+    expect(trail({ ...call, state: "call" })).toContain("running us-ct-tanf in the rules engine");
+    expect(trail({ ...call, state: "result", result: result(0) })).toContain("computed us-ct-tanf in the rules engine");
+    const part = trail({ ...call, state: "result", result: result(null) });
+    expect(part).toContain("computed us-ct-tanf, amount not available");
+    expect(part).not.toContain("no result");
+    for (const without of [result(null, null), { error: "calculation failed", hint: "" }]) {
+      const text = trail({ ...call, state: "result", result: without });
+      expect(text).toContain("no result for us-ct-tanf");
+      expect(text).not.toContain("computed");
+    }
+  });
+});
+
 describe("compact session notice", () => {
   const { SessionNotice } = loadComponent<{ SessionNotice: (props: { modelLabel: string; coverage: ReturnType<typeof summarizeCoverage>; pinAsOf: string }) => React.ReactElement }>("SessionNotice.tsx", {
     "react/jsx-runtime": jsxRuntime,
@@ -214,7 +258,11 @@ describe("compact session notice", () => {
     expect(html).toContain("Google Analytics measures page views, scrolling");
     expect(html).toContain("chat errors masked");
     expect(html).toContain("console recording is disabled");
-    expect(html).toContain("may appear in server error logs");
+    // True only as long as chat-privacy.test.ts holds.
+    expect(html).toContain("the facts used in a calculation go to Axiom’s engine on Modal; if a calculation takes too long, an error there can name the program. Our own code on this website writes nothing about your question or the answer to the server log.");
+    // layout.tsx sends link.href with the outbound_click event.
+    expect(html).toContain("When you click a link to another website, Google Analytics gets the link’s full address, also if the assistant wrote the link.");
+    expect(html).toContain("If you open a link that already contains a question, its address can appear in our hosting company’s logs.");
     expect(html).toContain(PIN_AS_OF_LINE);
   });
 });
