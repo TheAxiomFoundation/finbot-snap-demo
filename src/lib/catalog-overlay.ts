@@ -123,14 +123,17 @@ export const CATALOG_OVERLAY: Record<string, ProgramOverlay> = {
   },
   "us-il-scretd": {
     // 320 ILCS 30/2(a) sets a maximum household income for a "Qualified
-    // Taxpayer", and 30/3 lets "a taxpayer" apply. The amount doesn't read the
-    // income test, and describe_program doesn't offer household_income.
+    // Taxpayer", and 30/3 lets "a taxpayer" apply. The rule for
+    // qualified_taxpayer tests the income; il_scretd_deferral_amount doesn't
+    // read that rule.
     //
     // 320 ILCS 30/3: the collector "may use" eligibility for the assessment
-    // freeze as qualification for the age by June 1. The program always does.
+    // freeze as qualification for items (a), 65 by June 1, and (c), three
+    // years of owning and living in qualifying property in Illinois. The
+    // deferral amount takes it for both.
     notes: [
-      "Axiom doesn't ask for your household income here, and Illinois sets a limit for it. Your county collector can tell you whether it applies to you.",
-      "If you'll turn 65 after June 1, ask your county collector whether your senior assessment freeze can stand in for your age. Axiom counts it as if it can.",
+      "Axiom gives the deferral amount without applying Illinois's household income limit. Ask your county collector whether your income is within it.",
+      "If you're eligible for the senior assessment freeze, Axiom takes that as proof that you'll be 65 by June 1 and that you've owned and lived in an Illinois home for three years. Ask your county collector whether they accept it.",
     ],
   },
   "us-fiit": {

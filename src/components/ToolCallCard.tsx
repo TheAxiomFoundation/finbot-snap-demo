@@ -27,10 +27,17 @@ function argSummary(inv: ToolInvocation): string | null {
   return parts.length ? parts.join(" · ") : null;
 }
 
+/** Whether the card shows an error in place of a result. It then shows none of
+ *  the notes that came with it. */
+export function showsError(invocation: ToolInvocation): boolean {
+  const result = "result" in invocation ? invocation.result : undefined;
+  return invocation.state === "result" && !!result && typeof result === "object" && "error" in result;
+}
+
 export function ToolCallCard({ invocation, programCoverage = {}, hiddenNotes = [] }: Props) {
   const status = invocation.state;
   const result = "result" in invocation ? invocation.result : undefined;
-  const hasError = status === "result" && result && typeof result === "object" && "error" in result;
+  const hasError = showsError(invocation);
   const summary = argSummary(invocation);
   const slug = invocation.args?.program ?? result?.program ?? result?.slug;
   const coverageStatus = typeof slug === "string" ? programCoverage[slug] : undefined;
