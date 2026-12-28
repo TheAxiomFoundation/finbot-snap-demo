@@ -140,6 +140,15 @@ describe("catalog coverage in tool cards", () => {
     expect(html).toContain("Earned income assumption 2");
   });
 
+  it("names both limits of the Illinois deferral amount, each in a note of its own", () => {
+    const [income, freeze, ...others] = programDisclosures(getProgram("us-il-scretd")!);
+    expect(income).toContain("gives the deferral amount without applying Illinois's household income limit");
+    expect(freeze).toContain("When calculating the deferral amount, Axiom takes eligibility for the senior assessment freeze as proof");
+    expect(freeze).toContain("you'll be 65 by June 1");
+    expect(freeze).toContain("you've owned and lived in an Illinois home for three years");
+    expect(others).toEqual([]);
+  });
+
   it.each([["us-oasdi-wage-tax", "1989"], ["us-il-scretd", "2011"]])("shows the notes of %s on the first result after a call that failed (%s)", (slug, year) => {
     const notes = programDisclosures(getProgram(slug)!);
     expect(notes).toHaveLength(2);
