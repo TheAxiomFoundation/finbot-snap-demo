@@ -28,9 +28,8 @@
 import type { StreamTextTransform, TextStreamPart, ToolSet } from "ai";
 
 import { getProgram } from "./catalog";
-import { FIRST_MONTH_OFFICE, FIRST_MONTH_REASON, FULL_MONTH_ONLY, statesTaxableIncome, TAXABLE_INCOME_MISSING } from "./missing-number";
+import { FIRST_MONTH_OFFICE, FIRST_MONTH_REASON, FULL_MONTH_ONLY, restsOnTaxableIncome, TAXABLE_INCOME_MISSING } from "./missing-number";
 import { isPaused, isSnapSlug, PAUSED_PROGRAMS, pausedReply, pausedSnapOf, pausedStatesIn } from "./paused-programs";
-import type { Facts } from "./request-builder";
 import { THE_BENEFIT } from "./snap-cases";
 import { givenLines, type Given } from "./snap-given";
 import { isOtherResult } from "./snap-member-facts";
@@ -301,11 +300,12 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
       else if (kind === MEMBER_REFUSAL) barred.add(String(error));
       if (SNAP_REFUSALS.has(String(kind))) refusals.set(String(program), String(error));
       // An income tax waits for the taxable income, beside another result of the
-      // same call too. Once a call of the answer states it, there's nothing to ask.
+      // same call too. Once a call of the answer gave a result that rests on it,
+      // there's nothing to ask.
       const question = kind === TAXABLE_INCOME_MISSING ? error : fields(not_calculated).question;
       const tax = String(fields(outcome.args).program);
       if (question) refusals.set(tax, String(question));
-      else if (statesTaxableIncome(tax, fields(fields(fields(outcome.result).applied).facts_applied) as Facts)) calculated.add(tax);
+      else if ([{ name }, ...list(outputs)].some((one) => restsOnTaxableIncome(tax, String(one.name)))) calculated.add(tax);
       // The tools wait for this question, so it's shown after a result too.
       if (kind === "household_facts_missing") calculated.delete(String(program));
       const slug = snapResultFor(outcome);

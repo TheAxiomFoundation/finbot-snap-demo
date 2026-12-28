@@ -70,16 +70,16 @@ function firstMonthGap(slug: string, facts: Facts, { outputs, provenance }: Shap
   };
 }
 
-/** Whether these are the facts of an income tax with a taxable income. */
-export const statesTaxableIncome = (slug: string, facts: Facts) =>
-  TAXABLE_INCOME[slug] !== undefined && amount(facts[TAXABLE_INCOME[slug].input]) !== null;
+/** Whether a result rests on the taxable income of an income tax. */
+export const restsOnTaxableIncome = (slug: string, name: string) =>
+  TAXABLE_INCOME[slug] !== undefined && OUTPUTS[slug][TAXABLE_INCOME[slug].input].includes(name);
 
 /** An income tax, and what else rests on a taxable income that nobody stated. */
 function taxableIncomeGap(slug: string, facts: Facts, { outputs, period }: ShapedResult): Gap | null {
-  if (!TAXABLE_INCOME[slug] || statesTaxableIncome(slug, facts)) return null;
-  const { input, name } = TAXABLE_INCOME[slug];
-  const names = outputs.map((o) => o.name).filter((one) => OUTPUTS[slug][input].includes(one) && !withheldFor(slug, one));
+  const names = outputs.map((o) => o.name).filter((one) => restsOnTaxableIncome(slug, one) && !withheldFor(slug, one));
   if (names.length === 0) return null;
+  const { input, name } = TAXABLE_INCOME[slug];
+  if (amount(facts[input]) !== null) return null;
   return {
     outputs: names,
     inputs: [input],
