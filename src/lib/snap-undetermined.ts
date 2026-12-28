@@ -34,11 +34,21 @@ const tooIll = (facts: Facts) =>
 /** Hours of work a week, as the general rule and the students' rule name them. */
 const WORK_HOURS = ["member_weekly_work_hours", "student_paid_employment_hours_per_week", "student_self_employment_hours_per_week"];
 const ABAWD_HOURS = ["member_abawd_weekly_work_hours", "member_abawd_monthly_work_hours"];
+/** Earnings of 30 times the federal minimum wage a week, $217.50, exempt somebody from the time limit
+ *  (7 U.S.C. 2015(d)(2)(E), (o)(3)(D)). The rules read that from the weekly wages only. $943 a month is
+ *  enough in both ways of counting: $217.50 x 4.3 is $935.25, and x 52 / 12 it's $942.50. A weekly wage
+ *  or no hours of work stated beside it leave it unclear. */
+const EXEMPT_MONTHLY_EARNINGS = 943;
+const earnsEnough = (facts: Facts, household: Facts) => {
+  const hours = [...WORK_HOURS, ...ABAWD_HOURS].map((name) => facts[name]).filter(isNumber);
+  return ["snap_gross_monthly_earned_income", "snap_countable_earned_income"].some((name) => isNumber(household[name]) && Number(household[name]) >= EXEMPT_MONTHLY_EARNINGS) &&
+    !isNumber(facts.member_weekly_wages) && !(hours.length > 0 && hours.every((value) => Number(value) === 0));
+};
 
 /** What a person's facts can say, and the facts that the rules would need beside
  *  them. If those change the answer, the answer is open. `work` marks the cases
  *  on the work rule. */
-const OPEN_CASES: ReadonlyArray<{ about: string; work?: true; when: (facts: Facts) => boolean; add: Facts }> = [
+const OPEN_CASES: ReadonlyArray<{ about: string; work?: true; when: (facts: Facts, household: Facts) => boolean; add: Facts }> = [
   {
     // No five-year wait, also after the green card (8 U.S.C. 1612(a)(2)(A), 1613(b)(1);
     // 7 CFR 273.4(a)(6)(ii)(B)-(D) and (iv)). The rules ask for it in two facts of their own.
@@ -70,7 +80,7 @@ const OPEN_CASES: ReadonlyArray<{ about: string; work?: true; when: (facts: Fact
     // Three months are the limit (7 CFR 273.24(b)). The rules refuse only more than three.
     about: "the three months that adults without enough work can get",
     work: true,
-    when: (facts) => monthsUsed(facts) >= 3 && Number(facts[MONTHS_USED] ?? 0) <= 3,
+    when: (facts, household) => monthsUsed(facts) >= 3 && Number(facts[MONTHS_USED] ?? 0) <= 3 && !earnsEnough(facts, household),
     add: { [MONTHS_USED]: 4 },
   },
 ];
@@ -111,7 +121,7 @@ async function openPerson(options: BuildOptions): Promise<UndeterminedSnap | nul
   // settle a case on work: the rules' answer stays. It settles no question on immigration.
   const hidden = new Set((program.inputs[program.member_entity ?? ""] ?? []).filter((slot) => slot.aux).map((slot) => slot.name));
   const settled = Object.keys(person).some((name) => person[name] !== false && hidden.has(name));
-  const cases = OPEN_CASES.filter(({ when, work }) => when(person) && !(work && settled));
+  const cases = OPEN_CASES.filter(({ when, work }) => when(person, facts ?? {}) && !(work && settled));
   if (cases.length === 0) return null;
   const added = Object.assign({}, ...cases.map(({ add }) => add)) as Facts;
   const turned = { ...options, members: [{ ...members?.[0], facts: { ...members?.[0]?.facts, ...added } }] };

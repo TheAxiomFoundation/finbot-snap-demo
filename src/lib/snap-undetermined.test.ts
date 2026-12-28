@@ -141,15 +141,16 @@ describe("Colorado SNAP without a $0 or \"not eligible\"", () => {
     }
     turnedBy({ member_is_under_age_eighteen: true }, "holds");
     expect((await compute("us-ca-snap", {}, [{ member_age: 10, ...IMMIGRANT, member_is_refugee: true }])).error).toBe("Axiom can't tell yet whether this person can get SNAP: its rules for this case aren't complete. Your State's SNAP office can tell you.");
-    const engineCalls = async (person: Facts) => {
+    const engineCalls = async (person: Facts, facts: Facts = {}) => {
       vi.mocked(runCompiled).mockReset();
       vi.mocked(runCompiled).mockImplementation(mockRun());
-      expect(await compute("us-ca-snap", {}, [person])).toMatchObject({ primary_output: "snap_benefit" });
+      expect(await compute("us-ca-snap", facts, [person])).toMatchObject({ primary_output: "snap_benefit" });
       return vi.mocked(runCompiled).mock.calls.length;
     };
     const before = await engineCalls({ member_age: 40 });
     const settled: Facts[] = [{ member_age: 40, [MONTHS]: 2 }, { member_age: 40, ...IMMIGRANT }, ...NO_WAIT.map((status) => ({ member_age: 40, member_is_us_citizen: false, [status]: true }))];
     for (const person of settled) expect(await engineCalls(person), JSON.stringify(person)).toBe(before);
+    expect(await engineCalls({ member_age: 40, [MONTHS]: 3 }, { snap_gross_monthly_earned_income: 943 })).toBe(before);
   }, 60_000);
 
   it("gives no answer where a person's case is open and the comparison fails", async () => {
@@ -209,6 +210,32 @@ describe.skipIf(!engineAvailable())("on the real engine", () => {
         // The green card is settled, and the months decide alone: used up either way.
         [{ member_age: 30, ...IMMIGRANT, member_is_refugee: true, [MONTHS]: 5 }, 0],
       ] as Array<[Facts, number]>) expect(await answer(slug, person), `${slug} ${JSON.stringify(person)}`).toBe(benefit);
+    }
+  }, 120_000);
+
+  it("keeps the amount with three months used and stated earnings of $943 or more a month, and only then", async () => {
+    for (const slug of ["us-ca-snap", "us-ny-snap", COLORADO]) {
+      const earned = slug === COLORADO ? EARNED : "snap_gross_monthly_earned_income";
+      const other = slug === COLORADO ? "other_gain_or_benefit_payments" : "snap_total_monthly_unearned_income";
+      const answer = async (facts: Facts, person: Facts) => {
+        const result = await compute(slug, facts, [{ member_age: 40, ...person }]);
+        return result.kind ?? numericOutput(result as unknown as ShapedResult, "snap_benefit");
+      };
+      for (const [facts, person, kept] of [
+        [{ [earned]: 943 }, {}, true], [{ [earned]: 1200 }, { [HOURS[0]]: 12 }, true], [{ [earned]: 1200 }, { member_weekly_wages: "" }, true], [{ [earned]: 1200 }, { member_weekly_wages: 277 }, true],
+        [{ [earned]: 942 }, {}, false], [{ [earned]: "" }, {}, false], [{ [other]: 1200 }, {}, false], [{ [earned]: 500, [other]: 1000 }, {}, false],
+        // A weekly wage goes first, and no hours of work leave it unclear whether the job goes on.
+        [{ [earned]: 1200 }, { member_weekly_wages: 200 }, false], [{ [earned]: 1200 }, { [HOURS[0]]: 0 }, false],
+      ] as Array<[Facts, Facts, boolean]>) {
+        const now = await answer(facts, { ...person, [MONTHS]: 3 });
+        if (!kept) expect(now, `${slug} ${JSON.stringify([facts, person])}`).toBe("snap_not_determined");
+        else {
+          expect(now, `${slug} ${JSON.stringify([facts, person])}`).toBeGreaterThan(0);
+          expect(now, `${slug} ${JSON.stringify([facts, person])}`).toBe(await answer(facts, { ...person, [MONTHS]: 2 }));
+        }
+      }
+      expect(await answer({ [earned]: 1200 }, { [MONTHS]: 5 }), slug).toBe(0);
+      expect(await answer({ [earned]: 1200 }, { ...IMMIGRANT, member_is_refugee: true, [MONTHS]: 3 }), slug).toBe("snap_not_determined");
     }
   }, 120_000);
 
