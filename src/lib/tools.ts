@@ -34,7 +34,6 @@ import {
   lookupAmendment,
   memberCountSlotNames,
   nearestNames,
-  PAYS_FOR_CARE,
   resolveOutput,
   type BuildOptions,
   type RuleProvenance,
@@ -44,7 +43,7 @@ import { FIRST_MONTH, resultOf, takenAsGiven, type Given } from "./snap-given";
 import { linesFor, sentencesUnder, withLines, type Line } from "./snap-cases";
 import { ageContradiction, careContradiction, questionBefore, SNAP_TABLE_VALUES, type ChatTurn, type HouseholdQuestion } from "./snap-household";
 import { isNamed, isOtherResult, misnamedFacts, states, underReadNames, type Misnamed } from "./snap-member-facts";
-import { householdSize, leftOpen, memberRefusal, memberRules, withStudentFacts, type MemberRefusal } from "./snap-members";
+import { besideNothing, householdSize, leftOpen, memberRefusal, memberRules, withStudentFacts, type MemberRefusal } from "./snap-members";
 import { undeterminedSnap } from "./snap-undetermined";
 import { shownProgram, withheldFor, withheldReply, withoutWithheld } from "./withheld-results";
 
@@ -88,6 +87,12 @@ function pausedProgram(slug: string): PausedProgram {
     hint: "Reply with the sentences in `error`, word for word. Give no amount, limit or eligibility opinion for this program from memory, the federal rules, a legal text or another State's program, and don't try another tool to get one.",
   };
 }
+
+/** What stands in place of an amount of SNAP above $0 beside the $0 of somebody who may not get it. */
+const beforeDecided = (name: string) => ({
+  error: `The SNAP benefit is $0 here. \`${name}\` is worked out before the rules decide who gets SNAP, so it isn't given.`,
+  hint: "Give no amount for it, and don't look for one under another name. The $0 stands.",
+});
 
 /** The paused SNAP program that a value of this program belongs to, or null. */
 function pausedSnapNamed(program: CatalogProgram, output?: string): string | null {
@@ -385,27 +390,28 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
       hint: `Nothing was calculated. An earlier call holds a value for ${[...new Set(names)].map((name) => `\`${name}\``).join(" and ")}: send it under that name unchanged, for the same person, and call again. Otherwise reply with the sentences in \`error\`, word for word, and give no amount.`,
     };
   };
-  /** Programs for which a call of this answer said "no" to paying for care: one
-   *  that leaves that out later still says so. */
-  const paysForNoCare = new Set<string>();
+  /** The question who pays for the care, once this answer has brought it up. No
+   *  later call of the answer takes it back: the visitor answers it. */
+  let whoPays: HouseholdQuestion | null = null;
   /** What is asked for before anything is calculated, or null. */
   const askedFirst = async (options: BuildOptions, { tableValue = false, other = false } = {}) => {
-    const { program, facts } = options;
-    if (chat && program.slug === "us-ny-snap" && facts?.[PAYS_FOR_CARE] === false) paysForNoCare.add(program.slug);
+    const { program } = options;
+    if (whoPays?.program === program.slug && !tableValue) return whoPays;
     const renamed = tableValue || other ? null : await otherName(options);
     if (renamed) return renamed;
-    const saidNo = facts?.[PAYS_FOR_CARE] === undefined && paysForNoCare.has(program.slug);
-    return beforeSnap(saidNo ? { ...options, facts: { ...facts, [PAYS_FOR_CARE]: false } } : options, tableValue, chat);
+    const question = beforeSnap(options, tableValue, chat);
+    if (chat && question?.kind === "care_costs_contradict_answer") whoPays = question;
+    return question;
   };
   /** What a SNAP result took as given, for the line under the answer. */
   const given = (options: BuildOptions, name: string, value: unknown, firstMonth = false, lines: readonly Line[] = []): { taken_as_given?: Given } => {
     if (options.program.program_id !== "snap") return {};
-    const { sentences, not_asked } = withLines(lines, name, value);
+    const { sentences, not_asked, student } = withLines(lines, name, value);
     const printed_notes = firstMonth ? [] : sentencesUnder(options, name, value);
     return {
       taken_as_given: {
         result: firstMonth ? FIRST_MONTH : resultOf(name, value), facts: takenAsGiven(options),
-        ...(not_asked && { not_asked }), ...(sentences.length > 0 && { sentences }), ...(printed_notes.length > 0 && { printed_notes }),
+        ...(not_asked && { not_asked }), ...(student && { student }), ...(sentences.length > 0 && { sentences }), ...(printed_notes.length > 0 && { printed_notes }),
       },
     };
   };
@@ -549,7 +555,10 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           const undetermined = await open;
           if (undetermined) return undetermined;
           const lines = await linesFor(options);
-          const { provenance, stamps, ...rest } = withoutWithheld(program, full);
+          const { provenance, stamps, ...shaped } = withoutWithheld(program, full);
+          const above = (one: { name: string; value: unknown }) => besideNothing(options, one.name, one.value);
+          const rest = { ...shaped, outputs: shaped.outputs.filter((one) => !above(one)) };
+          for (const { name } of shaped.outputs.filter(above)) extraErrors.push({ name, ...beforeDecided(name) });
           const income = questionInstead(program.slug, rest);
           if (income) return extraErrors.length === 0 ? income : { ...income, extra_outputs_errors: extraErrors };
           const headline = rest.outputs.find((o) => o.name === program.primary_output);
@@ -617,6 +626,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
             provenance: shaped.provenance,
           });
           const value = shaped.outputs.find((o) => o.name === meta.name);
+          if (besideNothing(options, meta.name, value?.value)) return beforeDecided(meta.name);
           // A failed judgment names only what its inputs don't meet, as in
           // compute; one that holds lists the rule's whole requirement.
           const requires = value?.value === "not_holds" ? value.requires : meta.requires;

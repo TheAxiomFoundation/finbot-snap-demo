@@ -234,7 +234,7 @@ describe.skipIf(!hasEngine)("SNAP for the first month, on the compiled rules", (
     }
   }, 60_000);
 
-  it("California: still warns that an input on the first month reaches no result, whatever is asked for", async () => {
+  it("California: beside an input on the first month that reaches no result there is a warning on it, or no SNAP result", async () => {
     const slug = "us-ca-snap";
     for (const unread of UNREAD) {
       const facts = { ...answers(slug).facts, ...FLAG, ...unread };

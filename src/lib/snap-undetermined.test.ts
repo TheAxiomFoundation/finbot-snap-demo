@@ -57,6 +57,10 @@ const OPEN: Array<[Facts, string, Facts, "holds" | "not_holds"]> = [
   [{ member_age: 10, ...IMMIGRANT }, "children with a green card", { member_is_under_age_eighteen: true }, "holds"],
   [{ member_age: 14, ...IMMIGRANT, member_is_under_age_eighteen: false }, "children with a green card", { member_is_under_age_eighteen: true }, "holds"],
   ...[UNFIT, "member_receives_blindness_or_disability_benefits", FLAG].map((ill): (typeof OPEN)[number] => [{ member_age: 40, [ill]: true, [MONTHS]: 5 }, "people who are disabled or too ill to work", { [CERTIFIED]: true }, "holds"]),
+  // From 60 to 64 the time limit still applies, and the flag may mean the age or a disability.
+  ...[60, 64].map((member_age): (typeof OPEN)[number] => [{ member_age, [FLAG]: true, [MONTHS]: 5 }, "people who are disabled or too ill to work", { [CERTIFIED]: true }, "holds"]),
+  // One no leaves the others open.
+  ...[UNFIT, CERTIFIED].map((no): (typeof OPEN)[number] => [{ member_age: 62, [FLAG]: true, [MONTHS]: 5, [no]: false }, "people who are disabled or too ill to work", { [CERTIFIED]: true }, "holds"]),
   ...HOURS.map((hours): (typeof OPEN)[number] => [{ member_age: 40, [hours]: 25, [MONTHS]: 5 }, "adults who work 20 hours a week", { member_abawd_weekly_work_hours: 20 }, "holds"]),
   [{ member_age: 40, [HOURS[0]]: 24, member_abawd_monthly_work_hours: "", [MONTHS]: 5 }, "adults who work 20 hours a week", { member_abawd_weekly_work_hours: 20 }, "holds"],
   [{ member_age: 40, [HOURS[0]]: 24, member_abawd_weekly_work_hours: true, [MONTHS]: 5 }, "adults who work 20 hours a week", { member_abawd_weekly_work_hours: 20 }, "holds"],
@@ -204,6 +208,9 @@ describe.skipIf(!engineAvailable())("on the real engine", () => {
       const months = { member_age: 40, [MONTHS]: 3 };
       for (const [person, benefit] of [
         [{ member_age: 40, [MONTHS]: 2 }, 298], [{ ...months, member_is_pregnant: true }, 298], [{ ...months, member_abawd_weekly_work_hours: 20, member_abawd_monthly_work_hours: 80 }, 298], [{ ...months, [UNFIT]: true }, 298], [{ ...months, [FLAG]: true }, 298], [{ ...months, [HOURS[0]]: 25 }, 298], [{ ...months, [HOURS[1]]: 20 }, 298], [{ ...months, [HOURS[0]]: 24, member_abawd_monthly_work_hours: "" }, 298], [{ ...months, [HOURS[0]]: 24, member_abawd_weekly_work_hours: false }, 298],
+        // Nobody who is 62 and says no to every illness is held back by "60 or over or disabled".
+        [{ member_age: 62, [FLAG]: true, [MONTHS]: 4, [UNFIT]: false, [CERTIFIED]: false, member_receives_blindness_or_disability_benefits: false }, 0],
+        [{ member_age: 62, [FLAG]: true, [MONTHS]: 2 }, 298], [{ member_age: 65, [FLAG]: true, [MONTHS]: 5 }, 298],
         [{ [MONTHS]: 3 }, 298], [{ student_age: 40, [MONTHS]: 3 }, 298], [{ member_age: 40, [HOURS[0]]: 24, member_abawd_weekly_work_hours: 0, [MONTHS]: 5 }, 0], [{ [MONTHS]: 3, [FLAG]: true }, 298], [{ [MONTHS]: 3, member_is_pregnant: true }, 298], [{ member_age: 40, [HOURS[0]]: 19, [MONTHS]: 5 }, 0], [{ member_age: 40, [UNFIT]: true, [CERTIFIED]: true, [MONTHS]: 5 }, 298],
         [{ member_age: 40, [MONTHS]: 5 }, 0], [{ member_age: 30, ...IMMIGRANT }, 0],
         ...NO_WAIT.flatMap((status) => [[{ member_age: 30, member_is_us_citizen: false, [status]: true }, 0], [{ member_age: 30, ...IMMIGRANT, [status]: true, qualified_alien_five_year_status_period_met: true }, 298]]),
@@ -237,6 +244,30 @@ describe.skipIf(!engineAvailable())("on the real engine", () => {
       }
       expect(await answer({ [earned]: 1200 }, { [MONTHS]: 5 }), slug).toBe(0);
       expect(await answer({ [earned]: 1200 }, { ...IMMIGRANT, member_is_refugee: true, [MONTHS]: 3 }), slug).toBe("snap_not_determined");
+      // Without earnings too: three months are the limit, and still leave the green card open.
+      expect(await answer({}, { ...IMMIGRANT, member_is_refugee: true, [MONTHS]: 3 }), slug).toBe("snap_not_determined");
+      // Colorado's higher limit stays open for somebody whose green card is.
+      if (slug === COLORADO) for (const [savings, months] of [[5000, 0], [5000, 3]]) expect(await answer({ liquid_resource_current_redemption_rate: savings }, { ...IMMIGRANT, member_is_refugee: true, [MONTHS]: months }), `${savings} ${months}`).toBe("snap_not_determined");
+      // And with the green card settled, the months are still open.
+      expect(await answer({}, { ...IMMIGRANT, member_is_refugee: true, qualified_alien_five_year_status_period_met: true, [MONTHS]: 3 }), slug).toBe("snap_not_determined");
+    }
+  }, 120_000);
+
+  it("reads a student's paid hours and those in a business of one's own by themselves", async () => {
+    const [ALL, PAID, OWN] = HOURS;
+    const WEEKLY = "student_self_employment_weekly_earnings";
+    for (const slug of ["us-ca-snap", "us-ny-snap", COLORADO]) {
+      const earned = { [slug === COLORADO ? EARNED : "snap_gross_monthly_earned_income"]: 900 };
+      const answer = async (hours: Facts, facts: Facts = earned) => {
+        const result = await compute(slug, facts, [{ member_age: 20, enrolled_in_college_or_university_degree_program: true, enrolled_at_least_half_time: true, ...hours }]);
+        return result.kind ?? (numericOutput(result as unknown as ShapedResult, "snap_benefit") > 0 ? "amount" : 0);
+      };
+      for (const [hours, expected] of [
+        [{}, "snap_not_determined"], [{ [ALL]: 20 }, "snap_not_determined"], [{ [ALL]: 19 }, 0],
+        [{ [ALL]: 20, [OWN]: 0 }, "snap_not_determined"], [{ [OWN]: 0 }, "snap_not_determined"], [{ [ALL]: 25, [OWN]: 10 }, "snap_not_determined"], [{ [ALL]: 25, [PAID]: 0 }, "snap_not_determined"], [{ [PAID]: 0 }, "snap_not_determined"],
+        [{ [PAID]: 10 }, 0], [{ [OWN]: 10 }, 0], [{ [PAID]: 0, [OWN]: 0 }, 0], [{ [ALL]: 25, [PAID]: 10, [OWN]: 10 }, 0], [{ [PAID]: 20, [OWN]: 0 }, "amount"], [{ [ALL]: 25, [OWN]: 25, [WEEKLY]: 300 }, "amount"],
+      ] as Array<[Facts, string | number]>) expect(await answer(hours), `${slug} ${JSON.stringify(hours)}`).toBe(expected);
+      expect(await answer({ [OWN]: 0 }, {}), slug).toBe(0);
     }
   }, 120_000);
 

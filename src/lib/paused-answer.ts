@@ -265,6 +265,8 @@ const SNAP_REFUSALS = new Set([
   "household_facts_missing", "age_contradicts_answer", "care_costs_contradict_answer", "student_facts_missing", "members_missing", "snap_not_determined",
 ]);
 const MEMBER_REFUSAL = "member_cannot_get_snap";
+/** New York's question on care costs: no amount of that program stands beside it in its answer. */
+const WHO_PAYS = "care_costs_contradict_answer";
 
 /** For streamText's experimental_transform. In a chat that speaks of SNAP the
  *  text of a step is held until the step is complete, as long as the tools may
@@ -278,11 +280,13 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
      *  SNAP. */
     const refusals = new Map<string, string>();
     const barred = new Set<string>();
+    /** Programs whose question on care costs stands for the rest of the answer. */
+    const asked = new Set<string>();
     /** Refusals that a later call of the answer can correct, until it gives a result. */
     const uncorrected = new Map<string, string>();
     /** Programs with a SNAP result in this chat, and in this answer. */
     const calculated = new Set(history.flatMap((outcome) => snapResultFor(outcome) ?? []));
-    const given: Given[] = [];
+    const given: Array<Given & { program: string }> = [];
     const refused = new Set<string>();
     /** On SNAP's first month: a tool withheld it in this answer, a result for it
      *  was calculated, and so was one for a full month. */
@@ -307,11 +311,16 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
       if (question) refusals.set(tax, String(question));
       else if ([{ name }, ...list(outputs)].some((one) => restsOnTaxableIncome(tax, String(one.name)))) calculated.add(tax);
       // The tools wait for this question, so it's shown after a result too.
-      if (kind === "household_facts_missing") calculated.delete(String(program));
+      if (kind === "household_facts_missing" || kind === WHO_PAYS) calculated.delete(String(program));
+      if (kind === WHO_PAYS) {
+        asked.add(String(program));
+        given.splice(0, given.length, ...given.filter((one) => one.program !== program));
+      }
       const slug = snapResultFor(outcome);
+      if (slug && asked.has(slug)) return;
       if (slug) calculated.add(slug);
       if (slug && !(typeof name === "string" && isOtherResult(getProgram(slug)!, name))) uncorrected.delete(slug);
-      if (taken_as_given) given.push(taken_as_given as Given);
+      if (taken_as_given) given.push({ ...(taken_as_given as Given), program: slug ?? "" });
       const { facts_applied } = fields(fields(outcome.result).applied);
       if (facts_applied && calculatedFor(outcome)?.slug === "us-ca-snap") {
         if (name === undefined || THE_BENEFIT.test(String(name))) benefit = true;
@@ -345,7 +354,8 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
       }
       // The question is the whole reply, unless the answer calculated something.
       // Only the reply on cash assistance stays beside it, also without a tool call.
-      if (replies.length > paused.size && !outcomes.some((one) => calculatedFor(one) || list(fields(one.result).other_results).length > 0)) {
+      const stands = (one: ToolOutcome) => (calculatedFor(one) !== null && !asked.has(snapResultFor(one) ?? "")) || list(fields(one.result).other_results).length > 0;
+      if (replies.length > paused.size && !outcomes.some(stands)) {
         const written = Object.keys(PAUSED_PROGRAMS).filter((slug) => !isSnapSlug(slug)).map(pausedReply).filter((reply) => text.includes(reply) && !sent.includes(reply));
         text = written.join("\n\n");
       }
@@ -377,7 +387,7 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
       transform(part, controller) {
         if (part.type === "text-delta") {
           wrote ||= part.textDelta.trim() !== "";
-          if ((aboutSnap && given.length === 0) || paused.size > 0 || refusals.size > 0 || barred.size > 0 || withheld().length > 0) held += part.textDelta;
+          if ((aboutSnap && given.length === 0) || paused.size > 0 || refusals.size > 0 || barred.size > 0 || uncorrected.size > 0 || withheld().length > 0) held += part.textDelta;
           else {
             sent += part.textDelta;
             controller.enqueue(part);
