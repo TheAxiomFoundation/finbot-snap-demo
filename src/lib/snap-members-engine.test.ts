@@ -602,6 +602,11 @@ describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real en
     const inChat = createTools(undefined, turns);
     for (const own of [{ ...student, student_age: 20 }, student] as Facts[]) expect(await inChat.compute.execute!(two(own), context), JSON.stringify(own)).toMatchObject(refusal(slug, "cannot_tell"));
     expect(benefitOf(await createTools(undefined, turns).compute.execute!(two(student), context))).toBe(546);
+    // Where one member can't get SNAP, an exemption added in the same answer changes nothing. With the visitor's next message it does.
+    const [young, exempt] = [{ ...student, member_age: 20 }, { ...student, member_age: 20, student_paid_employment_hours_per_week: 20 }];
+    const answer = createTools(undefined, turns);
+    for (const own of [young, exempt] as Facts[]) expect(await answer.compute.execute!(two(own), context), JSON.stringify(own)).toMatchObject(refusal(slug, "member"));
+    expect(benefitOf(await createTools(undefined, turns).compute.execute!(two(exempt), context))).toBe(546);
   });
 
   it.each(slugs)("%s: a number said under two names gives the amount if both are the same", async (slug) => {
