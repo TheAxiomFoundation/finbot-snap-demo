@@ -43,7 +43,7 @@ import { FIRST_MONTH, resultOf, takenAsGiven, type Given } from "./snap-given";
 import { linesFor, sentencesUnder, withLines, type Line } from "./snap-cases";
 import { ageContradiction, careContradiction, questionBefore, SNAP_TABLE_VALUES, type ChatTurn, type HouseholdQuestion } from "./snap-household";
 import { isNamed, isOtherResult, misnamedFacts, states, underReadNames, type Misnamed } from "./snap-member-facts";
-import { besideNothing, householdSize, leftOpen, memberRefusal, memberRules, saysAll, withStudentFacts, type MemberRefusal } from "./snap-members";
+import { besideNothing, CANNOT_TELL, householdSize, leftOpen, memberRefusal, memberRules, saysAll, withStudentFacts, type MemberRefusal } from "./snap-members";
 import { undeterminedSnap } from "./snap-undetermined";
 import { shownProgram, withheldFor, withheldReply, withoutWithheld } from "./withheld-results";
 
@@ -329,12 +329,12 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
    *  chat that holds for the rest of the answer: leaving the member out of the
    *  next call would bring the amount back. One for a fact on no list isn't
    *  kept from a call that fails on its inputs: the next call may name that fact
-   *  rightly. A later call that says all that the refused one said, and more, is
-   *  looked at by itself. */
+   *  rightly. Where the refusal leaves the answer open, a later call that says all
+   *  that the refused one said, and more, is looked at by itself. */
   const barredHere = new Map<string, { refusal: MemberRefusal; call: BuildOptions }>();
   const barredFor = (options: BuildOptions): MemberRefusal | undefined => {
     const barred = barredHere.get(options.program.slug);
-    return barred && (barred.call === options || !saysAll(options, barred.call)) ? barred.refusal : undefined;
+    return barred && (barred.call === options || barred.refusal.error !== CANNOT_TELL || !saysAll(options, barred.call)) ? barred.refusal : undefined;
   };
   const noteBarred = (refusal: MemberRefusal, options: BuildOptions) => {
     if (chat && refusal.kind === "member_cannot_get_snap" && (!refusal.other_results_stand || isBuilt(options)) && !barredFor(options)) barredHere.set(refusal.program, { refusal, call: options });
