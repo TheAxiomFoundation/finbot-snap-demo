@@ -11,6 +11,7 @@ import { computeProgram, type Facts } from "./request-builder";
 import { withLines } from "./snap-cases";
 import households from "./snap-cases.households.json";
 import { givenLines, type Given } from "./snap-given";
+import { CANNOT_TELL, MEMBER_CANNOT_GET_SNAP } from "./snap-members";
 import { UNDETERMINED } from "./snap-undetermined";
 import { createTools } from "./tools";
 
@@ -112,7 +113,7 @@ describe.skipIf(!engineAvailable())("what goes with a benefit in California and 
       const call = { ...rest, members: members.map((facts) => ({ facts })) };
       const result = await compute(call);
       if (benefit === null) {
-        expect([typeof result.error, result.taken_as_given], JSON.stringify(call)).toEqual(["string", undefined]);
+        expect([result.error, result.taken_as_given], JSON.stringify(call)).toEqual([members.length === 1 ? CANNOT_TELL : MEMBER_CANNOT_GET_SNAP, undefined]);
         continue;
       }
       const piece = lines.includes("given") ? `, ${NOT_ASKED[call.program]}` : "";
@@ -164,6 +165,8 @@ describe.skipIf(!engineAvailable())("what goes with a benefit in California and 
     for (const program of [CA, NY, CO]) {
       for (const [person, given] of [
         [{}, `no exemption for students applies, such as ${HOURS}, ${STUDY} or a disability`], [{ member_weekly_work_hours: 5 }, `no exemption for students applies, such as ${STUDY} or a disability`],
+        // Hours in a business of one's own say nothing about paid ones.
+        [{ student_self_employment_hours_per_week: 5 }, `no exemption for students applies, such as ${HOURS}, ${STUDY} or a disability`],
         [{ student_participating_in_state_or_federally_financed_work_study: false }, `no exemption for students applies, such as ${HOURS} or a disability`], [{ snap_member_is_elderly_or_disabled: false }, `no exemption for students applies, such as ${HOURS} or ${STUDY}`],
         [{ member_weekly_work_hours: 5, student_participating_in_state_or_federally_financed_work_study: false, snap_member_is_elderly_or_disabled: false }, "no other exemption for students applies"],
       ] as Array<[Facts, string]>) {
@@ -180,6 +183,48 @@ describe.skipIf(!engineAvailable())("what goes with a benefit in California and 
       }
     }
   }, 120_000);
+
+  it("gives two students with the same facts a line each if the rules refuse one of them, and one line if they don't", async () => {
+    const student = (person: Facts) => one(CA, {}, { enrolled_in_college_or_university_degree_program: true, enrolled_at_least_half_time: true, ...person });
+    const [younger, older, oldest] = [await compute(student({ member_age: 49 })), await compute(student({ member_age: 50 })), await compute(student({ member_age: 52 }))];
+    const { facts } = younger.taken_as_given!;
+    expect([older, oldest].map((result) => result.taken_as_given!.facts)).toEqual([facts, facts]);
+    const NONE = "no exemption for students applies, such as at least 20 hours of paid work a week, work-study or a disability";
+    const wrong = "If one of these is wrong, tell me.";
+    expect(givenLines([younger.taken_as_given!, older.taken_as_given!])).toBe(`$0 takes as given: ${facts}, ${NONE}.\n\n$298 takes as given: ${facts}, ${NOT_ASKED[CA]}. ${wrong}`);
+    expect(givenLines([older.taken_as_given!, oldest.taken_as_given!])).toBe(`This takes as given: ${facts}, ${NOT_ASKED[CA]}. ${wrong}`);
+    // Another figure of the same person stands with the benefit, and an exemption that somebody spoke about makes another line.
+    const income = (await lookup("snap_net_income", student({ member_age: 49 }))).taken_as_given!;
+    expect(givenLines([younger.taken_as_given!, income])).toBe(`This takes as given: ${facts}, ${NONE}. ${wrong}`);
+    const hours = (await compute(student({ member_age: 49, member_weekly_work_hours: 5 }))).taken_as_given!;
+    expect(givenLines([younger.taken_as_given!, hours]).split("\n\n")).toHaveLength(2);
+  }, 60_000);
+
+  it("names medical costs as given only where they're counted, and has the sentence on them beside costs over $35 that aren't", async () => {
+    const [COSTS, CAN] = ["snap_total_medical_expenses", "household_entitled_to_excess_medical_deduction"];
+    const PENSION = { household_shelter_costs_incurred: 800, [HEATING]: true };
+    const ask: Record<string, string> = {
+      [CA]: LINES.medical,
+      [NY]: "If someone is 60 or older or has a disability, ask your local SNAP office about medical costs you pay yourself. Verified costs over $35 a month may increase your SNAP.",
+      [CO]: "If someone is 60 or older or has a disability, ask your county office about medical costs you pay yourself. Verified costs over $35 a month may increase your SNAP.",
+    };
+    const income: Record<string, Facts> = { [CA]: { ...PENSION, snap_total_monthly_unearned_income: 1500 }, [NY]: { household_shelter_costs_incurred: 800, snap_total_monthly_unearned_income: 1200 }, [CO]: { household_shelter_costs_incurred: 800, retirement_disability_payments: 1200 } };
+    for (const [program, facts, person, said, counted] of [
+      ...[CA, NY].flatMap((slug) => [[slug, { [COSTS]: 36 }, OLDER, true, false], [slug, { [COSTS]: 200 }, OLDER, true, false], [slug, { [COSTS]: 600 }, OLDER, true, false], [slug, { [COSTS]: 200 }, {}, true, false], [slug, { [COSTS]: 35 }, OLDER, false, false], [slug, { [COSTS]: 200, [CAN]: true }, OLDER, false, true]]),
+      [CA, { [COSTS]: 100, [CAN]: true }, OLDER, true, true], [NY, { [COSTS]: 100, [CAN]: true }, OLDER, false, true],
+      [CO, { total_medical_expenses: 200 }, OLDER, false, true], [CO, { total_medical_expenses: 200 }, { member_receives_blindness_or_disability_benefits: true }, true, false], [CO, {}, {}, false, false],
+    ] as Array<[string, Facts, Facts, boolean, boolean]>) {
+      const about = JSON.stringify([program, facts, person]);
+      const call = one(program, { ...income[program], ...facts }, person);
+      const result = await compute(call);
+      const without = await compute(one(program, income[program], person));
+      expect([result.taken_as_given!.facts.includes("a month in medical costs"), (benefitOf(result) as number) > (benefitOf(without) as number)], about).toEqual([counted, counted]);
+      expect(result.taken_as_given!.facts, about).not.toMatch(Object.keys(facts).length > 0 ? /or medical costs/ : /\$\d+ a month in medical costs/);
+      expect(givenLines([result.taken_as_given!]).includes(ask[program]), about).toBe(said);
+    }
+    // Not beside the most that a household can get.
+    expect(added(await compute(one(NY, { [COSTS]: 200 }, OLDER)))[1]).toEqual([]);
+  }, 60_000);
 
   it("stands with no $0 of somebody alone who can't get SNAP", async () => {
     const TWICE = "household_contains_individual_participating_in_more_than_one_household_or_project_area";
@@ -236,12 +281,13 @@ $80 takes as given: A. ${wrong}
 
 ${bills}`);
     // At most two, in their order, whatever amount they fit.
-    expect(givenLines([one("$80", "A", bills, older, medical)])).toBe(`This takes as given: A. ${wrong}
-
-${bills} ${older}`);
     expect(givenLines([one("$80", "A", homeless, medical), one("$60", "B", bills, medical)])).toBe(`$80 takes as given: A. ${homeless}
 
 $60 takes as given: B. ${bills} ${wrong}`);
+    // Medical costs that aren't counted go before the energy assistance.
+    expect(givenLines([one("$80", "A", older, medical, bills)])).toBe(`This takes as given: A. ${wrong}
+
+${bills} ${medical}`);
     expect(givenLines([one("$80", "A", bills, older), more])).toBe(`$80 takes as given: A. ${older}
 
 $60 takes as given: B. ${wrong}

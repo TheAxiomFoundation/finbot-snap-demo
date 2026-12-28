@@ -279,6 +279,11 @@ describe("an answer in which a tool withheld SNAP's first month", () => {
     const benefit = result("us-ca-snap", full);
     expect(await shown([...open, ...benefit, text(words), ...END], asked)).toBe(`${words}\n\n${line(plain)}`);
     expect(await shown([...open, text("I can't say."), ...END], asked)).toBe(CANNOT_TELL);
+    // The text waits for the correction also in a chat without a word for SNAP, and beside a result for another State.
+    expect(await shown([...open, text("About $298 a month."), ...END], ["How much help with groceries can I get in California?"])).toBe(CANNOT_TELL);
+    const colorado = result("us-co-snap", { ...full, taken_as_given: { result: "$298", facts: "Colorado" } });
+    const beside = await shown([...colorado, ...open, text("**$298** in Colorado."), ...END], asked);
+    expect(beside.startsWith(`${CANNOT_TELL}\n\n**$298** in Colorado.`)).toBe(true);
     // A result on how the office handles the case corrects nothing, and neither does one for another State.
     const other = result("us-ca-snap", { name: "expedited_service_available", value: "holds", program: "us-ca-snap" }, "lookup_value", { output: "expedited_service_available" });
     expect(await shown([...open, ...other, text("Faster service: yes."), ...END], asked)).toContain(CANNOT_TELL);
@@ -366,13 +371,14 @@ describe("the line under a SNAP amount", () => {
     const amount = result("us-ny-snap", given(571, "A"));
     for (const kind of ["household_facts_missing", "members_missing", "student_facts_missing", "snap_not_determined", "age_contradicts_answer", "care_costs_contradict_answer"]) {
       const refusal = result("us-ny-snap", { error: "Refused.", kind, program: "us-ny-snap" });
-      const answer = `**$571**\n\n${LINE}`;
+      // The question on care costs stands alone, whatever New York amount the answer has besides.
+      const answer = kind === "care_costs_contradict_answer" ? "Refused." : `**$571**\n\n${LINE}`;
       const question = kind === "household_facts_missing";
       expect(await shown([...amount, ...refusal, text("**$571**"), ...END], [NY]), kind).toBe(question ? `Refused.\n\n${answer}` : answer);
       expect(await shown([...refusal, ...amount, text("**$571**"), ...END], [NY]), kind).toBe(answer);
       // An amount from an earlier turn counts too.
       expect(await shown([...refusal, text("It stays at that."), ...END], [NY], [{ toolName: "compute", args: { program: "us-ny-snap" }, result: given(571, "A") }]), kind)
-        .toBe(question ? "Refused." : "It stays at that.");
+        .toBe(question || kind === "care_costs_contradict_answer" ? "Refused." : "It stays at that.");
       // Without a result the refusal is the whole reply.
       expect(await shown([...refusal, text("Roughly $485."), ...END], [NY]), kind).toBe("Refused.");
       expect(await shown([text("Roughly $485."), ...refusal, ...END], [NY]), kind).toBe("Refused.");

@@ -6,7 +6,7 @@ import { getCatalog, getProgram } from "./catalog";
 import { EngineError, runCompiled } from "./engine";
 import type { Facts } from "./request-builder";
 import { MEMBER_FACTS } from "./snap-member-facts";
-import { householdSize, leftOpen, MEMBER_CANNOT_GET_SNAP, memberRefusal, memberRules, readStrictly } from "./snap-members";
+import { householdSize, isAllotment, leftOpen, MEMBER_CANNOT_GET_SNAP, memberRefusal, memberRules, readStrictly } from "./snap-members";
 import { createTools } from "./tools";
 
 vi.mock("./engine", async (importOriginal) => ({
@@ -137,6 +137,18 @@ describe("a household in which somebody can't get SNAP", () => {
     await withheld("us-co-snap", { disqualified_or_sanctioned_member_count: 1 });
   });
 
+  it("an amount of SNAP is told by its name and its unit, not a table value, an income or a count", () => {
+    const amounts = (slug: string) => getProgram(slug)!.outputs.filter(({ name }) => isAllotment(getProgram(slug)!, name)).map(({ name }) => name).sort();
+    const everywhere = ["snap_allotment_before_minimum", "snap_benefit", "snap_calculated_monthly_allotment_before_minimums", "snap_monthly_allotment", "snap_regular_month_allotment"];
+    expect(Object.fromEntries(slugs.map((slug) => [slug, amounts(slug).filter((name) => !everywhere.includes(name))]))).toEqual({
+      "us-ca-snap": ["cfap_food_stamp_benefits_after_federal_fsp_all_members_eligible_cap", "first_month_allotment_computed_by_reciprocal_table_or_formula", "food_stamp_monthly_allotment_from_coupon_allotment_tables", "monthly_issuance_after_minimum_prorated_allotment_rule", "prorated_allotment_rounded_down_to_whole_dollar", "snap_initial_month_issued_allotment"],
+      "us-co-snap": ["departing_household_benefit_amount_due", "departing_resident_required_allotment_amount", "eligible_second_period_retroactive_prorated_benefit_amount", "snap_allotment", "snap_initial_month_allotment_after_minimum_issuance", "snap_initial_month_prorated_allotment"],
+      "us-ny-snap": ["initial_month_benefit_level", "snap_initial_month_issued_allotment"],
+    });
+    for (const slug of slugs) expect(amounts(slug)).toEqual(expect.arrayContaining(everywhere));
+    expect(isAllotment(getProgram("us-fiit")!, "regular_tax_before_credits")).toBe(false);
+  });
+
   it("everybody else gets the answer as before", async () => {
     for (const slug of slugs) {
       await given(slug);
@@ -160,7 +172,7 @@ describe("a household in which somebody can't get SNAP", () => {
     }
   });
 
-  it("a $0 stays beside a fact that could lift something else, and is open where the rules show no other cause or not all", async () => {
+  it("a $0 stays beside a fact that could lift something else, and is open where the rules show no other cause or not all, or no amount", async () => {
     for (const slug of slugs) {
       const program = getProgram(slug)!;
       const { harmless, zero_causes } = MEMBER_FACTS.programs[slug];
@@ -186,6 +198,8 @@ describe("a household in which somebody can't get SNAP", () => {
       // An eligible household whose income leaves it nothing.
       expect(await refusal({ snap_calculated_monthly_allotment_before_minimums: 0 }), slug).toBeNull();
       expect(await refusal({}), slug).toEqual(open);
+      // The check gives no amount: then nobody knows whether it's $0. An amount stays.
+      expect([await refusal({ snap_monthly_allotment: null }), await refusal({ snap_monthly_allotment: 88 })], slug).toEqual([open, null]);
       for (const { result, fails, unless } of zero_causes) {
         if (!unless) continue;
         expect(await refusal({ ...out, [result]: fails as "holds" }), unless).toBeNull();
@@ -194,7 +208,7 @@ describe("a household in which somebody can't get SNAP", () => {
     }
   });
 
-  it("a list shorter than the household is refused, and so is a student of unknown hours who lives alone", async () => {
+  it("a list shorter than the household is refused, and so is a student of unknown age or hours who lives alone", async () => {
     for (const slug of slugs) {
       for (const result of await results(slug, { household_size: 3 }, [{}, {}])) {
         expect(result).toMatchObject({ kind: "members_missing", hint: expect.stringContaining("has 3 people, but members[] lists 2") });
@@ -235,7 +249,6 @@ describe("how a member's facts are read for the check", () => {
 
   it("three months without work count as used up", () => {
     expect(readStrictly({ [MONTHS]: 3 })).toMatchObject({ [MONTHS]: 4 });
-    expect(readStrictly({ abawd_snap_benefit_months_in_36_month_period: 3 })).toMatchObject({ [MONTHS]: 4 });
     expect(readStrictly({ [MONTHS]: 2 })).not.toHaveProperty(MONTHS);
   });
 

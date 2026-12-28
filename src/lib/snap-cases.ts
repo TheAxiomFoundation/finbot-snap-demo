@@ -6,6 +6,7 @@
 import type { BuildOptions, Facts } from "./request-builder";
 import { memberFacts } from "./snap-household";
 import { aloneWithoutSnap, fullMonth, householdSize, inCollege, readResults } from "./snap-members";
+import { partlyExempt } from "./snap-undetermined";
 
 const RETURNS = "temporary_absence_for_allowed_reason_with_intent_to_return";
 const LEFT_HOME = ["all_household_members_experiencing_homelessness", "homeless_household_free_shelter_all_month"];
@@ -52,8 +53,9 @@ interface Household {
   older: boolean;
   /** The homeless shelter deduction is claimed. */
   homeless: boolean;
-  /** Medical costs a month. */
+  /** Medical costs a month, and whether the calculation counts them. */
   medical: number;
+  medical_counted: boolean;
   benefit: number;
   maximum: number;
 }
@@ -66,9 +68,22 @@ export interface Line {
   given?: string;
   /** The piece goes with the benefit, or whether there is one, and with no other figure. */
   for_benefit?: true;
+  /** The amount, by its input, without which the line never stands. */
+  about?: string;
 }
 
+/** Whether a request counts medical costs: California and New York ask whether the
+ *  household can deduct them, Colorado goes by who is 60 or over or disabled. */
+export const medicalCounts = (sent: (slot: string) => unknown[]): boolean => {
+  const entitled = sent("household_entitled_to_excess_medical_deduction");
+  return (entitled.length > 0 ? entitled : sent("snap_member_is_elderly_or_disabled")).includes(true);
+};
+
 const belowMaximum = ({ benefit, maximum }: Household) => benefit < maximum;
+/** Medical costs over $35 a month that the calculation doesn't count (7 U.S.C. 2014(e)(5)(A); 7 CFR 273.9(d)(3)). */
+const uncounted = (one: Household) => !one.medical_counted && one.medical > 35 && belowMaximum(one);
+const medicalCosts = (office: string, program = "SNAP") =>
+  `If someone is 60 or older or has a disability, ask your ${office} about medical costs you pay yourself. Verified costs over $35 a month may increase your ${program}.`;
 
 /** In the order in which they stand. */
 const LINES: Record<string, readonly Line[]> = {
@@ -84,14 +99,14 @@ const LINES: Record<string, readonly Line[]> = {
       under: "Do you pay for heating or cooling separately from rent or your mortgage? Either can count. If neither applies, a phone bill or two different kinds of qualifying utility costs may help.",
     },
     {
+      // MPP 63-502.33. Costs that are counted may still get California's standard deduction, up to $185 a month.
+      when: (one) => uncounted(one) || (one.older && one.medical > 35 && one.medical < 185 && belowMaximum(one)),
+      under: medicalCosts("county", "CalFresh"),
+    },
+    {
       // Energy assistance: MPP 63-502.363(a)(2); 7 U.S.C. 2014(e)(6)(C)(iv)(I).
       when: (one) => one.older && !one.heating && !one.homeless && belowMaximum(one),
       under: "If someone is 60 or older or has a disability, ask your county about energy assistance. It may increase your CalFresh even when heat is included in rent.",
-    },
-    {
-      // 7 U.S.C. 2014(e)(5)(A); 7 CFR 273.9(d)(3); MPP 63-502.33.
-      when: (one) => one.older && one.medical > 35 && one.medical < 185 && belowMaximum(one),
-      under: "If someone is 60 or older or has a disability, ask your county about medical costs you pay yourself. Verified costs over $35 a month may increase your CalFresh.",
     },
     {
       // 7 CFR 273.1(e), 273.11(j) and (r); MPP 63-402.82, 63-503.71 and 63-504.13.
@@ -99,7 +114,9 @@ const LINES: Record<string, readonly Line[]> = {
       given: "nobody is on strike, nobody had a large cash lottery or gambling win, and CalWORKs wasn't cut or ended",
     },
   ],
+  "us-co-snap": [{ when: uncounted, under: medicalCosts("county office"), about: "total_medical_expenses" }],
   "us-ny-snap": [
+    { when: uncounted, under: medicalCosts("local SNAP office") },
     {
       // 7 CFR 273.1(e) and 273.11(r); 18 NYCRR 387.16(j).
       when: () => true,
@@ -113,7 +130,7 @@ export const LINE_SENTENCES = Object.values(LINES).flat().flatMap(({ under }) =>
 
 /** What exempts a student at any age (7 CFR 273.5(b)), with the inputs under which somebody has spoken about it. */
 const EXEMPTIONS: ReadonlyArray<{ words: string; about: RegExp }> = [
-  { words: "at least 20 hours of paid work a week", about: /^(member_weekly_work_hours|student_(paid|self)_employment_hours_per_week)$/ },
+  { words: "at least 20 hours of paid work a week", about: /^(member_weekly_work_hours|student_paid_employment_hours_per_week)$/ },
   { words: "work-study", about: /work_study/ },
   { words: "a disability", about: /unfit|disabled|disability/ },
 ];
@@ -124,7 +141,7 @@ async function studentLine(options: BuildOptions): Promise<Line[]> {
   const [own] = memberFacts(options);
   if (householdSize(options) !== 1 || !inCollege(own) || own.enrolled_at_least_half_time !== true) return [];
   if ((await readResults(options, ["snap_member_student_eligible"]))?.values.snap_member_student_eligible !== "not_holds") return [];
-  const open = EXEMPTIONS.filter(({ about }) => !Object.keys(own).some((name) => about.test(name))).map(({ words }) => words);
+  const open = partlyExempt(own, options.facts ?? {}) ? [] : EXEMPTIONS.filter(({ about }) => !Object.keys(own).some((name) => about.test(name))).map(({ words }) => words);
   return [{ when: () => true, given: open.length > 0 ? `no exemption for students applies, such as ${open.join(", ").replace(/, ([^,]*)$/, " or $1")}` : "no other exemption for students applies", for_benefit: true }];
 }
 
@@ -132,15 +149,16 @@ async function studentLine(options: BuildOptions): Promise<Line[]> {
  *  and none for somebody who lives alone and can't get SNAP. */
 export async function linesFor(options: BuildOptions): Promise<Line[]> {
   const student = await studentLine(options);
-  const lines = LINES[options.program.slug];
-  const month = lines && student.length === 0 ? await fullMonth(options) : null;
+  const lines = (LINES[options.program.slug] ?? []).filter(({ about }) => about === undefined || memberFacts(options).some((own) => some(own, about)));
+  const month = lines.length > 0 && student.length === 0 ? await fullMonth(options) : null;
   if (!month || (await aloneWithoutSnap(options, month.benefit))) return student;
   const sent = (slot: string) => month.request.dataset.inputs.filter(({ name }) => name.endsWith(`#input.${slot}`)).map(({ value }) => value.value);
   const household: Household = {
     heating: sent("household_has_heating_and_cooling_costs_separate_from_rent_or_mortgage").includes(true),
     older: sent("snap_member_is_elderly_or_disabled").includes(true),
     homeless: sent("snap_claimed_homeless_shelter_deduction").some((value) => Number(value) > 0),
-    medical: Math.max(0, ...sent("snap_total_medical_expenses").map(Number)),
+    medical: Math.max(0, ...["snap_total_medical_expenses", "total_medical_expenses"].flatMap(sent).map(Number)),
+    medical_counted: medicalCounts(sent),
     benefit: month.benefit,
     maximum: month.maximum,
   };
@@ -149,8 +167,10 @@ export async function linesFor(options: BuildOptions): Promise<Line[]> {
 
 /** The part of the lines that goes with one result: the sentences that fit, for
  *  the benefit only or whether there is one, and what the line on the facts adds
- *  wherever it stands. givenLines (snap-given.ts) puts them in the answer. */
-export function withLines(lines: readonly Line[], name: string, value: unknown): { sentences: string[]; not_asked: string } {
+ *  wherever it stands; for a student whom the rules refuse, also what is said of
+ *  the exemptions. givenLines (snap-given.ts) puts them in the answer. */
+export function withLines(lines: readonly Line[], name: string, value: unknown): { sentences: string[]; not_asked: string; student?: string } {
   const benefit = THE_BENEFIT.test(name) && value !== undefined && value !== null;
-  return { sentences: benefit ? lines.flatMap(({ under }) => under ?? []) : [], not_asked: lines.flatMap(({ given, for_benefit }) => (given && (benefit || !for_benefit) ? [given] : [])).join(", ") };
+  const student = lines.find(({ for_benefit }) => for_benefit)?.given;
+  return { ...(student && { student }), sentences: benefit ? lines.flatMap(({ under }) => under ?? []) : [], not_asked: lines.flatMap(({ given, for_benefit }) => (given && (benefit || !for_benefit) ? [given] : [])).join(", ") };
 }

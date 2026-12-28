@@ -11,15 +11,20 @@ const outputsOf = (slug: string) => getProgram(slug)!.outputs.map(({ name }) => 
 const listsOf = (slug: string) => MEMBER_FACTS.programs[slug];
 /** Facts stated of one person who lives alone. */
 const alone = (facts: Facts) => ({ facts, beside: [facts] });
+/** A condition; of one that holds in either of several ways, the last. */
+const conditionOf = (name?: string): (typeof MEMBER_FACTS.conditions)[string] | undefined => {
+  const found = MEMBER_FACTS.conditions[name ?? ""];
+  return found?.any ? conditionOf(found.any.at(-1)) : found;
+};
 /** Facts that meet a condition. */
 const meeting = (slug: string, name?: string): Facts => {
-  const { true: yes, and_true, false: no, stated, above_zero, fits } = MEMBER_FACTS.conditions[name ?? ""] ?? {};
+  const { true: yes, and_true, false: no, stated, same_as, above_zero, fits, number = [] } = conditionOf(name) ?? {};
   const first = (value: boolean | number, names?: string[]) => (names ?? []).filter((fact) => inputsOf(slug).includes(fact)).slice(0, 1).map((fact) => [fact, value]);
-  return Object.fromEntries([...first(true, yes), ...first(true, and_true), ...first(false, no), ...first(slotsOf(getProgram(slug)!).some(({ name: one, dtype }) => dtype === "bool" && stated?.includes(one)) ? false : 1, stated), ...first(500, above_zero), ...(fits ?? []).slice(0, 1).map(({ fact, from }) => [fact, from === undefined ? 40 : true])]);
+  return Object.fromEntries([...number.slice(0, 1).map(({ fact, from, under }) => [fact, from ?? under! - 1]), ...first(true, yes), ...first(true, and_true), ...first(false, no), ...first(slotsOf(getProgram(slug)!).some(({ name: one, dtype }) => dtype === "bool" && stated?.includes(one)) ? false : 1, stated), ...first(500, above_zero), ...first(40, same_as), ...(fits ?? []).slice(0, 1).map(({ fact, from }) => [fact, from === undefined ? 40 : true])]);
 };
 /** Facts that keep it from being met, where stating nothing meets it. */
-const against = (name?: string): Facts => Object.fromEntries((MEMBER_FACTS.conditions[name ?? ""]?.none_above_zero ?? []).map((amount) => [amount, 500]));
-const sizeFor = (name?: string) => MEMBER_FACTS.conditions[name ?? ""]?.size_at_least ?? 1;
+const against = (name?: string): Facts => Object.fromEntries((conditionOf(name)?.none_above_zero ?? []).map((amount) => [amount, 500]));
+const sizeFor = (name?: string) => conditionOf(name)?.size_at_least ?? 1;
 /** A value that another input could have. */
 const other = (slug: string, name: string): Facts[string] => {
   const usual = unusedInputs(getProgram(slug)!).get(name)!;
@@ -30,27 +35,30 @@ const other = (slug: string, name: string): Facts[string] => {
 
 describe("the facts that stop a SNAP result", () => {
   it.each(slugs)("%s: every listed name is an input or a result, and stands on one list and once for each answer", (slug) => {
-    const { stops, adverse, harmless, harmless_numbers = [], use_instead = {}, zero_causes, other_results } = listsOf(slug);
+    const { stops, adverse, harmless, harmless_numbers = [], use_instead = {}, first_month_results = {}, zero_causes, other_results } = listsOf(slug);
     const numbers = harmless_numbers.map(({ fact }) => fact);
-    const keys = [...stops.map(({ fact, value = true }) => `${fact} ${value}`), ...[...adverse, ...harmless.map(({ fact }) => fact), ...numbers].map((fact) => `${fact} true`)];
+    const keys = [...stops.map(({ fact, value = true }) => `${fact} ${value}`), ...[...adverse, ...harmless.map(({ fact }) => fact), ...numbers, ...Object.keys(use_instead)].map((fact) => `${fact} true`)];
     expect(keys.filter((key, i) => keys.indexOf(key) !== i)).toEqual([]);
     expect(keys.map((key) => key.split(" ")[0]).filter((name) => !inputsOf(slug).includes(name))).toEqual([]);
     const unused = unusedInputs(getProgram(slug)!);
     expect([...adverse, ...harmless.map(({ fact }) => fact)].filter((name) => unused.get(name) !== false), "used by the calculation, or a yes is the usual answer").toEqual([]);
     expect([...numbers, ...Object.keys(use_instead)].filter((name) => !unused.has(name)), "used by the calculation").toEqual([]);
     expect(Object.values(use_instead).map(({ reads }) => reads).filter((name) => unused.has(name) || !inputsOf(slug).includes(name)), "not used by the calculation").toEqual([]);
-    expect([...other_results, ...zero_causes.flatMap(({ result, unless }) => [result, unless ?? result])].filter((name) => !outputsOf(slug).includes(name))).toEqual([]);
+    expect(Object.values(first_month_results).flat().filter((name) => !inputsOf(slug).includes(name))).toEqual([]);
+    expect([...other_results, ...Object.keys(first_month_results), ...zero_causes.flatMap(({ result, unless }) => [result, unless ?? result])].filter((name) => !outputsOf(slug).includes(name))).toEqual([]);
     const named = slugs.flatMap((one) => [...listsOf(one).stops.map(({ fact }) => fact), ...listsOf(one).adverse]);
     expect(Object.keys(MEMBER_FACTS.named_and_lifted).filter((name) => !named.includes(name))).toEqual([]);
   });
 
   it.each(slugs)("%s: a condition names inputs, and what a fact lifts shows in a result", (slug) => {
     const { stops, harmless, harmless_numbers = [], zero_causes } = listsOf(slug);
-    const named = [...stops.flatMap(({ unless = [], alone_unless = [] }) => [...unless, ...alone_unless]), ...[...harmless, ...harmless_numbers].flatMap(({ only_if, lifts_if }) => [only_if ?? [], lifts_if ?? []].flat())];
+    const named = [...stops.flatMap(({ kind, unless = [], alone_unless = [] }) => [...(MEMBER_FACTS.unless_by_kind[kind] ?? []), ...unless, ...alone_unless]), ...[...harmless, ...harmless_numbers].flatMap(({ only_if, lifts_if }) => [only_if ?? [], lifts_if ?? []].flat())];
     for (const name of new Set(named)) {
-      const { without, law: _law, size_at_least: _least, equals_size: _size, no_age_above: _age, fits = [], ...lists } = MEMBER_FACTS.conditions[name];
+      for (const one of MEMBER_FACTS.conditions[name].any ?? []) expect(Object.keys(MEMBER_FACTS.conditions)).toContain(one);
+      const { without, law: _law, size_at_least: _least, equals_size: _size, no_age_above: _age, fits = [], number = [], ...lists } = conditionOf(name)!;
       if (without) expect(stops.map(({ kind }) => kind)).toContain(without);
       for (const names of Object.values(lists)) expect([name, names.some((one) => inputsOf(slug).includes(one))]).toEqual([name, true]);
+      for (const { fact } of number) expect([name, fact, slotsOf(getProgram(slug)!).some((one) => one.name === fact && !one.aux && one.dtype !== "bool")]).toEqual([name, fact, true]);
       // A number is compared with what the calculation uses: a yes from a number on, or a number by its value.
       for (const { fact, from } of fits) {
         const slot = slotsOf(getProgram(slug)!).find((one) => one.name === fact && !one.aux);
@@ -63,7 +71,7 @@ describe("the facts that stop a SNAP result", () => {
     expect(zeroCauses(getProgram(slug)!)).toBe(zero_causes);
   });
 
-  it.each(slugs)("%s: what lifts a named fact doesn't stop the result itself", (slug) => {
+  it.each(slugs)("%s: what lifts a named fact of somebody alone, other than a newborn, doesn't stop the result itself", (slug) => {
     for (const { fact, kind, value = true, alone: says, unless = [], alone_unless = [] } of listsOf(slug).stops) {
       for (const name of [...unless, ...alone_unless]) {
         const { without, no_age_above, none_above_zero } = MEMBER_FACTS.conditions[name];
@@ -83,9 +91,9 @@ describe("the facts that stop a SNAP result", () => {
       return Object.fromEntries([...new Set(names)].map((name) => [name, names.filter((other) => other === name).length]));
     };
     expect(Object.fromEntries(slugs.map((slug) => [slug, lifts(slug)]))).toEqual({
-      "us-ca-snap": { california_violation_over: 2, citizen: 7, no_medical_costs: 1, noncitizen_for_the_state_program: 2, number_given_or_excused: 1, number_on_its_way: 1, refused_number_decides: 1, shelter: 1, work_sanction_over_and_rules_met: 8 },
-      "us-co-snap": { citizen: 7, colorado_violation_over: 3, exempt_now: 1, newborn: 1, no_medical_costs: 1, number_given_or_excused: 1, number_on_its_way: 2, refused_number_decides: 2, shelter: 1, sponsor_income_stated: 1, transfer_allowed: 1, transfer_reason_stated: 1, transfer_time_stated: 1 },
-      "us-ny-snap": { citizen: 4, number_given_or_excused: 1, number_on_its_way: 1, refused_number_decides: 1, shelter: 1 },
+      "us-ca-snap": { california_violation_over: 2, citizen: 8, months_left: 1, no_costs: 2, no_medical_costs: 1, noncitizen_for_the_state_program: 2, number_given_or_excused: 1, number_on_its_way: 1, outside_both_time_limits: 1, refused_number_decides: 1, shelter: 1, work_sanction_over_and_rules_met: 8 },
+      "us-co-snap": { citizen: 8, colorado_violation_over: 3, exempt_now: 1, good_cause: 16, months_left: 3, newborn: 1, no_costs: 2, no_medical_costs: 1, number_given_or_excused: 1, number_on_its_way: 2, refused_number_decides: 2, shelter: 1, sponsor_income_stated: 1, transfer_allowed: 1, transfer_reason_stated: 1, transfer_time_stated: 1 },
+      "us-ny-snap": { citizen: 5, number_given_or_excused: 1, number_on_its_way: 1, refused_number_decides: 1, shelter: 1 },
     });
   });
 
@@ -96,7 +104,7 @@ describe("the facts that stop a SNAP result", () => {
     for (const [name, usual] of unused) {
       if (typeof usual !== "boolean" && !listsOf(slug).harmless_numbers) continue;
       const entry = [...harmless, ...harmless_numbers].find(({ fact }) => fact === name);
-      const listed = stops.some(({ fact, value = true }) => fact === name && value === !usual) || (usual === false && adverse.includes(name)) || (entry !== undefined && usual !== true && !entry.only_if);
+      const listed = stops.some(({ fact, value = true, harmless: good }) => fact === name && (value === !usual || good === !usual)) || (usual === false && adverse.includes(name)) || (entry !== undefined && usual !== true && !entry.only_if);
       const stopped = (value: Facts[string]) => hasUnlistedFact(program, alone({ ...against(entry?.only_if), [name]: value }), 1);
       expect([name, stopped(other(slug, name)), stopped(usual)]).toEqual([name, !listed, false]);
       if (typeof usual !== "boolean") for (const value of [0, "0", "", " ", false]) expect([name, value, stopped(value)]).toEqual([name, value, false]);
@@ -108,10 +116,114 @@ describe("the facts that stop a SNAP result", () => {
     const program = getProgram(slug)!;
     for (const { fact, only_if } of [...listsOf(slug).harmless, ...(listsOf(slug).harmless_numbers ?? [])]) {
       if (!only_if) continue;
-      const { equals_size, fits } = MEMBER_FACTS.conditions[only_if];
+      const { equals_size, fits } = conditionOf(only_if)!;
       const number = Math.max(40, fits?.[0].from ?? 0);
       expect([fact, hasUnlistedFact(program, alone({ ...meeting(slug, only_if), [fact]: equals_size ? 3 : fits ? number : other(slug, fact) }), equals_size ? 3 : sizeFor(only_if))]).toEqual([fact, false]);
       expect([fact, hasUnlistedFact(program, alone({ ...against(only_if), [fact]: other(slug, fact) }), 1)]).toEqual([fact, true]);
+    }
+  });
+
+  it.each(slugs)("%s: the good answer to a listed question counts as not stated, and is written down where it isn't the usual one", (slug) => {
+    const program = getProgram(slug)!;
+    const { stops, harmless } = listsOf(slug);
+    const unused = unusedInputs(program);
+    const good = stops.filter((one) => one.harmless !== undefined);
+    const count: Record<string, number> = { "us-ca-snap": 14, "us-co-snap": 28, "us-ny-snap": 0 };
+    expect(good.length).toBe(count[slug]);
+    for (const { fact, value = true, harmless: answer } of good) {
+      expect([fact, answer, unused.get(fact)]).toEqual([fact, !value, value]);
+      const stated = alone({ [fact]: answer! });
+      for (const size of [1, 2]) expect([fact, stoppedBy(program, stated.facts, size === 1), hasUnlistedFact(program, stated, size), liftedBy(program, stated, size)]).toEqual([fact, [], false, []]);
+      // It takes nothing away from another fact.
+      expect([fact, hasUnlistedFact(program, alone({ [fact]: answer!, [stops[0].fact]: !(stops[0].value ?? true), zz: true }), 1)]).toEqual([fact, hasUnlistedFact(program, alone({ [stops[0].fact]: !(stops[0].value ?? true) }), 1)]);
+    }
+    // What has none is on the harmless list, or is about somebody's status or sponsor.
+    const open = stops.filter(({ fact, value, harmless: answer }) => value === false && answer === undefined && unused.get(fact) === false && !harmless.some((one) => one.fact === fact));
+    expect(open.map(({ fact }) => fact).filter((fact) => !/sponsor|citizen|information_or_verification_needed_to_determine_eligibility_provided/.test(fact))).toEqual([]);
+  });
+
+  it.each(slugs)("%s: a fact on work stops nobody whom the work rules don't reach, and one on the three months nobody whom the limit doesn't", (slug) => {
+    const program = getProgram(slug)!;
+    const inputs = inputsOf(slug);
+    const [UNFIT, CERTIFIED, CARES] = ["member_physically_or_mentally_unfit_for_employment", "member_medically_certified_physically_or_mentally_unfit_for_employment", "member_responsible_for_dependent_child_under_six_or_incapacitated_person"];
+    const [PARENT, CHILD] = ["member_is_parent_or_household_member_responsible_for_dependent_child", "member_youngest_dependent_child_age"];
+    // Each person, and whether the work rules and the three months are about them: 7 CFR 273.7(b)(1) and (g)(2), 7 U.S.C. 2015(o)(3).
+    const people: Array<[Facts, boolean, boolean]> = [
+      [{}, true, true], [{ member_age: 40 }, true, true], [{ member_age: "" }, true, true],
+      [{ member_age: 0 }, false, false], [{ member_age: 15 }, false, false], [{ member_age: 16 }, true, false], [{ member_age: 17 }, true, false], [{ member_age: 18 }, true, true],
+      [{ member_age: 59 }, true, true], [{ member_age: 60 }, false, true], [{ member_age: "62" }, false, true], [{ member_age: 64 }, false, true], [{ member_age: 65 }, false, false], [{ member_age: 67 }, false, false],
+      [{ member_age: 40, [CERTIFIED]: true }, false, false], [{ member_age: 40, [UNFIT]: true }, false, true], [{ member_age: 40, [UNFIT]: false, [CERTIFIED]: false }, true, true], [{ member_age: 40, [CARES]: true }, false, false],
+      [{ member_age: 40, member_regular_participant_in_drug_or_alcohol_treatment: true }, false, false], [{ member_age: 40, member_receiving_or_applying_for_unemployment_compensation_and_complying: true }, true, false],
+      [{ member_age: 40, member_is_pregnant: true }, true, false], [{ member_age: 40, [PARENT]: true }, true, true], [{ member_age: 40, [PARENT]: true, [CHILD]: 13 }, true, false], [{ member_age: 40, [PARENT]: true, [CHILD]: 14 }, true, true], [{ member_age: 40, [CHILD]: 13 }, true, true],
+    ];
+    // The same exemptions under the names that some States' rules have.
+    const others: Array<[string, boolean, boolean]> = [
+      ["person_responsible_for_care_of_incapacitated_person", false, false], ["person_responsible_for_care_of_dependent_child_under_dependent_child_care_age_limit", false, false], ["person_is_parent_or_other_household_member_with_responsibility_for_care_of_incapacitated_person", false, false],
+      ["person_regular_participant_in_drug_or_alcohol_treatment_or_rehabilitation_program", false, false], ["person_is_regular_participant_in_drug_addiction_or_alcoholic_treatment_and_rehabilitation_program", false, false],
+      ["member_obviously_mentally_or_physically_unfit_for_employment_as_determined_by_local_office", false, false], ["individual_is_exempt_from_abawd_requirements", true, false], ["abawd_meets_exemption", true, false], ["abawd_has_exemption", true, false],
+      // An exemption that isn't named may be one beside which a sanction goes on: 7 CFR 273.7(g)(2).
+      ["individual_exempt_from_work_requirements", true, true],
+    ];
+    for (const [name, work, limit] of others) if (inputs.includes(name)) people.push([{ member_age: 40, [name]: true }, work, limit]);
+    const kinds: Record<string, number> = {};
+    for (const { fact, kind, value = true, alone: says, several } of listsOf(slug).stops) {
+      if (kind !== "work" && kind !== "time limit") continue;
+      kinds[kind] = (kinds[kind] ?? 0) + 1;
+      for (const [person, work, limit] of people) {
+        expect(Object.keys(person).filter((name) => !inputs.includes(name))).toEqual([]);
+        const reached = kind === "work" ? work : limit;
+        const answers = [true, false].map((one) => stoppedBy(program, { ...person, [fact]: value }, one).map((stop) => stop.says));
+        expect([fact, person, ...answers]).toEqual([fact, person, reached && says ? [says] : [], reached && several ? [several] : []]);
+        expect([fact, hasUnlistedFact(program, alone({ ...person, [fact]: value }), 1)]).toEqual([fact, false]);
+      }
+    }
+    const count: Record<string, Record<string, number>> = { "us-ca-snap": { work: 13, "time limit": 3 }, "us-co-snap": { work: 31, "time limit": 8 }, "us-ny-snap": { work: 4 } };
+    expect(kinds).toEqual(count[slug]);
+  });
+
+  it("California: the time limit that MPP 63-403.1 names is one for noncitizens, so it stands beside one", () => {
+    const program = getProgram("us-ca-snap")!;
+    const LIMIT = { federal_food_stamp_program_time_limit_has_expired: true };
+    const says = (person: Facts, one = false) => stoppedBy(program, { ...LIMIT, ...person }, one).map((stop) => stop.says);
+    for (const person of [{ member_age: 67 }, { member_age: 67, member_is_us_citizen: true }, { member_age: 40, member_is_pregnant: true }] as Facts[]) expect([says(person), says(person, true)]).toEqual([[], []]);
+    for (const person of [{ member_age: 40 }, { member_age: 62 }, { member_age: 67, member_is_us_citizen: false }] as Facts[]) expect([person, says(person)]).toEqual([person, ["member"]]);
+  });
+
+  it("three months of the limit, an unverified cost and a noncitizen's plans count only where something hangs on them", () => {
+    const says = (slug: string, facts: Facts) => stoppedBy(getProgram(slug)!, facts, true).map((stop) => stop.says);
+    const MONTHS = "snap_abawd_countable_months_in_three_year_period";
+    for (const [slug, facts] of [["us-ca-snap", { abawd_subsequently_stops_meeting_work_requirement: true }], ["us-co-snap", { abawd_fulfills_work_requirements: false }]] as Array<[string, Facts]>) {
+      for (const months of [0, 1, 2, "2"]) expect([slug, months, says(slug, { ...facts, [MONTHS]: months })]).toEqual([slug, months, []]);
+      for (const months of [3, 4, "", false] as Array<Facts[string]>) expect([slug, months, says(slug, { ...facts, [MONTHS]: months })]).toEqual([slug, months, ["cannot_tell"]]);
+    }
+    // Denied for it is something else than having months left.
+    expect(says("us-co-snap", { individual_denied_eligibility_under_abawd_time_limit: true, [MONTHS]: 2 })).toEqual(["cannot_tell"]);
+    for (const [slug, fact, costs] of [
+      ["us-ca-snap", "expense_not_verified", ["household_shelter_costs_incurred", "snap_total_medical_expenses", "snap_allowable_monthly_dependent_care_expenses", "snap_allowable_monthly_child_support_payments", "snap_claimed_homeless_shelter_deduction", "household_has_heating_and_cooling_costs_separate_from_rent_or_mortgage"]],
+      ["us-co-snap", "household_failed_to_provide_sufficient_information_or_verification_regarding_deductible_expense", ["household_shelter_costs_incurred", "total_medical_expenses", "dependent_care_expenses_paid", "average_monthly_child_support_paid", "household_pays_telephone_service_cost", "household_incurred_or_anticipated_heating_or_cooling_costs_separate_from_rent_or_mortgage"]],
+    ] as Array<[string, string, string[]]>) {
+      const isYes = (name: string) => slotsOf(getProgram(slug)!).find((slot) => slot.name === name)!.dtype === "bool";
+      expect(says(slug, { [fact]: true })).toEqual([]);
+      for (const cost of costs) expect([cost, says(slug, { [fact]: true, [cost]: isYes(cost) ? true : 100 }), says(slug, { [fact]: true, [cost]: isYes(cost) ? false : 0 })]).toEqual([cost, ["cannot_tell"], []]);
+    }
+    for (const slug of slugs) for (const [citizen, answer] of [[true, []], [false, ["cannot_tell"]]] as const) expect(says(slug, { member_intended_to_abandon_united_states_residency: true, member_is_us_citizen: citizen })).toEqual(answer);
+  });
+
+  it.each(slugs)("%s: a word on full-time studies is harmless for one of several people, beside college for somebody alone, and at an age that the student rule leaves out, but not beside less than half time", (slug) => {
+    const program = getProgram(slug)!;
+    const [COLLEGE, TRADE, HALF] = ["enrolled_in_college_or_university_degree_program", "enrolled_in_business_technical_trade_or_vocational_school_requiring_high_school_diploma", "enrolled_at_least_half_time"];
+    for (const fact of ["member_is_full_time_student", ...(slug === "us-co-snap" ? ["student_is_full_time_student"] : [])]) {
+      const stops = (beside: Facts, size = 1) => hasUnlistedFact(program, alone({ ...beside, [fact]: true }), size);
+      expect([{ [COLLEGE]: true, [HALF]: true }, { [TRADE]: true, [HALF]: true }, { [COLLEGE]: true }].map((beside) => stops(beside))).toEqual([false, false, false]);
+      expect([{}, { [HALF]: true }, { [COLLEGE]: true, [HALF]: false }, { [COLLEGE]: false }].map((beside) => stops(beside))).toEqual([true, true, true, true]);
+      expect([17, 18, 49, 50].map((member_age) => stops({ member_age }))).toEqual([false, true, true, false]);
+      expect(stops({}, 2)).toBe(false);
+    }
+  });
+
+  it("an age under another name is harmless beside the same one, and stops the result beside another", () => {
+    for (const [slug, name] of [["us-ca-snap", "individual_age"], ["us-co-snap", "individual_age"], ["us-co-snap", "individual_age_years"]]) {
+      expect([{ member_age: 52 }, { member_age: "52" }, { member_age: 20 }, {}].map((beside) => hasUnlistedFact(getProgram(slug)!, alone({ ...beside, [name]: 52 } as Facts), 1))).toEqual([false, false, true, true]);
     }
   });
 
@@ -200,7 +312,7 @@ describe("the facts that stop a SNAP result", () => {
     const { stops, adverse } = listsOf(slug);
     for (const { fact, value = true, alone: says, several, unless = [] } of stops) {
       const facts = { ...against(unless[0]), [fact]: value };
-      expect([fact, stoppedBy(program, facts, true), stoppedBy(program, facts, false)]).toEqual([fact, says ? [{ fact, says }] : [], [{ fact, says: several }]]);
+      expect([fact, stoppedBy(program, facts, true), stoppedBy(program, facts, false)]).toEqual([fact, says ? [{ fact, says }] : [], several ? [{ fact, says: several }] : []]);
       if (!adverse.includes(fact) && !stops.some((one) => one.fact === fact && (one.value ?? true) !== value)) expect([fact, stoppedBy(program, { [fact]: !value }, true), stoppedBy(program, {}, false)]).toEqual([fact, [], []]);
     }
     for (const fact of adverse) for (const one of [true, false]) expect([fact, stoppedBy(program, { [fact]: true }, one), hasUnlistedFact(program, alone({ [fact]: true }), 1)]).toEqual([fact, [{ fact, says: "cannot_tell" }], false]);

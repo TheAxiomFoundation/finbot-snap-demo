@@ -30,11 +30,14 @@ export type Says = "member" | "cannot_tell" | "missing_report";
 /** Everything that is given has to hold. */
 interface Condition {
   law?: string;
+  /** One of these conditions holds. */
+  any?: string[];
   /** One of these is stated as true, and one of those. */
   true?: string[];
   and_true?: string[];
-  /** One of these is stated as false. */
+  /** One of these is stated as false; none of those is. */
   false?: string[];
+  none_false?: string[];
   /** One of these is stated at all. */
   stated?: string[];
   /** One of these amounts is above 0; none of those is. */
@@ -51,6 +54,8 @@ interface Condition {
   fits?: Array<{ fact: string; from?: number }>;
   /** No age above this is stated. */
   no_age_above?: number;
+  /** One of these numbers is stated, and is at least `from` or less than `under`. */
+  number?: Array<{ fact: string; from?: number; under?: number }>;
   /** No fact of this kind is stated: it would be open which one is lifted. */
   without?: string;
 }
@@ -60,9 +65,11 @@ interface Stop {
   kind: string;
   /** The answer that stops the amount: yes, if none is given. */
   value?: boolean;
-  /** The sentence for somebody who lives alone, or null if the rules' answer stands. */
+  /** The other answer, where it isn't the usual one: stated with it the fact counts as not stated. */
+  harmless?: boolean;
+  /** The sentence for somebody who lives alone and for several people, or null if the rules' answer stands. */
   alone: Says | null;
-  several: Says;
+  several: Says | null;
   /** What lifts it for everybody, and for somebody who lives alone. */
   unless?: string[];
   alone_unless?: string[];
@@ -112,6 +119,8 @@ interface Lists {
 
 export const MEMBER_FACTS = table as unknown as {
   conditions: Record<string, Condition>;
+  /** What lifts every fact of a kind: the people whom the rule behind it doesn't reach. */
+  unless_by_kind: Record<string, string[]>;
   /** Named facts about a rule that a harmless one can lift, with its cause:
    *  beside any other the rules' $0 stands. */
   named_and_lifted: Record<string, string>;
@@ -146,14 +155,19 @@ function holds(name: string, beside: Facts[], size: number | null, { kinds, valu
   const one = (names: string[] | undefined, test: (value: Facts[string] | undefined) => boolean) => !names || beside.some((own) => names.some((fact) => test(own[fact])));
   const above = (value: Facts[string] | undefined) => Number(value ?? 0) > 0;
   return (
-    one(condition.true, (value) => value === true) && one(condition.and_true, (value) => value === true) && one(condition.false, (value) => value === false) &&
+    (!condition.any || condition.any.some((other) => holds(other, beside, size, { kinds, value }))) &&
+    !(condition.none_false && one(condition.none_false, (value) => value === false)) && one(condition.true, (value) => value === true) && one(condition.and_true, (value) => value === true) && one(condition.false, (value) => value === false) &&
     one(condition.stated, (value) => value !== undefined) && one(condition.above_zero, above) && !(condition.none_above_zero && one(condition.none_above_zero, above)) &&
     (size ?? 1) >= (condition.size_at_least ?? 1) && (!condition.equals_size || Number(value) === size) && one(condition.same_as, (stated) => !isBlank(stated) && isSame(stated!, value!)) &&
     (!condition.fits || fits(condition.fits, beside, value!)) &&
     (condition.no_age_above === undefined || beside.every((own) => (statedAge(own) ?? 0) <= condition.no_age_above!)) &&
+    (!condition.number || condition.number.some(({ fact, from = -Infinity, under = Infinity }) => one([fact], (value) => typeof value !== "boolean" && !isBlank(value) && Number(value) >= from && Number(value) < under))) &&
     (condition.without === undefined || !kinds?.has(condition.without))
   );
 }
+
+/** Whether somebody's own facts meet a condition. */
+export const meets = (name: string, own: Facts): boolean => holds(name, [own], null);
 
 const isSet = ({ value = true }: Stop, stated: Facts[string] | undefined) =>
   typeof stated === "boolean" ? stated === value : Number(stated ?? 0) > 0;
@@ -168,7 +182,7 @@ export function stoppedBy(program: CatalogProgram, own: Facts, alone: boolean): 
   return [
     ...stated.flatMap((one) => {
       const says = alone ? one.alone : one.several;
-      return says === null || lifted(one.unless) || (alone && lifted(one.alone_unless)) ? [] : [{ fact: one.fact, says }];
+      return says === null || lifted(MEMBER_FACTS.unless_by_kind[one.kind]) || lifted(one.unless) || (alone && lifted(one.alone_unless)) ? [] : [{ fact: one.fact, says }];
     }),
     ...adverse.flatMap((name) => (own[name] === true ? [{ fact: name, says: "cannot_tell" as const }] : [])),
   ];
@@ -204,7 +218,7 @@ function unusedFacts(program: CatalogProgram, facts: Facts, lists: Lists): strin
   const inputs = unusedInputs(program);
   return Object.entries(facts).flatMap(([name, value]) => {
     const usual = inputs.get(name);
-    return usual === undefined || isUsual(value, usual) || (typeof usual !== "boolean" && !lists.harmless_numbers) ? [] : [name];
+    return usual === undefined || isUsual(value, usual) || lists.stops.some((one) => one.fact === name && one.harmless === value) || (typeof usual !== "boolean" && !lists.harmless_numbers) ? [] : [name];
   });
 }
 
