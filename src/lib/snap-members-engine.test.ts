@@ -587,6 +587,23 @@ describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real en
     }
   });
 
+  it.each(slugs)("%s: in a chat, a refusal stands beside a call of the same step that leaves the reason out, and after one that drops a second age", async (slug) => {
+    const turns = [{ role: "user", text: "SNAP? I have no savings and I'm not disabled." }, { role: "assistant", text: `${SNAP_QUESTION} ${STATE_QUESTION} ${CITY_QUESTION}` }, { role: "user", text: "No." }] as const;
+    const person: Facts = { member_age: 40, member_is_us_citizen: true };
+    const stop = MEMBER_FACTS.programs[slug].stops.find(({ fact, several, value }) => several === "member" && value === undefined && getProgram(slug)!.inputs.Person.some(({ name }) => name === fact))!.fact;
+    const two = (own: Facts) => ({ program: slug, period: SNAP_TEST_PERIOD, facts: { ...answers(slug).facts, household_size: 2 }, members: [{ facts: { ...person, ...own } }, { facts: person }] });
+    for (const calls of [[{ [stop]: true }, {}], [{}, { [stop]: true }]] as Facts[][]) {
+      const inChat = createTools(undefined, turns);
+      const results = await Promise.all(calls.map((own) => inChat.compute.execute!(two(own), context)));
+      expect(results.filter((one) => "error" in one)).toEqual([expect.objectContaining(refusal(slug, "member"))]);
+      for (const one of results) expect(one).not.toHaveProperty("after_refusal");
+    }
+    const student = { member_age: 52, enrolled_in_college_or_university_degree_program: true, enrolled_at_least_half_time: true };
+    const inChat = createTools(undefined, turns);
+    for (const own of [{ ...student, student_age: 20 }, student] as Facts[]) expect(await inChat.compute.execute!(two(own), context), JSON.stringify(own)).toMatchObject(refusal(slug, "cannot_tell"));
+    expect(benefitOf(await createTools(undefined, turns).compute.execute!(two(student), context))).toBe(546);
+  });
+
   it.each(slugs)("%s: a number said under two names gives the amount if both are the same", async (slug) => {
     if (slug === "us-ca-snap") return;
     const [READ, ...NAMES] = slug === "us-ny-snap" ? ["member_weekly_work_hours", "employed_hours_per_week"] : ["liquid_resource_current_redemption_rate", "checking_account_balances"];
