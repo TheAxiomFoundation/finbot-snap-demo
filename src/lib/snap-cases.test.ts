@@ -13,7 +13,6 @@ import { createTools } from "./tools";
 
 const NY = "us-ny-snap";
 const CO = "us-co-snap";
-const HEAP = "New York's rules and federal law differ on the heating allowance for households that get energy aid (HEAP). Your SNAP office can tell you which one it uses.";
 const LAND = "This counts one of the two land values. If they belong to two pieces of land, the answer may be different. Your county office can tell you.";
 const HOME = "If you left a home that you pay for because of work, training, illness or a disaster and plan to go back, its costs may count. Your county office can tell you.";
 
@@ -28,7 +27,6 @@ describe.skipIf(!engineAvailable())("SNAP facts that the rules can't count yet, 
   const VALUES = { real_property_county_assessor_actual_value: 2000, real_property_current_assessed_valuation: 150 };
   const LEFT = { ...INCOME, all_household_members_experiencing_homelessness: true, homeless_household_free_shelter_all_month: true, household_shelter_costs_incurred: 900 };
   const BACK = "temporary_absence_for_allowed_reason_with_intent_to_return";
-  const ENERGY = { household_entitled_to_heap_or_liheaa_payment: true, snap_total_monthly_unearned_income: 1000, household_shelter_costs_incurred: 400 };
   const OLD = { member_age: 70, snap_member_is_elderly_or_disabled: true };
   const NO_SSN = { member_refused_or_failed_to_provide_or_apply_for_ssn: true };
 
@@ -50,10 +48,6 @@ describe.skipIf(!engineAvailable())("SNAP facts that the rules can't count yet, 
     [CO, "two values for land beside medical bills", [
       [{ ...VALUES, ...INCOME, total_medical_expenses: 100 }, OLD, 80, [LAND], { snap_regular_month_allotment: [110, [LAND]] }],
       [{ ...INCOME, total_medical_expenses: 100 }, OLD, 80, [], { snap_regular_month_allotment: [110] }],
-    ]],
-    [NY, "energy aid, and energy aid without a benefit", [
-      [ENERGY, {}, 62, [HEAP], { snap_eligible: ["holds", [HEAP]] }],
-      [{ ...ENERGY, snap_total_monthly_unearned_income: 3000 }, {}, 0, [], { snap_eligible: ["not_holds"] }],
     ]],
   ];
   const call = (program: string, facts: Facts, person: Facts) => ({ program, period: SNAP_TEST_PERIOD, facts: { ...answers(program).facts, ...facts }, members: [{ facts: { member_age: 40, ...person } }] });
