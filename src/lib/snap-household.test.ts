@@ -122,6 +122,17 @@ describe("an age of 60 or over without \"60 or over or disabled\"", () => {
           expect(result).toMatchObject({ kind: "age_contradicts_answer", error: expect.stringMatching(/^The person is 60, but wasn't given/) });
         }
       }
+      // Disability benefits without a word on it, too: a yes or a no settles it.
+      const BENEFITS = { member_age: 35, member_receives_blindness_or_disability_benefits: true };
+      for (const result of await both(undefined, slug, { facts: { household_size: 1, ...BENEFITS } })) {
+        expect(result).toMatchObject({ kind: "age_contradicts_answer", error: expect.stringMatching(/^The person gets disability benefits, but wasn't given/) });
+      }
+      expect(runCompiled).not.toHaveBeenCalled();
+      for (const said of [true, false]) {
+        const [settled] = await both(undefined, slug, { facts: { household_size: 1, ...BENEFITS, [ELDERLY]: said } });
+        expect(settled).toMatchObject({ primary_output: "snap_benefit" });
+      }
+      vi.mocked(runCompiled).mockClear();
       const [second] = await both(undefined, slug, { facts: { household_size: 2 }, members: [{ facts: { member_age: 40 } }, { facts: { student_age: 70 } }] });
       expect(second).toMatchObject({ kind: "age_contradicts_answer", error: expect.stringMatching(/^Person 2 is 70, but/) });
       expect(runCompiled).not.toHaveBeenCalled();

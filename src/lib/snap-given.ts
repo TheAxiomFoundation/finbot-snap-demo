@@ -77,6 +77,9 @@ const WORK_FAILED = /^(?!student).*(work|abawd|employment).*(disqualified|noncom
 /** New York's facts about a person's cash assistance or SSI. */
 const CASH = /family_assistance|safety_net|ssi_benefits/;
 
+/** Beside a disability in other words: the rules go by the one input. */
+const NOT_COUNTED = "nobody is counted as 60 or over or disabled for the income and shelter limits";
+
 /** Facts about each person, and what it means when they hold. */
 const PEOPLE: Array<{ when: (is: (slot: string) => boolean) => boolean; one: string; all: string; none: string }> = [
   {
@@ -153,8 +156,7 @@ export function takenAsGiven(options: BuildOptions): string {
   const holds = (id: string, slot: string) => sent.get(slot)?.get(id) === true;
   for (const { when, one, all, none } of PEOPLE) {
     const count = people.filter((id) => when((slot) => holds(id, slot))).length;
-    // Somebody said to be disabled in other words isn't said not to be.
-    if (count === 0) facts.push(...(none === PEOPLE[0].none && saysDisabled(options) ? [] : [none]));
+    if (count === 0) facts.push(none === PEOPLE[0].none && saysDisabled(options) ? NOT_COUNTED : none);
     else if (count === people.length && count > 1) facts.push(all);
     else facts.push(people.length === 1 ? `the person ${one}` : count === 1 ? `1 person ${one}` : `${count} people: each ${one}`);
     if (none !== EVERYBODY_CITIZEN || count === 0) continue;

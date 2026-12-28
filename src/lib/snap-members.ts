@@ -18,7 +18,7 @@ import type { CatalogOutput, CatalogProgram } from "./catalog";
 import { EngineError, readOutput, runCompiled, type ExecutionRequest } from "./engine";
 import { buildRequest, isMemberCountSlot, queryKey, type BuildOptions, type Facts, type MemberSpec } from "./request-builder";
 import { memberFacts, statedAge } from "./snap-household";
-import { hasUnlistedFact, isOtherResult, keepsZero, liftedBy, meets, statedFacts, stoppedBy, zeroCauses, type Says } from "./snap-member-facts";
+import { hasUnlistedFact, isOtherResult, keepsZero, liftedBy, meets, statedFacts, states, stoppedBy, zeroCauses, type Says } from "./snap-member-facts";
 
 const HIGHER_LIMIT = "calfresh_mce_member_household_exclusion_applies";
 /** The member rules, as California, Colorado and New York name them, and the
@@ -140,6 +140,15 @@ export function withStudentFacts(options: BuildOptions): BuildOptions {
 /** Whether a student's age is stated twice, with two values. For anybody else
  *  the student rule's own age decides nothing. */
 const agesDiffer = (own: Facts) => inCollege(own) && isNumber(own[AGE]) && isNumber(own[STUDENT_AGE]) && Number(own[AGE]) !== Number(own[STUDENT_AGE]);
+
+/** Whether a call says all that an earlier one said, of the household and of
+ *  each person in the same place. The app itself adds or leaves out the student
+ *  rule's own age. */
+export function saysAll(options: BuildOptions, earlier: BuildOptions): boolean {
+  const [now, before] = [memberFacts(options), memberFacts(earlier)];
+  return now.length >= before.length && before.every((own, i) =>
+    Object.keys(own).every((name) => (name === STUDENT_AGE ? ageOf(now[i]) === ageOf(own) : states({ facts: now[i] }, name, null, [own[name]]) || String(own[name] ?? "").trim() === "")));
+}
 
 /** What a member's facts leave open that would hide a rule the person fails.
  *  An unstated age is 0, which exempts from the student and work rules; "in
@@ -270,7 +279,8 @@ async function zeroMayBeLifted(options: BuildOptions, size: number | null): Prom
   return (await fullMonth(letIn(options)))?.benefit !== 0;
 }
 
-const liftedCauses = ({ program, facts, members }: BuildOptions, size: number | null): ReadonlySet<string> =>
+/** The causes of a $0 that a stated fact could lift. */
+export const liftedCauses = ({ program, facts, members }: BuildOptions, size: number | null): ReadonlySet<string> =>
   new Set(statedFacts({ facts, members }).flatMap((stated) => liftedBy(program, stated, size)));
 
 /** What lets somebody pass a rule about the person, whatever else is stated. */

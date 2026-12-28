@@ -279,7 +279,7 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
     /** The last refusal for each program, and those for a member who can't get
      *  SNAP. */
     const refusals = new Map<string, string>();
-    const barred = new Set<string>();
+    const barred = new Map<string, string>();
     /** Programs whose question on care costs stands for the rest of the answer. */
     const asked = new Set<string>();
     /** Refusals that a later call of the answer can correct, until it gives a result. */
@@ -299,9 +299,9 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
       outcomes.push(outcome);
       for (const slug of refusedIn(outcome)) paused.add(slug);
       for (const reason of withheldIn(outcome)) refused.add(reason);
-      const { kind, program, error, taken_as_given, not_calculated, name, value, outputs, until_corrected } = fields(outcome.result);
+      const { kind, program, error, taken_as_given, not_calculated, name, value, outputs, until_corrected, after_refusal } = fields(outcome.result);
       if (kind === MEMBER_REFUSAL && until_corrected) uncorrected.set(String(program), String(error));
-      else if (kind === MEMBER_REFUSAL) barred.add(String(error));
+      else if (kind === MEMBER_REFUSAL) barred.set(String(program), String(error));
       if (SNAP_REFUSALS.has(String(kind))) refusals.set(String(program), String(error));
       // An income tax waits for the taxable income, beside another result of the
       // same call too. Once a call of the answer gave a result that rests on it,
@@ -319,7 +319,11 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
       const slug = snapResultFor(outcome);
       if (slug && asked.has(slug)) return;
       if (slug) calculated.add(slug);
-      if (slug && !(typeof name === "string" && isOtherResult(getProgram(slug)!, name))) uncorrected.delete(slug);
+      if (slug && !(typeof name === "string" && isOtherResult(getProgram(slug)!, name))) {
+        uncorrected.delete(slug);
+        // A fuller call was looked at by itself, and gave a result.
+        if (after_refusal) barred.delete(slug);
+      }
       if (taken_as_given) given.push({ ...(taken_as_given as Given), program: slug ?? "" });
       const { facts_applied } = fields(fields(outcome.result).applied);
       if (facts_applied && calculatedFor(outcome)?.slug === "us-ca-snap") {
@@ -342,7 +346,7 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
      *  others. */
     const shown = () => [
       ...[...paused].map(pausedReply),
-      ...new Set([...barred, ...uncorrected.values()]),
+      ...new Set([...barred.values(), ...uncorrected.values()]),
       ...[...refusals].flatMap(([program, text]) => (calculated.has(program) ? [] : [text])),
     ];
     const release = (atEnd: boolean): string => {

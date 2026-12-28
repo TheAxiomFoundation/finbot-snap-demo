@@ -43,7 +43,7 @@ import { FIRST_MONTH, resultOf, takenAsGiven, type Given } from "./snap-given";
 import { linesFor, sentencesUnder, withLines, type Line } from "./snap-cases";
 import { ageContradiction, careContradiction, questionBefore, SNAP_TABLE_VALUES, type ChatTurn, type HouseholdQuestion } from "./snap-household";
 import { isNamed, isOtherResult, misnamedFacts, states, underReadNames, type Misnamed } from "./snap-member-facts";
-import { besideNothing, householdSize, leftOpen, memberRefusal, memberRules, withStudentFacts, type MemberRefusal } from "./snap-members";
+import { besideNothing, householdSize, leftOpen, memberRefusal, memberRules, saysAll, withStudentFacts, type MemberRefusal } from "./snap-members";
 import { undeterminedSnap } from "./snap-undetermined";
 import { shownProgram, withheldFor, withheldReply, withoutWithheld } from "./withheld-results";
 
@@ -329,10 +329,15 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
    *  chat that holds for the rest of the answer: leaving the member out of the
    *  next call would bring the amount back. One for a fact on no list isn't
    *  kept from a call that fails on its inputs: the next call may name that fact
-   *  rightly. */
-  const barredHere = new Map<string, MemberRefusal>();
+   *  rightly. A later call that says all that the refused one said, and more, is
+   *  looked at by itself. */
+  const barredHere = new Map<string, { refusal: MemberRefusal; call: BuildOptions }>();
+  const barredFor = (options: BuildOptions): MemberRefusal | undefined => {
+    const barred = barredHere.get(options.program.slug);
+    return barred && (barred.call === options || !saysAll(options, barred.call)) ? barred.refusal : undefined;
+  };
   const noteBarred = (refusal: MemberRefusal, options: BuildOptions) => {
-    if (chat && refusal.kind === "member_cannot_get_snap" && (!refusal.other_results_stand || isBuilt(options))) barredHere.set(refusal.program, refusal);
+    if (chat && refusal.kind === "member_cannot_get_snap" && (!refusal.other_results_stand || isBuilt(options)) && !barredFor(options)) barredHere.set(refusal.program, { refusal, call: options });
   };
   const refusalFor = async (options: BuildOptions) => {
     const barred = await memberRefusal(options);
@@ -362,7 +367,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
       // What else in the call stops SNAP does so as beside the right name: its sentence goes out at once.
       const barred = await memberRefusal(withStudentFacts(underReadNames(options, householdSize(options)))).catch(() => null);
       if (barred) noteBarred(barred, options);
-      if (barredHere.has(program.slug)) return null;
+      if (barredFor(options)) return null;
     }
     const names = [...new Set(found.flatMap(({ reads, alone }) => (alone ? [reads] : [])))];
     if (names.length === 0) return null;
@@ -404,11 +409,12 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
     return question;
   };
   /** What a SNAP result took as given, for the line under the answer. */
-  const given = (options: BuildOptions, name: string, value: unknown, firstMonth = false, lines: readonly Line[] = []): { taken_as_given?: Given } => {
+  const given = (options: BuildOptions, name: string, value: unknown, firstMonth = false, lines: readonly Line[] = []): { taken_as_given?: Given; after_refusal?: true } => {
     if (options.program.program_id !== "snap") return {};
     const { sentences, not_asked, student } = withLines(lines, name, value);
     const printed_notes = firstMonth ? [] : sentencesUnder(options, name, value);
     return {
+      ...(barredHere.has(options.program.slug) && { after_refusal: true }),
       taken_as_given: {
         result: firstMonth ? FIRST_MONTH : resultOf(name, value), facts: takenAsGiven(options),
         ...(not_asked && { not_asked }), ...(student && { student }), ...(sentences.length > 0 && { sentences }), ...(printed_notes.length > 0 && { printed_notes }),
@@ -546,7 +552,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           };
           const question = await askedFirst(options);
           if (question) return question;
-          const before = barredHere.get(program.slug) ?? notCorrected(options);
+          const before = barredFor(options) ?? notCorrected(options);
           if (before) return withOthers(before);
           const open = undeterminedSnap(options);
           open.catch(() => {}); // It's read below; the refusal doesn't hang on its run, nor on the one for the lines.
@@ -606,7 +612,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           const other = isOtherResult(program, meta.name);
           const question = await askedFirst(options, { tableValue, other });
           if (question) return question;
-          const before = tableValue ? undefined : barredHere.get(program.slug) ?? (other ? undefined : notCorrected(options));
+          const before = tableValue ? undefined : barredFor(options) ?? (other ? undefined : notCorrected(options));
           if (before && !(before.other_results_stand && other)) return before;
           const personal = memberRules(program).some((rule) => rule.name === meta.name);
           const open = tableValue ? Promise.resolve(null) : undeterminedSnap(options, personal);

@@ -38,11 +38,13 @@
     "several_people": {"size_at_least": 2},
     "enrolled": {"law": "7 CFR 273.5(a)", "true": ["enrolled_in_college_or_university_degree_program", "enrolled_in_business_technical_trade_or_vocational_school_requiring_high_school_diploma"], "none_false": ["enrolled_at_least_half_time"]},
     "outside_the_student_rule_by_age": {"law": "7 CFR 273.5(a) and (b)(1)", "number": [{"fact": "member_age", "under": 18}, {"fact": "member_age", "from": 50}]},
-    "eligible_as_a_student": {"law": "7 CFR 273.5(a) and 273.7(b)(1)(viii); 10 CCR 2506-1, 4.300", "true": ["member_student_enrolled_at_least_half_time_and_student_eligible", "eligible_household", "household_approved_at_time_of_recertification", "household_composition_student_and_striker_eligibility_criterion_met", "household_determined_eligible", "household_determined_eligible_for_initial_month", "household_determined_eligible_for_next_subsequent_month", "household_determined_eligible_for_recertification", "household_determined_eligible_for_snap", "household_determined_eligible_for_subsequent_month", "household_determined_eligible_to_receive_benefits_for_initial_month", "household_determined_eligible_to_receive_benefits_for_subsequent_month", "household_eligible", "household_eligible_for_snap", "household_entitled_to_benefits_for_following_month", "household_entitled_to_benefits_for_initial_month", "household_entitled_to_benefits_in_next_month", "household_found_eligible", "household_found_eligible_for_recertification", "household_fulfills_eligibility_requirements", "household_meets_all_financial_and_nonfinancial_criteria_unless_specifically_exempt", "household_meets_all_snap_eligibility_requirements"]},
+    "eligible_as_a_student": {"law": "7 CFR 273.5(a) and 273.7(b)(1)(viii); 10 CCR 2506-1, 4.300", "true": ["member_student_enrolled_at_least_half_time_and_student_eligible", "eligible_household", "household_approved_at_time_of_recertification", "household_composition_student_and_striker_eligibility_criterion_met", "household_determined_eligible", "household_determined_eligible_for_initial_month", "household_determined_eligible_for_recertification", "household_determined_eligible_for_snap", "household_determined_eligible_to_receive_benefits_for_initial_month", "household_eligible", "household_eligible_for_snap", "household_entitled_to_benefits_for_initial_month", "household_found_eligible", "household_found_eligible_for_recertification", "household_fulfills_eligibility_requirements", "household_meets_all_financial_and_nonfinancial_criteria_unless_specifically_exempt", "household_meets_all_snap_eligibility_requirements"]},
     "term_not_begun": {"law": "7 CFR 273.5(c)", "false": ["student_school_term_has_begun", "student_started_classes_for_school_term"]},
     "outside_the_student_rule": {"any": ["eligible_as_a_student", "term_not_begun"]},
     "full_time_says_nothing_more": {"any": ["several_people", "enrolled", "outside_the_student_rule_by_age"]},
     "age_stated": {"same_as": ["member_age"]},
+    "hours_stated": {"same_as": ["member_weekly_work_hours"]},
+    "savings_stated": {"same_as": ["liquid_resource_current_redemption_rate"]},
     "number_of_people": {"equals_size": true},
     "heating_or_cooling": {"true": ["household_incurred_or_anticipated_heating_or_cooling_costs_separate_from_rent_or_mortgage"]},
     "energy_assistance": {"true": ["household_entitled_to_heap_or_liheaa_payment"]},
@@ -243,12 +245,12 @@
         {"fact": "required_application_verification_requested"},
         {"fact": "seasonal_farmworker_household", "lifts": ["work_rules", "time_limit"]},
         {"fact": "snap_unit_consists_of_an_individual_living_alone"},
-        {"fact": "snap_unit_is_woman_or_women_with_children", "lifts": ["work_rules", "time_limit", "student_rule"]},
+        {"fact": "snap_unit_is_woman_or_women_with_children", "lifts": ["work_rules", "time_limit", "student_rule"], "lifts_if": "several_people"},
         {"fact": "snap_unit_members_are_temporary_residents_of_shelter_for_battered_women_or_children", "lifts": ["two_households", "work_rules", "time_limit"]},
         {"fact": "sponsored_alien_has_gained_united_states_citizenship", "lifts": ["status_rule"]},
         {"fact": "spouse_is_deceased", "lifts": ["status_rule"]},
         {"fact": "transportation_unavailable", "lifts": ["work_rules", "time_limit", "student_rule"]},
-        {"fact": "vehicle_necessary_for_transport_of_physically_disabled_household_member", "only_if": "older_or_disabled", "lifts": ["work_rules", "time_limit", "student_rule", "limits"]},
+        {"fact": "vehicle_necessary_for_transport_of_physically_disabled_household_member", "only_if": "older_or_disabled", "lifts": ["work_rules", "time_limit", "student_rule", "limits"], "lifts_if": "beside_snap_countable_financial_resources"},
         {"fact": "vehicle_used_to_produce_earned_income", "only_if": "earnings", "lifts": ["limits"], "lifts_if": "beside_snap_countable_financial_resources"},
         {"fact": "would_otherwise_remain_eligible_for_federal_benefits", "lifts": ["student_rule"]}
       ],
@@ -299,7 +301,7 @@
         {"fact": "household_member_count", "only_if": "number_of_people"},
         {"fact": "individual_age", "only_if": "age_stated"},
         {"fact": "member_american_indian_blood_fraction", "only_if": "half_american_indian"},
-        {"fact": "member_parole_period_years"},
+        {"fact": "member_parole_period_years", "lifts": ["status_rule"]},
         {"fact": "member_qualifying_quarters", "only_if": "forty_quarters"},
         {"fact": "number_of_days_in_month"},
         {"fact": "working_days_after_verification_received"}
@@ -920,7 +922,7 @@
         {"fact": "notice_informed_household_responsible_for_rescheduling_interview"},
         {"fact": "notice_of_action_indicates_household_period_of_eligibility", "lifts": ["student_rule"]},
         {"fact": "notice_of_action_indicates_period_of_certification", "lifts": ["student_rule"]},
-        {"fact": "notice_of_action_indicates_snap_allotment", "lifts": ["student_rule"]},
+        {"fact": "notice_of_action_indicates_snap_allotment"},
         {"fact": "notice_of_expiration_mailed"},
         {"fact": "notice_of_expiration_provided_to_household"},
         {"fact": "notice_of_missed_interview_mailed_to_household"},
@@ -962,7 +964,7 @@
         {"fact": "person_is_non_citizen", "only_if": "not_a_citizen"},
         {"fact": "person_is_snap_applicant_or_recipient"},
         {"fact": "person_is_woman"},
-        {"fact": "person_is_woman_or_woman_with_children", "lifts": ["work_rules", "time_limit", "student_rule"]},
+        {"fact": "person_is_woman_or_woman_with_children", "lifts": ["work_rules", "time_limit", "student_rule"], "lifts_if": "several_people"},
         {"fact": "person_not_residing_within_ssa_office_jurisdiction_but_resides_within_county_jurisdiction"},
         {"fact": "person_paroled_into_united_states_for_at_least_one_year", "lifts": ["status_rule"]},
         {"fact": "person_participates_in_vocational_rehabilitation", "lifts": ["work_rules", "time_limit"]},
@@ -1262,6 +1264,7 @@
         {"fact": "calendar_days_from_application_date"},
         {"fact": "calendar_days_from_application_to_requested_verification"},
         {"fact": "certification_period_months"},
+        {"fact": "checking_account_balances", "only_if": "savings_stated"},
         {"fact": "credited_work_quarters_under_title_ii", "only_if": "forty_quarters"},
         {"fact": "days_since_application_filed"},
         {"fact": "ebt_benefits_available_calendar_days_after_application"},
@@ -1282,7 +1285,7 @@
         {"fact": "mailed_notice_specified_date_allows_calendar_days_mail_time"},
         {"fact": "mailed_notice_specified_date_gives_household_calendar_days_to_respond"},
         {"fact": "member_american_indian_blood_fraction", "only_if": "half_american_indian"},
-        {"fact": "member_parole_period_years"},
+        {"fact": "member_parole_period_years", "lifts": ["status_rule"]},
         {"fact": "member_qualifying_quarters", "only_if": "forty_quarters"},
         {"fact": "months_since_last_completed_interview"},
         {"fact": "months_since_last_household_interview"},
@@ -1393,7 +1396,7 @@
         {"fact": "sponsored_alien_has_gained_united_states_citizenship", "lifts": ["status_rule"]},
         {"fact": "spouse_is_deceased", "lifts": ["status_rule"]},
         {"fact": "state_agency_included_in_national_performance_measure_calculation"},
-        {"fact": "vehicle_necessary_for_transport_of_physically_disabled_household_member", "only_if": "older_or_disabled", "lifts": ["work_rules", "time_limit", "student_rule", "limits"]},
+        {"fact": "vehicle_necessary_for_transport_of_physically_disabled_household_member", "only_if": "older_or_disabled", "lifts": ["work_rules", "time_limit", "student_rule", "limits"], "lifts_if": "beside_snap_countable_financial_resources"},
         {"fact": "vehicle_used_to_produce_earned_income", "only_if": "earnings", "lifts": ["limits"], "lifts_if": "beside_snap_countable_financial_resources"}
       ],
       "zero_causes": [
@@ -1420,8 +1423,9 @@
         "person_age_years": {"reads": "member_age"}
       },
       "harmless_numbers": [
+        {"fact": "employed_hours_per_week", "only_if": "hours_stated"},
         {"fact": "member_american_indian_blood_fraction", "only_if": "half_american_indian"},
-        {"fact": "member_parole_period_years"},
+        {"fact": "member_parole_period_years", "lifts": ["status_rule"]},
         {"fact": "member_qualifying_quarters", "only_if": "forty_quarters"}
       ]
     }

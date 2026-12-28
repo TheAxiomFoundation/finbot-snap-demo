@@ -91,7 +91,7 @@ describe("what a SNAP result took as given", () => {
   });
 
   it("doesn't say that nobody is disabled beside a disability, a benefit for one or being unfit for work, in any words", () => {
-    const NOBODY = "nobody is 60 or over or disabled";
+    const [NOBODY, COUNTED] = ["nobody is 60 or over or disabled", "nobody is counted as 60 or over or disabled for the income and shelter limits"];
     const said: Record<string, string[]> = {
       "us-ca-snap": ["household_includes_elderly_or_disabled_member", "vehicle_necessary_for_transport_of_physically_disabled_household_member", "member_is_ssi_recipient_in_cash_out_state"],
       "us-ny-snap": ["household_includes_elderly_or_disabled_member", "member_receives_family_assistance_nonemergency_safety_net_or_ssi_benefits"],
@@ -102,7 +102,7 @@ describe("what a SNAP result took as given", () => {
       const lines = (fact: string, value: boolean) => (person.has(fact) ? [line(slug, {}, [{ [fact]: value }]), line(slug, {}, [{}, { [fact]: value }])] : [line(slug, { [fact]: value }), line(slug, { [fact]: value }, [{}, {}])]);
       for (const fact of ["member_receives_blindness_or_disability_benefits", "member_physically_or_mentally_unfit_for_employment", "student_physically_or_mentally_unfit", ...said[slug]]) {
         // What it says of the others stands.
-        for (const text of lines(fact, true)) expect([text.includes(NOBODY), text.includes("nobody is in college")], `${slug} ${fact}`).toEqual([false, true]);
+        for (const text of lines(fact, true)) expect([text.includes(NOBODY), text.includes(COUNTED), text.includes("nobody is in college")], `${slug} ${fact}`).toEqual([false, true, true]);
         for (const text of lines(fact, false)) expect(text, `${slug} ${fact}`).toContain(NOBODY);
       }
       // Caring for somebody, or no SSI, says nothing of the kind.

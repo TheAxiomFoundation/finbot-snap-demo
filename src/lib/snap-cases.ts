@@ -5,7 +5,7 @@
  */
 import type { BuildOptions, Facts } from "./request-builder";
 import { memberFacts } from "./snap-household";
-import { aloneWithoutSnap, fullMonth, householdSize, inCollege, readResults } from "./snap-members";
+import { aloneWithoutSnap, fullMonth, householdSize, inCollege, liftedCauses, readResults } from "./snap-members";
 import { partlyExempt } from "./snap-undetermined";
 
 const RETURNS = "temporary_absence_for_allowed_reason_with_intent_to_return";
@@ -140,6 +140,8 @@ const EXEMPTIONS: ReadonlyArray<{ words: string; about: RegExp }> = [
 async function studentLine(options: BuildOptions): Promise<Line[]> {
   const [own] = memberFacts(options);
   if (householdSize(options) !== 1 || !inCollege(own) || own.enrolled_at_least_half_time !== true) return [];
+  // Beside a fact that can lift the student rule nothing is said of the exemptions.
+  if (liftedCauses(options, 1).has("student_rule")) return [];
   if ((await readResults(options, ["snap_member_student_eligible"]))?.values.snap_member_student_eligible !== "not_holds") return [];
   const open = partlyExempt(own, options.facts ?? {}) ? [] : EXEMPTIONS.filter(({ about }) => !Object.keys(own).some((name) => about.test(name))).map(({ words }) => words);
   return [{ when: () => true, given: open.length > 0 ? `no exemption for students applies, such as ${open.join(", ").replace(/, ([^,]*)$/, " or $1")}` : "no other exemption for students applies", for_benefit: true }];

@@ -61,24 +61,29 @@ export function questionBefore(program: CatalogProgram, chat: readonly ChatTurn[
 }
 
 const ELDERLY_SLOT = "snap_member_is_elderly_or_disabled";
+const DISABILITY_BENEFITS = "member_receives_blindness_or_disability_benefits";
 
 /** An age of 60 or over sent for a member who isn't sent as 60 or over or
- *  disabled: the rules don't derive one from the other. For the model to
- *  correct; null when nothing contradicts. */
+ *  disabled, or disability benefits with no word on that: the rules don't
+ *  derive one from the other. For the model to correct; null when nothing
+ *  contradicts. */
 export function ageContradiction(program: CatalogProgram, household: Household): HouseholdQuestion | null {
   const slots = program.program_id === "snap" ? program.inputs[program.member_entity ?? ""] ?? [] : [];
   if (!slots.some((s) => s.name === ELDERLY_SLOT && !s.aux)) return null;
   const everyone = memberFacts(household);
-  const over60 = everyone.flatMap((facts, i) => {
+  const open = everyone.flatMap((facts, i) => {
     const age = statedAge(facts);
-    return age !== null && age >= 60 && facts[ELDERLY_SLOT] !== true ? [everyone.length > 1 ? `Person ${i + 1} is ${age}` : `The person is ${age}`] : [];
+    const says = age !== null && age >= 60 && facts[ELDERLY_SLOT] !== true ? `is ${age}` : facts[DISABILITY_BENEFITS] === true && typeof facts[ELDERLY_SLOT] !== "boolean" ? "gets disability benefits" : null;
+    return says ? [`${everyone.length > 1 ? `Person ${i + 1}` : "The person"} ${says}`] : [];
   });
-  if (over60.length === 0) return null;
+  if (open.length === 0) return null;
   return {
-    error: `${over60.join(" and ")}, but wasn't given as 60 or over or disabled, so Axiom didn't calculate SNAP. Is anybody in your household 60 or over, or disabled?`,
+    error: `${open.join(" and ")}, but wasn't given as 60 or over or disabled, so Axiom didn't calculate SNAP. Is anybody in your household 60 or over, or disabled?`,
     kind: "age_contradicts_answer",
     program: program.slug,
-    hint: `Nothing was calculated. Set ${ELDERLY_SLOT} to true for each member who is 60 or over, and call again.`,
+    hint:
+      `Nothing was calculated. Set ${ELDERLY_SLOT} to true for each member who is 60 or over or gets disability benefits from Social Security, SSI or the VA, and call again. ` +
+      `For other disability benefits the app puts the question to the user: wait for the answer, and send true or false.`,
   };
 }
 
