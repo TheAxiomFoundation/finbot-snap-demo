@@ -707,8 +707,8 @@ describe("the routes", () => {
     const atOnce = await both([[...everybody, ...without], say("Nothing for you.")], question);
     expect(atOnce.text).toContain(MEMBER_CANNOT_GET_SNAP);
     expect(atOnce.results.everybody).toMatchObject({ kind: "member_cannot_get_snap" });
-    // Two calls at once run side by side, as before: the second isn't refused, but it has no amount.
-    expect(atOnce.results.without).toMatchObject({ outputs: expect.arrayContaining([expect.objectContaining({ name: "snap_eligible", value: "holds" }), expect.objectContaining({ name: "snap_benefit", value: null })]) });
+    // The refusal is known before the second of two calls at once is calculated, so it holds for that one too.
+    expect(atOnce.results.without).toMatchObject({ kind: "member_cannot_get_snap" });
     vi.mocked(runCompiled).mockImplementation(mockRun());
   });
 
