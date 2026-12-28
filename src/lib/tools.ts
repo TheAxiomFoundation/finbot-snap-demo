@@ -14,7 +14,7 @@ import { z } from "zod";
 import { getCatalog, getProgram, searchOutputs, type CatalogProgram } from "./catalog";
 import { citationUrl, fetchCitation } from "./citations";
 import { programDisclosures } from "./catalog-overlay";
-import { computeProgram } from "./missing-number";
+import { computeProgram, questionInstead } from "./missing-number";
 import { describeProgramPayload } from "./describe";
 import { EngineError } from "./engine";
 import { isPaused, pausedReply, pausedSnapOf } from "./paused-programs";
@@ -550,6 +550,8 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           if (undetermined) return undetermined;
           const lines = await linesFor(options);
           const { provenance, stamps, ...rest } = withoutWithheld(program, full);
+          const income = questionInstead(program.slug, rest);
+          if (income) return extraErrors.length === 0 ? income : { ...income, extra_outputs_errors: extraErrors };
           const headline = rest.outputs.find((o) => o.name === program.primary_output);
           const result = { ...rest, ...given(options, program.primary_output, headline?.value, rest.not_calculated?.outputs.includes(program.primary_output), lines) };
           onProvenance?.({ type: "provenance", tool: "compute", program: program.slug, stamps, provenance });
@@ -605,6 +607,8 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           if (withheld) return withheld;
           const lines = tableValue ? [] : await linesFor(options);
           const shaped = withoutWithheld(program, full);
+          const income = questionInstead(program.slug, shaped);
+          if (income) return income;
           onProvenance?.({
             type: "provenance",
             tool: "lookup_value",

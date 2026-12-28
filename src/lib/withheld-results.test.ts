@@ -11,6 +11,7 @@ import { withheldBy } from "../../scripts/withheld-results";
 import { getCatalog, getProgram } from "./catalog";
 import { describeProgramPayload } from "./describe";
 import { runCompiled } from "./engine";
+import missing from "./missing-number-outputs.json";
 import { answerStream, pausedComparison, withoutPausedResults } from "./paused-answer";
 import { pausedReply } from "./paused-programs";
 import { detectProgramSlugs, prefetchSection } from "./prefetch";
@@ -19,7 +20,7 @@ import { computeProgram, type Facts, type MemberSpec, type ShapedResult } from "
 import type { ChatTurn } from "./snap-household";
 import { createTools, type ProvenanceAnnotation } from "./tools";
 import {
-  CREDITS_ANSWER, CREDITS_REPLY, creditsLine, MINIMUM_TAX_REPLY, REASONS, shownProgram, WITHHELD_RESULTS, withheldFor, withoutWithheld,
+  CREDITS_ANSWER, CREDITS_REPLY, creditsLine, incomeLine, MINIMUM_TAX_REPLY, REASONS, shownProgram, WITHHELD_RESULTS, withheldFor, withoutWithheld,
 } from "./withheld-results";
 
 // Counts the calls that reach the engine.
@@ -38,6 +39,9 @@ const { reasons, inputs, headline_inputs } = WITHHELD_RESULTS[slug];
 const withheld = Object.values(reasons).flatMap(({ outputs }) => outputs);
 const LINE =
   "This is the tax at the ordinary rates, before credits. The tax at the lower rates on long-term capital gains and qualified dividends isn't in it, and neither is the alternative minimum tax. If your income includes such gains or dividends, your tax can be different. Credits for children and for people with lower wages can reduce it or be paid out to you; Axiom can't calculate them yet. The IRS can tell you which ones you qualify for.";
+/** What stands before that line, for SINGLE. */
+const BASIS = "This is for a taxable income of $43,900, filing as single.";
+const QUESTION = "What's your taxable income for 2026? That's your income after deductions.";
 const fieldsOf = (value: unknown) => value as Record<string, unknown>;
 const plain = (text: string | null) => text?.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1") ?? null;
 /** The withheld results that a text names. */
@@ -164,43 +168,105 @@ describe.skipIf(!hasEngine)("a federal tax, on the compiled rules", () => {
     expect(plain(creditsLine([{ toolName: "compute", args: { program: slug }, result }]))).toBe(LINE);
   });
 
-  it("asks for the income that a $0 misses, and says nothing on credits there", async () => {
-    const result = await compute({ adjusted_gross_income: 60000 });
-    expect(values(result)).toEqual([[headline, 0]]);
-    expect(result.applied!.notes.find((note) => note.startsWith("WARNING"))).toContain("taxable_income");
-    expect(creditsLine([{ toolName: "compute", args: { program: slug }, result }])).toBeNull();
+  /** The app's question, for a calculation and a look-up of the tax. */
+  const asksFor = async (facts: Facts) => {
+    for (const result of [await compute(facts), await look(headline, facts)]) {
+      expect(result, JSON.stringify(facts)).toMatchObject({ error: QUESTION, kind: "taxable_income_missing", program: slug });
+      expect(result).not.toHaveProperty("outputs");
+      expect(result).not.toHaveProperty("value");
+      expect(JSON.stringify(result)).not.toMatch(/\$0(?! included)/);
+    }
+  };
+
+  it("asks for a taxable income that nobody stated, whatever else was", async () => {
+    // Incomes under names that the program has, and that this tax doesn't read.
+    for (const name of ["employee_compensation_includible_in_gross_income", "net_earnings_from_self_employment_after_self_employment_tax_deduction", "adjusted_gross_income", "pension_or_annuity_amount"]) await asksFor({ filing_status: 0, [name]: 60000 });
+    for (const name of ["qualified_dividend_income", "long_term_capital_gains", "short_term_capital_gains"]) await asksFor({ filing_status: 0, [name]: 100000 });
+    for (const facts of [{}, { filing_status: 1 }, { taxable_income: "" }, { taxable_income: true }] as Facts[]) await asksFor(facts);
+    // A name that it doesn't have is refused as before, with the closest ones, and so is a year without rules.
+    for (const name of ["pension_income", "wages", "taxable_incomes"]) {
+      const result = await compute({ filing_status: 0, [name]: 60000 });
+      expect(result.error, name).toContain(`unknown input "${name}"`);
+      expect(result.kind).toBeUndefined();
+    }
+    expect(((await compute({ filing_status: 0, taxable_incomes: 60000 })) as { suggestions?: string[] }).suggestions).toContain("taxable_income");
+    expect((await call(tools.compute, { program: slug, period: "2027", facts: {} })).error).toContain("no rule in force for 2027");
   });
 
-  it("says that the tax on long-term gains isn't in it, whether the gains, the taxable income or both were stated", async () => {
-    const line = (result: Result, answer?: string) => plain(creditsLine([{ toolName: "compute", args: { program: slug }, result }], answer));
+  it("takes a stated $0 as one", async () => {
+    for (const facts of [{ taxable_income: 0 }, { taxable_income: "0" }, { taxable_income: 0, pension_or_annuity_amount: 9000 }] as Facts[]) {
+      expect(values(await compute(facts))).toEqual([[headline, 0]]);
+      expect((await look(headline, facts)).value).toBe(0);
+    }
+  });
+
+  it("gives none of the figures that rest on the taxable income without it", async () => {
+    const resting = missing["us-fiit"].taxable_income.filter((name) => !withheld.includes(name));
+    expect(resting).toEqual(expect.arrayContaining([headline, "income_tax_main_rates", "capital_gains_tax", "ordinary_taxable_income"]));
+    for (const name of resting) {
+      expect(await look(name, { filing_status: 0, long_term_capital_gains: 20000 }), name).toMatchObject({ error: QUESTION, kind: "taxable_income_missing" });
+      expect(typeof (await look(name, { taxable_income: 43900, long_term_capital_gains: 20000 })).value, name).toBe("number");
+    }
+    expect(await compute({ long_term_capital_gains: 20000 }, undefined, resting)).toMatchObject({ error: QUESTION });
+  });
+
+  it("gives the results that don't need it, such as the deduction for older people", async () => {
+    // 26 USC 151(d)(5)(C): $6,000 less 6% of what the income has above $75,000.
+    const older: Facts = { adjusted_gross_income: 100000, filing_status: 0, taxpayer_is_individual: true, is_taxpayer: true, age: 70, qualified_individual_social_security_number_included_on_return: true };
+    expect(await look("senior_deduction", older)).toMatchObject({ value: 4500 });
+    sent.length = 0;
+    const result = await compute(older, undefined, ["senior_deduction", "eitc"]);
+    expect(values(result)).toEqual([[headline, null], ["senior_deduction", 4500]]);
+    expect(result.not_calculated).toMatchObject({ outputs: [headline], missing_inputs: ["taxable_income"], question: QUESTION });
+    expect(result.applied!.notes.filter((note) => note.startsWith("WARNING"))).toEqual([]);
+    expect(result.extra_outputs_errors).toEqual([expect.objectContaining({ name: "eitc", kind: "result_withheld" })]);
+    expect(named({ ...result, extra_outputs_errors: [] })).toEqual([]);
+    expect(Object.keys(sent[0].provenance)).not.toContain(headline);
+    expect(await look("income_tax_bracket_1_threshold")).toMatchObject({ value: 12400 });
+    // A credit asked for in the same call keeps its reply beside the question.
+    expect(await compute({}, undefined, ["eitc"])).toMatchObject({ error: QUESTION, extra_outputs_errors: [{ name: "eitc", kind: "result_withheld" }] });
+    expect(await compute({})).not.toHaveProperty("extra_outputs_errors");
+  });
+
+  it("names the taxable income and the filing status that the calculation read", async () => {
+    // By hand, 26 USC 1(j)(2)(A) and (C) with the brackets for 2026 (Rev. Proc. 2025-32, section 4.01):
+    // alone 10% of 12,400 + 12% of 38,000 + 22% of 12,400, together 10% of 24,800 + 12% of 38,000.
+    const [alone, together] = [0.1 * 12400 + 0.12 * 38000 + 0.22 * 12400, 0.1 * 24800 + 0.12 * 38000].map(Math.round);
+    expect([alone, together]).toEqual([8528, 7040]);
+    const run = async (facts: Facts) => [
+      { toolName: "compute", args: { program: slug }, result: await compute(facts) },
+      { toolName: "lookup_value", args: { program: slug }, result: await look(headline, facts) },
+    ];
+    const [unstated, single, couple] = [await run({ taxable_income: 62800 }), await run({ taxable_income: 62800, filing_status: 0 }), await run({ taxable_income: 62800, filing_status: 1 })];
+    expect([unstated, single, couple].map(([{ result }]) => result.outputs![0].value)).toEqual([alone, alone, together]);
+    for (const one of [...unstated, ...single]) expect(incomeLine([one], "**$8,528**")).toBe("This is for a taxable income of $62,800, filing as single.");
+    for (const one of couple) expect(incomeLine([one], "**$7,040**")).toBe("This is for a taxable income of $62,800, filing jointly.");
+    expect(incomeLine([unstated[0], couple[0]], "**$8,528** alone, $7,040 together")).toBe("$8,528 is for a taxable income of $62,800, filing as single. $7,040 is for a taxable income of $62,800, filing jointly.");
+    // The rules read whole dollars: 5,800 + 22% of 12,401.
+    const [cents] = await run({ taxable_income: 62800.6 });
+    expect(cents.result.outputs![0].value).toBe(8528.22);
+    expect(incomeLine([cents], "**$8,528.22**")).toBe("This is for a taxable income of $62,801, filing as single.");
+    // Each status has its own rates, and any other number those for a single person.
+    const taxes = await Promise.all([0, 1, 2, 3, 4, 5].map(async (filing_status) => (await look(headline, { taxable_income: 400000, filing_status })).value));
+    expect(new Set(taxes.slice(0, 4)).size).toBe(4);
+    expect(taxes.slice(4)).toEqual([taxes[1], taxes[0]]);
+  });
+
+  it("says that the tax on long-term gains isn't in it, whether or not gains were stated", async () => {
     const tax = async (facts: Facts) => {
       const result = await compute({ filing_status: 0, ...facts });
-      expect(line(result, "**$0**"), Object.keys(facts).join()).toBe(LINE);
+      expect(plain(creditsLine([{ toolName: "compute", args: { program: slug }, result }])), Object.keys(facts).join()).toBe(LINE);
       return Number(result.outputs![0].value);
     };
     const gains: Facts[] = [{ long_term_capital_gains: 10000 }, { qualified_dividend_income: 10000 }, { long_term_capital_gains: 10000, capital_gains_28_percent_rate_gain: 10000 }, { capital_gains_28_percent_rate_gain: 10000 }, { unrecaptured_section_1250_gain: 10000 }];
     const plainly = await tax({ taxable_income: 30000 });
-    for (const each of gains) {
-      expect(await tax(each)).toBe(0);
-      expect(await tax({ taxable_income: 40000, ...each })).toBeGreaterThan(0);
-    }
+    for (const each of gains) expect(await tax({ taxable_income: 40000, ...each })).toBeGreaterThan(0);
     // The gains themselves add nothing to it, and a taxable income that holds them is taxed whole.
     expect(await tax({ taxable_income: 40000, long_term_capital_gains: 10000 })).toBe(plainly);
     expect(await tax({ taxable_income: 40000 })).toBeGreaterThan(plainly);
     // Collectibles are in it, at the rates of other income.
     expect(await tax({ taxable_income: 40000, long_term_capital_gains: 10000, capital_gains_28_percent_rate_gain: 10000 })).toBeGreaterThan(plainly);
-  });
-
-  it("says nothing on a $0 that misses the taxable income unless the answer names it, or under a bracket", async () => {
-    const line = (result: Result, toolName = "compute", answer?: string) => plain(creditsLine([{ toolName, args: { program: slug }, result }], answer));
-    for (const facts of [{ pension_or_annuity_amount: 60000 }, { long_term_capital_gains: 100000 }, { filing_status: 0 }] as Facts[]) {
-      const result = await compute(facts);
-      for (const answer of [undefined, "What's your taxable income?", "On $60,000 I need your taxable income.", "The first $0.50", "Nothing can be calculated until I know your taxable income.", "No, your tax depends on your taxable income."]) expect(line(result, "compute", answer), answer).toBeNull();
-      for (const answer of ["**$0**", "$0.00", "0 dollars", "Your tax is zero.", "You'd owe no federal income tax.", "You owe nothing.", "Nothing is owed.", "You'd pay nothing.", "You wouldn't owe any.", "You won\u2019t owe tax on that."]) expect(line(result, "compute", answer), answer).toBe(LINE);
-    }
-    for (const facts of [{}, SINGLE]) expect(line(await look("income_tax_bracket_1_threshold", facts), "lookup_value", "$0")).toBeNull();
-    expect(line(await look(headline, SINGLE), "lookup_value")).toBe(LINE);
-    expect(line(await compute({ filing_status: 0, taxable_income: 0 }))).toBe(LINE);
+    expect(creditsLine([{ toolName: "lookup_value", args: { program: slug }, result: await look("income_tax_bracket_1_threshold", SINGLE) }])).toBeNull();
   });
 
   it("no alternative minimum tax, also when every question behind it is answered", async () => {
@@ -249,7 +315,7 @@ describe("the answer", () => {
   const payroll = result("us-oasdi-wage-tax", { outputs: [{ name: "oasdi_wage_tax", value: 3720 }] });
 
   it("ends with the line under every federal tax, once", async () => {
-    const answer = `**$5,020**\n\n${LINKED}`;
+    const answer = `**$5,020**\n\n${BASIS}\n\n${LINKED}`;
     expect(await shown([...tax, text("**$5,020**"), ...END], "My federal income tax?")).toBe(answer);
     expect(await shown([...tax, ...tax, text("**$5,020**"), ...END], "My federal income tax?")).toBe(answer);
     expect(await shown([...result(slug, { name: headline, value: 5020, ...STATED }, "lookup_value"), text("**$5,020**"), ...END], "My federal income tax?")).toBe(answer);
@@ -257,8 +323,9 @@ describe("the answer", () => {
     expect(await shown([...tax, ...refused, text("**$5,020**"), ...END], "My tax and my child tax credit?")).toBe(answer);
     // The model wrote it itself, with or without the links, also in a chat on SNAP.
     for (const own of [LINKED, LINE, LINE.replaceAll("'", "\u2019")]) {
-      expect(await shown([...tax, text(`**$5,020**\n\n${own}`), ...END], "My federal income tax?")).toBe(`**$5,020**\n\n${own}`);
-      expect(await shown([...snap, ...tax, text(`**$5,020**\n\n${own}`), ...END], "SNAP and my federal income tax?")).toBe(`**$5,020**\n\n${own}\n\n${SNAP_LINE}`);
+      expect(await shown([...tax, text(`**$5,020**\n\n${own}`), ...END], "My federal income tax?")).toBe(`**$5,020**\n\n${own}\n\n${BASIS}`);
+      expect(await shown([...tax, text(`**$5,020**\n\n${BASIS}\n\n${own}`), ...END], "My federal income tax?")).toBe(`**$5,020**\n\n${BASIS}\n\n${own}`);
+      expect(await shown([...snap, ...tax, text(`**$5,020**\n\n${own}`), ...END], "SNAP and my federal income tax?")).toBe(`**$5,020**\n\n${own}\n\n${SNAP_LINE}\n\n${BASIS}`);
     }
     expect(await shown([...payroll, text("**$3,720**"), ...END], "My Social Security tax?")).toBe("**$3,720**");
   });
@@ -266,28 +333,73 @@ describe("the answer", () => {
   it("is the same line whatever was stated, and says nothing of gains once their own tax was calculated too", () => {
     const run = (value: number, facts: object, ...more: object[]) => ({ toolName: "compute", args: { program: slug }, result: { outputs: [{ name: headline, value }, ...more], applied: { notes: [], facts_applied: facts } } });
     const lookedUp = (value: number | null, facts: object) => ({ toolName: "lookup_value", args: { program: slug }, result: { name: "capital_gains_tax", value, applied: { notes: [], facts_applied: facts } } });
-    const line = (...outcomes: object[]) => plain(creditsLine(outcomes as Parameters<typeof creditsLine>[0], "**$0**"));
-    const GAIN = { long_term_capital_gains: 30000 };
-    const [without, gains, both, taxed] = [run(8000, { taxable_income: 60000 }), run(0, GAIN), run(8000, { taxable_income: 60000, qualified_dividend_income: 500 }), run(8000, { taxable_income: 60000, ...GAIN }, { name: "capital_gains_tax", value: 4500 })];
+    const line = (...outcomes: object[]) => plain(creditsLine(outcomes as Parameters<typeof creditsLine>[0]));
+    const GAIN = { taxable_income: 60000, long_term_capital_gains: 30000 };
+    const [without, gains, both, taxed] = [run(8000, { taxable_income: 60000 }), run(0, GAIN), run(8000, { taxable_income: 60000, qualified_dividend_income: 500 }), run(8000, GAIN, { name: "capital_gains_tax", value: 4500 })];
     for (const some of [[without], [gains], [both], [gains, without], [without, lookedUp(null, GAIN)], [without, lookedUp(0, { taxable_income: 60000 })]]) expect(line(...some)).toBe(LINE);
     const NO_GAINS = LINE.replace(/^.*?tax can be different\./, "This is the tax before credits, and the alternative minimum tax isn't in it.");
     for (const some of [[taxed], [without, gains, taxed], [both, lookedUp(4500, GAIN)], [lookedUp(0, GAIN), gains]]) expect(line(...some)).toBe(NO_GAINS);
     expect(line(lookedUp(4500, GAIN))).toBeNull();
   });
 
-  it("stands under a tax that the answer shows, and not under another figure or a question", async () => {
-    const line = (facts_applied: object, value: number) =>
-      [{ outputs: [{ name: headline, value }] }, { name: headline, value }].map((held, i) => plain(creditsLine([{ toolName: i ? "lookup_value" : "compute", args: { program: slug }, result: { ...held, applied: { notes: [], facts_applied } } }])));
-    expect(line({ filing_status: 0, pension_or_annuity_amount: 60000 }, 0)).toEqual([null, null]);
-    for (const [facts, value] of [[{ filing_status: 0, pension_or_annuity_amount: 60000 }, 5020], [{ taxable_income: 0 }, 0], [{ taxable_income: 43900 }, 5020]] as const) expect(line(facts, value)).toEqual([LINE, LINE]);
-    const threshold = result(slug, { name: "income_tax_bracket_1_threshold", value: 12400, ...STATED }, "lookup_value");
-    expect(await shown([...threshold, text("The ceiling is $12,400."), ...END], "Where does the first bracket end?")).toBe("The ceiling is $12,400.");
-    const pension = result(slug, { outputs: [{ name: headline, value: 0 }], applied: { notes: [], facts_applied: { pension_or_annuity_amount: 60000 } } });
-    expect(await shown([...pension, text("I need your taxable income."), ...END], "My federal tax on a pension of $60,000?")).toBe("I need your taxable income.");
-    expect(await shown([...pension, text("**$0**"), ...END], "My federal tax on a pension of $60,000?")).toBe(`**$0**\n\n${LINKED}`);
-    // A credit that a tool refused keeps its reply under a question, and the line says it under the tax.
-    expect(await shown([...pension, ...refused, text("I need your taxable income."), ...END], "My tax and my child tax credit?")).toBe(`I need your taxable income.\n\n${CREDITS_ANSWER}`);
-    expect(await shown([...pension, ...refused, text("**$0**"), ...END], "My tax and my child tax credit?")).toBe(`**$0**\n\n${LINKED}`);
+  const lookedUp = (name: string, value: unknown, facts_applied: object) => result(slug, { name, value, applied: { notes: [], facts_applied } }, "lookup_value");
+
+  it("stands under every tax, and not under another figure", async () => {
+    const under = (words: string, basis: string, credits = true) => [words, `This is for a taxable income of ${basis}.`, ...(credits ? [LINKED] : [])].join("\n\n");
+    for (const [filing_status, words] of [[undefined, "as single"], [0, "as single"], [1, "jointly"], ["1", "jointly"], [2, "separately"], [3, "as head of household"], [4, "as a surviving spouse"], [5, "as single"]] as const) {
+      const facts = { taxable_income: 43900, ...(filing_status !== undefined && { filing_status }) };
+      expect(await shown([...lookedUp(headline, 5020, facts), text("**$5,020**"), ...END], "My federal income tax?"), String(filing_status)).toBe(under("**$5,020**", `$43,900, filing ${words}`));
+    }
+    expect(await shown([...lookedUp(headline, 0, { taxable_income: 0 }), text("**$0**"), ...END], "My federal income tax?")).toBe(under("**$0**", "$0, filing as single"));
+    // In other words than the amount, too.
+    expect(await shown([...tax, text("**About $5,000**"), ...END], "My federal income tax?")).toBe(under("**About $5,000**", "$43,900, filing as single"));
+    // The tax on gains alone has the sentence, and the line on the tax before credits doesn't fit it.
+    for (const name of ["capital_gains_tax", "main_capital_gains_tax"]) expect(await shown([...lookedUp(name, 1500, { taxable_income: 60000, long_term_capital_gains: 30000 }), text("**$1,500**"), ...END], "The tax on my gains?")).toBe(under("**$1,500**", "$60,000, filing as single", false));
+    for (const name of ["income_tax_bracket_1_threshold", "ordinary_taxable_income"]) expect(await shown([...lookedUp(name, 12400, STATED.applied.facts_applied), text("It's $12,400."), ...END], "Where does the first bracket end?")).toBe("It's $12,400.");
+    // An answer on the other result of a call isn't one on the tax.
+    const both = { toolName: "compute", args: { program: slug }, result: { outputs: [{ name: headline, value: 5020 }, { name: "senior_deduction", value: 4500 }], ...STATED } };
+    expect(incomeLine([both], "Your deduction is **$4,500**.")).toBeNull();
+    expect(incomeLine([both], "$5,020, with a deduction of $4,500")).toBe(BASIS);
+  });
+
+  it("gives each of several taxes in an answer its own sentence", async () => {
+    const facts = (taxable_income: number, filing_status = 0) => ({ taxable_income, filing_status });
+    const [less, more, couple] = [lookedUp(headline, 5020, facts(43900)), lookedUp(headline, 8528, facts(62800)), lookedUp(headline, 7040, facts(62800, 1))];
+    const [LESS, MORE, COUPLE] = ["$5,020 is for a taxable income of $43,900, filing as single.", "$8,528 is for a taxable income of $62,800, filing as single.", "$7,040 is for a taxable income of $62,800, filing jointly."];
+    const ask = "My federal income tax on $43,900 and on $62,800?";
+    expect(await shown([...less, ...more, text("**$5,020**, and $8,528 with the raise"), ...END], ask)).toBe(`**$5,020**, and $8,528 with the raise\n\n${LESS} ${MORE}\n\n${LINKED}`);
+    expect(await shown([...more, ...couple, text("$8528.00 alone, $7040 together"), ...END], ask)).toBe(`$8528.00 alone, $7040 together\n\n${MORE} ${COUPLE}\n\n${LINKED}`);
+    // One that the answer leaves out has none, and the one that's left stands for itself.
+    expect(await shown([...more, ...couple, text("**$7,040**"), ...END], ask)).toBe(`**$7,040**\n\nThis is for a taxable income of $62,800, filing jointly.\n\n${LINKED}`);
+    // Two taxes on the same income share one.
+    const gains = lookedUp("capital_gains_tax", 1500, facts(62800));
+    expect(await shown([...more, ...gains, text("$8,528 and $1,500"), ...END], ask)).toBe(`$8,528 and $1,500\n\nThis is for a taxable income of $62,800, filing as single.\n\n${LINKED}`);
+    expect(await shown([...more, ...gains, ...couple, text("$8,528 and $1,500, or $7,040"), ...END], ask)).toBe(`$8,528 and $1,500, or $7,040\n\n$8,528 and $1,500 are for a taxable income of $62,800, filing as single. ${COUPLE}\n\n${LINKED}`);
+    // 85,280 and 18,528 aren't 8,528.
+    expect(incomeLine([...more, ...couple].filter((part) => "result" in part) as Parameters<typeof incomeLine>[0], "$85,280, $18,528, $7,040.50")).toBe("This is for a taxable income of $62,800, filing jointly.");
+  });
+
+  it("asks for the taxable income in the app's words, and says nothing under the question", async () => {
+    const asked = result(slug, { error: QUESTION, kind: "taxable_income_missing", program: slug });
+    const ask = "My federal tax on a pension of $60,000?";
+    for (const words of ["**$0**", "You owe nothing.", "I need your taxable income.", ""]) expect(await shown([...asked, text(words), ...END], ask), words).toBe(QUESTION);
+    // Once a call of the answer gave the tax, before or after, there's nothing to ask.
+    for (const parts of [[...asked, ...tax], [...tax, ...asked]]) expect(await shown([...parts, text("**$5,020**"), ...END], ask)).toBe(`**$5,020**\n\n${BASIS}\n\n${LINKED}`);
+    // An earlier answer's tax doesn't take the question away.
+    expect(await shown([...asked, text("**$0**"), ...END], "My federal tax on $43,900?", `**$5,020**\n\n${BASIS}`, "And on a pension of $60,000?")).toBe(QUESTION);
+    // A credit that a tool refused keeps its reply under the question, and another program its result.
+    const extra = result(slug, { error: QUESTION, kind: "taxable_income_missing", program: slug, extra_outputs_errors: [{ name: "eitc", kind: "result_withheld", reason: "credits", error: CREDITS_REPLY }] });
+    for (const parts of [[...asked, ...refused], extra]) expect(await shown([...parts, text("**$0**"), ...END], "My tax and my earned income credit?")).toBe(`${QUESTION}\n\n${CREDITS_ANSWER}`);
+    expect(await shown([...payroll, ...asked, text("Social Security tax: **$3,720**"), ...END], "My Social Security tax and my income tax?")).toBe(`${QUESTION}\n\nSocial Security tax: **$3,720**`);
+    expect(await shown([...snap, ...asked, text("SNAP: **$298**"), ...END], "SNAP and my income tax?")).toBe(`${QUESTION}\n\nSNAP: **$298**\n\n${SNAP_LINE}`);
+  });
+
+  it("asks beside another result of the same call only where the chat is about a tax", async () => {
+    const both = result(slug, { outputs: [{ name: headline, value: null }, { name: "senior_deduction", value: 4500 }], not_calculated: { outputs: [headline], missing_inputs: ["taxable_income"], question: QUESTION, hint: "h" }, applied: { notes: [], facts_applied: { adjusted_gross_income: 100000 } } });
+    const words = "The deduction is **$4,500**.";
+    for (const ask of ["How much is my new senior deduction?", "What's my tax deduction at 70?", "Tax credits for me?"]) expect(await shown([...both, text(words), ...END], ask), ask).toBe(words);
+    for (const ask of ["My federal income tax and my senior deduction?", "What taxes do I owe at 70?"]) expect(await shown([...both, text(words), ...END], ask), ask).toBe(`${QUESTION}\n\n${words}`);
+    expect(await shown([...both, ...tax, text(`${words} The tax is $5,020.`), ...END], "My federal income tax and my senior deduction?")).toBe(`${words} The tax is $5,020.\n\n${BASIS}\n\n${LINKED}`);
   });
 
   it("ends with the reply for a credit once a tool refused it, and without an amount for it", async () => {
@@ -355,10 +467,10 @@ describe("the answer", () => {
     expect(await shown([...minimum, text(MINIMUM_TAX_REPLY), ...END], question)).toBe(MINIMUM_TAX_REPLY);
     expect(await shown([...minimum, ...refused, ...END], question)).toBe(`${CREDITS_ANSWER}\n\n${MINIMUM_TAX_REPLY}`);
     for (const parts of [tax, [...tax, ...minimum]]) {
-      expect(await shown([...parts, text("**$5,020** without the alternative minimum tax"), ...END], question)).toBe(`**$5,020** without the alternative minimum tax\n\n${LINKED}`);
+      expect(await shown([...parts, text("**$5,020** without the alternative minimum tax"), ...END], question)).toBe(`**$5,020** without the alternative minimum tax\n\n${BASIS}\n\n${LINKED}`);
     }
     const extra = result(slug, { outputs: [{ name: headline, value: 5020 }], ...STATED, extra_outputs_errors: [{ name: "alternative_minimum_tax", kind: "result_withheld", reason: "minimum_tax", error: MINIMUM_TAX_REPLY }] });
-    expect(await shown([...extra, text("**$5,020**"), ...END], "My federal income tax?")).toBe(`**$5,020**\n\n${LINKED}`);
+    expect(await shown([...extra, text("**$5,020**"), ...END], "My federal income tax?")).toBe(`**$5,020**\n\n${BASIS}\n\n${LINKED}`);
   });
 
   it("leaves questions on another credit, an amount or a tax rate to the model", async () => {

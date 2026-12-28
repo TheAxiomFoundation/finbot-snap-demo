@@ -43,10 +43,12 @@ export function snapProgram(state: string): CatalogProgram {
   return program;
 }
 
-/** One person without savings, not 60 or over or disabled, for a SNAP tool
- *  call; no facts for another program. */
+/** What the tools ask for before a result. For SNAP: one person without savings,
+ *  not 60 or over or disabled. For the federal income tax: a taxable income of
+ *  $0. No facts for another program. */
 export function answers(slug: string): { facts: Facts } {
   const program = getProgram(slug)!;
+  if (slug === "us-fiit") return { facts: { taxable_income: 0 } };
   if (program.program_id !== "snap") return { facts: {} };
   const given: Facts = {
     snap_countable_financial_resources: 0,
