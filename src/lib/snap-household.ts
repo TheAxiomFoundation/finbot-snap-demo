@@ -90,7 +90,9 @@ export function careContradiction(program: CatalogProgram, { facts }: Household)
     error: `The care costs are $${cost.toLocaleString("en-US")} a month, but the household was given as paying for no care itself, so Axiom didn't calculate SNAP. Does your household pay for this care?`,
     kind: "care_costs_contradict_answer",
     program: program.slug,
-    hint: `Nothing was calculated. If the household pays, send ${CARE_COST} without ${PAYS_FOR_CARE}. If somebody else does, leave ${CARE_COST} out. Then call again.`,
+    hint:
+      "Nothing was calculated. The app puts this question to the user as your reply. Don't answer it yourself: ask and wait. " +
+      `After the user's next message, if the household pays, send ${CARE_COST} without ${PAYS_FOR_CARE}; if somebody else does, leave ${CARE_COST} out; and call again.`,
   };
 }
 

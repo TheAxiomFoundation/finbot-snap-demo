@@ -46,6 +46,9 @@ interface Condition {
    *  stated under one of these names. */
   equals_size?: true;
   same_as?: string[];
+  /** The number stated says the same as each of these that is stated, and one
+   *  of them is: a yes from this number on, or a number with its value. */
+  fits?: Array<{ fact: string; from?: number }>;
   /** No age above this is stated. */
   no_age_above?: number;
   /** No fact of this kind is stated: it would be open which one is lifted. */
@@ -130,6 +133,14 @@ export function statedFacts({ facts, members }: Pick<BuildOptions, "facts" | "me
   return [{ facts: facts ?? {}, beside: everyone }, ...(members ?? []).map((member, i) => ({ facts: member.facts ?? {}, beside: [everyone[i]] }))];
 }
 
+/** Whether a number says the same as each of these that is stated, and one of
+ *  them is. */
+function fits(inputs: NonNullable<Condition["fits"]>, beside: Facts[], value: Facts[string]): boolean {
+  const agree = inputs.flatMap(({ fact, from }) =>
+    beside.filter((own) => !isBlank(own[fact])).map((own) => (from === undefined ? isSame(own[fact], value) : own[fact] === (Number(value) >= from))));
+  return agree.length > 0 && agree.every(Boolean);
+}
+
 function holds(name: string, beside: Facts[], size: number | null, { kinds, value }: { kinds?: ReadonlySet<string>; value?: Facts[string] } = {}): boolean {
   const condition = MEMBER_FACTS.conditions[name];
   const one = (names: string[] | undefined, test: (value: Facts[string] | undefined) => boolean) => !names || beside.some((own) => names.some((fact) => test(own[fact])));
@@ -138,6 +149,7 @@ function holds(name: string, beside: Facts[], size: number | null, { kinds, valu
     one(condition.true, (value) => value === true) && one(condition.and_true, (value) => value === true) && one(condition.false, (value) => value === false) &&
     one(condition.stated, (value) => value !== undefined) && one(condition.above_zero, above) && !(condition.none_above_zero && one(condition.none_above_zero, above)) &&
     (size ?? 1) >= (condition.size_at_least ?? 1) && (!condition.equals_size || Number(value) === size) && one(condition.same_as, (stated) => !isBlank(stated) && isSame(stated!, value!)) &&
+    (!condition.fits || fits(condition.fits, beside, value!)) &&
     (condition.no_age_above === undefined || beside.every((own) => (statedAge(own) ?? 0) <= condition.no_age_above!)) &&
     (condition.without === undefined || !kinds?.has(condition.without))
   );
@@ -226,10 +238,14 @@ export const misnamedFacts = (program: CatalogProgram, options: Pick<BuildOption
   statedFacts(options).flatMap((stated, i) =>
     repeatedFacts(program, stated, size, lists).map(({ fact, reads, values }) => ({ reads, value: stated.facts[fact], member: i === 0 ? null : i - 1, alone: values.length === 0 })));
 
+/** Whether a call states an input for a member, or for the household, with one
+ *  of these values, or with any. */
+export const states = (options: Pick<BuildOptions, "facts" | "members">, input: string, member: number | null, values?: Facts[string][]): boolean =>
+  memberFacts(options).some((own, i) => (member === null || member === i) && !isBlank(own[input]) && (!values || values.some((value) => isSame(own[input], value))));
+
 /** Whether a call states the same value under the name that the calculation
  *  reads, for the same member or for the household. */
-export const isNamed = ({ reads, value, member }: Misnamed, options: Pick<BuildOptions, "facts" | "members">): boolean =>
-  memberFacts(options).some((own, i) => (member === null || member === i) && !isBlank(own[reads]) && isSame(own[reads], value));
+export const isNamed = ({ reads, value, member }: Misnamed, options: Pick<BuildOptions, "facts" | "members">): boolean => states(options, reads, member, [value]);
 
 /** The call with each such fact under the name that the calculation reads. No
  *  result comes from it: it shows what else in the call stops SNAP. */
@@ -256,9 +272,9 @@ export function hasUnlistedFact(program: CatalogProgram, stated: Stated, size: n
     ...lists.adverse.filter((fact) => stated.facts[fact] === true),
     ...harmlessIn(program, stated, size, lists).map(({ fact }) => fact),
   ]);
-  // Under the name that the calculation reads the same value counts; another one leaves it open.
+  // Under the name that the calculation reads the same value counts, said of anybody whom the fact can be about; another one leaves it open.
   for (const { fact, values } of repeatedFacts(program, stated, size, lists)) {
-    if (values.some((value) => !isSame(value, stated.facts[fact]))) return true;
+    if (values.length > 0 && !values.some((value) => isSame(value, stated.facts[fact]))) return true;
     if (values.length > 0) listed.add(fact);
   }
   return unusedFacts(program, stated.facts, lists).some((name) => !listed.has(name));

@@ -325,15 +325,33 @@ describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real en
       }
       expect(benefitOf((await after(first, call({ [fact]: value, [reads]: value })))[0]), fact).toBe(byItself);
       for (const wrong of [call({ [reads]: another }), call({}), call({ [fact]: another, [reads]: another })]) for (const result of await after(first, wrong)) expect(result, fact).toMatchObject(open);
+      // After the call that named the value another one may be stated under that name, and leaving it out leaves it open.
+      const next = await after(first, call({ [reads]: value }), call({ [reads]: another }), call({}), call({ [reads]: another }));
+      expect([next[0], next[1], next[3]].map(benefitOf), fact).toEqual([byItself, benefitOf(await tools.compute.execute!(call({ [reads]: another }), context)), benefitOf(next[1])]);
+      expect(next[2], fact).toMatchObject(open);
+      // Two values asked about, each under the wrong name: each counts under the right one. (A "no" under such a name says nothing.)
+      if (isNumber) {
+        const both = createTools(undefined, turns);
+        for (const one of [value, another]) expect(await both.compute.execute!(call({ [fact]: one }), context), fact).toMatchObject({ suggestions: [reads] });
+        expect(await both.compute.execute!(call({}), context), fact).toMatchObject(open);
+        for (const one of [another, value]) expect(benefitOf(await both.compute.execute!(call({ [reads]: one }), context)), fact).toEqual(benefitOf(await tools.compute.execute!(call({ [reads]: one }), context)));
+      }
       // A right call goes through after a wrong one too.
       expect(benefitOf((await after(first, call({ [reads]: another }), call({ [reads]: value })))[1]), fact).toBe(byItself);
-      // What else in the call stops SNAP does so for the rest of the answer, as beside the right name.
+      // What else in the call stops SNAP does so as beside the right name: its sentence comes at once, and for the rest of the answer.
       if (fact === "person_age") for (const [stop, size] of [[stops.find(({ alone, value: no }) => alone && no === undefined)!.fact, 1], [unlistedIn(slug, "bool"), 1], [NO_NUMBER, 2]] as const) {
         const refused = await tools.compute.execute!(call({ [reads]: value, [stop]: true }, size), context);
         expect(refused, stop).toMatchObject({ kind: "member_cannot_get_snap" });
         for (const later of [call({ [reads]: value }, size), call({ [reads]: value, [stop]: true }, size)]) {
-          for (const result of await after(call({ [fact]: value, [stop]: true }, size), later)) expect(result, `${fact} ${stop}`).toMatchObject({ kind: "member_cannot_get_snap", error: (refused as { error?: string }).error });
+          for (const name of ["compute", "lookup_value"] as const) {
+            const inChat = createTools(undefined, turns);
+            const use = (args: object) => (inChat[name].execute as unknown as (args: object, context: object) => Promise<unknown>)(name === "compute" ? args : { ...args, output: "snap_benefit" }, context);
+            for (const result of [await use(call({ [fact]: value, [stop]: true }, size)), await use(later)]) expect(result, `${fact} ${stop}`).toMatchObject({ kind: "member_cannot_get_snap", error: (refused as { error?: string }).error });
+          }
         }
+        // A refusal that came before stands beside a wrong name too.
+        const inChat = createTools(undefined, turns);
+        for (const args of [call({ [reads]: value, [stop]: true }, size), call({ [fact]: value }, size)]) expect(await inChat.compute.execute!(args, context), `${fact} ${stop}`).toMatchObject({ error: (refused as { error?: string }).error });
       }
       // Beside another value under the name that is read nothing is said until one call states the value alone.
       const twice = createTools(undefined, turns);
@@ -348,7 +366,7 @@ describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real en
 
   it.each(slugs)("%s: in a chat, each name to correct has to be corrected, and a result on how the office handles a case asks for none", async (slug) => {
     const turns = [{ role: "user", text: "SNAP? I have no savings and I'm not disabled." }, { role: "assistant", text: `${SNAP_QUESTION} ${STATE_QUESTION} ${CITY_QUESTION}` }, { role: "user", text: "No." }] as const;
-    const { use_instead = {}, other_results } = MEMBER_FACTS.programs[slug];
+    const { use_instead = {}, other_results, stops } = MEMBER_FACTS.programs[slug];
     const isPerson = (fact: string) => getProgram(slug)!.inputs.Person.some(({ name }) => name === fact);
     const call = (stated: Facts) => {
       const [own, home] = [true, false].map((of) => Object.fromEntries(Object.entries(stated).filter(([name]) => isPerson(name) === of)));
@@ -366,6 +384,24 @@ describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real en
       for (const one of [age, other]) expect(await inChat.compute.execute!(call(one), context)).toMatchObject({ ...refusal(slug, "cannot_tell"), until_corrected: true });
       expect(benefitOf(await inChat.compute.execute!(call({ ...age, ...other }), context))).toBe(298);
     }
+    // Two names for one input with two values in the same call: neither is taken until a call says which.
+    const twins = Object.entries(use_instead).flatMap(([one, { reads }], i, all) => all.slice(i + 1).filter(([two, other]) => other.reads === reads && isPerson(one) === isPerson(two)).map(([two]) => [one, two, reads])).find(([one]) => Object.values(getProgram(slug)!.inputs).flat().find(({ name }) => name === one)!.dtype !== "bool");
+    const [one, two, reads] = twins!;
+    const said = createTools(undefined, turns);
+    expect(await said.compute.execute!(call({ [one]: 36, [two]: 30 }), context)).toMatchObject({ suggestions: [reads] });
+    for (const value of [36, 30]) expect(await said.compute.execute!(call({ [reads]: value }), context)).toMatchObject({ ...refusal(slug, "cannot_tell"), until_corrected: true });
+    expect(await said.compute.execute!(call({ [one]: 36 }), context)).toMatchObject({ suggestions: [reads] });
+    expect(benefitOf(await said.compute.execute!(call({ [reads]: 36 }), context))).toEqual(expect.any(Number));
+    // The same value under both is one value: a second one may follow it.
+    const again = createTools(undefined, turns);
+    for (const value of [36, 30]) expect(await again.compute.execute!(call({ [one]: value, [two]: value }), context)).toMatchObject({ suggestions: [reads] });
+    for (const value of [36, 30]) expect(benefitOf(await again.compute.execute!(call({ [reads]: value }), context))).toEqual(expect.any(Number));
+    // A named fact that stops SNAP is kept also from a call that has a name nobody knows.
+    const named = stops.find(({ alone, value, unless, fact }) => alone && value === undefined && !unless && isPerson(fact))!.fact;
+    const [renamed, plain] = [createTools(undefined, turns), createTools(undefined, turns)];
+    for (const stated of [{ person_age: 36, [named]: true, membr_x: 1 }, { member_age: 36 }] as Facts[]) expect(await renamed.compute.execute!(call(stated), context)).toMatchObject({ kind: "member_cannot_get_snap" });
+    expect(await plain.compute.execute!(call({ member_age: 36, [named]: true, membr_x: 1 }), context)).toHaveProperty("error");
+    expect(await plain.compute.execute!(call({ member_age: 36 }), context)).toMatchObject({ kind: "member_cannot_get_snap" });
     const handled = await createTools(undefined, turns).lookup_value.execute!({ ...call({ person_age: 36 }), output: other_results[0] }, context);
     expect(handled).toMatchObject({ name: other_results[0] });
   });
@@ -409,7 +445,63 @@ describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real en
       expect(result).toMatchObject({ kind: "care_costs_contradict_answer", error: expect.stringMatching(/^The care costs are \$900 a month, .* Does your household pay for this care\?$/) });
       expect(result).not.toHaveProperty("outputs");
     }
+    // The visitor answers it, and in a chat a "no" that was stated holds for the rest of the answer.
+    const turns = [{ role: "user", text: "SNAP in Syracuse? I have no savings and nobody is disabled." }, { role: "assistant", text: `${SNAP_QUESTION} ${STATE_QUESTION} ${CITY_QUESTION}` }, { role: "user", text: "No." }] as const;
+    const question = { kind: "care_costs_contradict_answer", hint: expect.stringMatching(/Don't answer it yourself: ask and wait\. After the user's next message,/) };
+    const inChat = createTools(undefined, turns);
+    for (const args of [no, family({ [COST]: 900 })]) {
+      expect(await inChat.compute.execute!(args, context)).toMatchObject(question);
+      expect(await inChat.lookup_value.execute!({ ...args, output: "snap_benefit" }, context)).toMatchObject(question);
+    }
+    expect(await inChat.lookup_value.execute!({ program: "us-ny-snap", period: SNAP_TEST_PERIOD, facts: { household_size: 4 }, output: "snap_maximum_allotment" }, context)).not.toHaveProperty("kind");
+    for (const facts of [{}, { [PAYS]: false }] as Facts[]) expect(benefitOf(await inChat.compute.execute!(family(facts), context))).toBe(0);
+    const said = createTools(undefined, turns);
+    expect(benefitOf(await said.compute.execute!(family({ [PAYS]: false }), context))).toBe(0);
+    expect(await said.compute.execute!(family({ [COST]: 900 }), context)).toMatchObject(question);
+    // Colorado has no such input: a call that sends it fails, and the next one is asked what it's due.
+    const colorado = createTools(undefined, turns);
+    const alone = (facts: Facts) => ({ program: "us-co-snap", period: SNAP_TEST_PERIOD, facts: { ...answers("us-co-snap").facts, household_size: 1, ...facts }, members: [{ facts: { member_age: 65, member_is_us_citizen: true } }] });
+    expect(await colorado.compute.execute!(alone({ [PAYS]: false }), context)).toMatchObject({ error: expect.stringContaining(PAYS) });
+    expect(await colorado.compute.execute!(alone({}), context)).toMatchObject({ kind: "age_contradicts_answer" });
+    // The next message has an answer of its own.
+    expect(benefitOf(await createTools(undefined, turns).compute.execute!(family({ [COST]: 900 }), context))).toBe(450);
   }, 60_000);
+
+  it.each(slugs)("%s: 40 quarters of work, said as a yes and as their number, give what the yes gives", async (slug) => {
+    const [YES, NUMBER] = ["member_is_qualified_alien_with_forty_qualifying_quarters", "member_qualifying_quarters"];
+    const call = (own: Facts) => ({ program: slug, period: SNAP_TEST_PERIOD, facts: { ...answers(slug).facts, household_size: 1 }, members: [{ facts: { member_age: 36, member_is_us_citizen: false, member_is_lawful_permanent_resident: true, ...own } }] });
+    for (const own of [{ [YES]: true }, { [YES]: true, [NUMBER]: 40 }, { [YES]: true, [NUMBER]: 60 }] as Facts[]) expect(benefitOf(await tools.compute.execute!(call(own), context)), JSON.stringify(own)).toBe(298);
+    for (const own of [{ [YES]: true, [NUMBER]: 12 }, { [NUMBER]: 40 }] as Facts[]) expect(await tools.compute.execute!(call(own), context), JSON.stringify(own)).toMatchObject(refusal(slug, "cannot_tell"));
+  });
+
+  it("Colorado: a call with a name in the wrong place keeps nothing back from the next one, which has the right name", async () => {
+    const turns = [{ role: "user", text: "SNAP? I have no savings and I'm not disabled." }, { role: "assistant", text: `${SNAP_QUESTION} ${STATE_QUESTION}` }, { role: "user", text: "No." }] as const;
+    const two = (...members: Facts[]) => ({ program: "us-co-snap", period: SNAP_TEST_PERIOD, facts: { ...answers("us-co-snap").facts, household_size: 2 }, members: members.map((facts) => ({ facts })) });
+    for (const second of [{ member_age: 41 }, { person_age: 41 }] as Facts[]) {
+      for (const name of ["compute", "lookup_value"] as const) {
+        const inChat = createTools(undefined, turns);
+        const use = (args: object) => (inChat[name].execute as unknown as (args: object, context: object) => Promise<unknown>)(name === "compute" ? args : { ...args, output: "snap_benefit" }, context);
+        expect(await use(two({ household_member_age_years: 36 }, second)), JSON.stringify(second)).toMatchObject(second.member_age ? { kind: "not_member_input" } : { suggestions: ["member_age"] });
+        const right = (await use(two({ member_age: 36 }, { member_age: 41 }))) as { value?: unknown };
+        expect(name === "compute" ? benefitOf(right) : right.value, JSON.stringify(second)).toBe(546);
+      }
+    }
+  });
+
+  it.each(slugs)("%s: an old name left on the household gives the amount if one of its people has the same age", async (slug) => {
+    const call = (person_age: number) => ({ program: slug, period: SNAP_TEST_PERIOD, facts: { ...answers(slug).facts, household_size: 2, person_age }, members: [36, 8].map((member_age) => ({ facts: { member_age, member_is_us_citizen: true } })) });
+    for (const age of [36, 8]) expect(benefitOf(await tools.compute.execute!(call(age), context)), String(age)).toBe(546);
+    expect(await tools.compute.execute!(call(30), context)).toMatchObject(refusal(slug, "cannot_tell"));
+    // Two old names on the household, each with the age of one of two people. California has one such name.
+    if (slug === "us-ca-snap") return;
+    const inChat = createTools(undefined, [{ role: "user", text: "SNAP? I have no savings and I'm not disabled." }, { role: "assistant", text: `${SNAP_QUESTION} ${STATE_QUESTION} ${CITY_QUESTION}` }, { role: "user", text: "No." }]);
+    const home = { ...answers(slug).facts, household_size: 2 };
+    const people = (...ages: Array<number | null>) => ages.map((age) => ({ facts: { member_is_us_citizen: true, ...(age !== null && { member_age: age }) } }));
+    const use = (facts: Facts, members: ReturnType<typeof people>) => inChat.compute.execute!({ program: slug, period: SNAP_TEST_PERIOD, facts, members }, context);
+    expect(await use({ ...home, person_age: 36, person_age_years: 41 }, people(null, null))).not.toHaveProperty("outputs");
+    expect(await use(home, people(36, null))).toMatchObject({ ...refusal(slug, "cannot_tell"), until_corrected: true });
+    expect(benefitOf(await use(home, people(36, 41)))).toBe(546);
+  });
 
   it.each(slugs)("%s: a student who lives alone has the stated age under the student rule's name too", async (slug) => {
     const student = (age: number, more: Facts = {}): Facts => ({ member_age: age, member_is_us_citizen: true, ...(age >= 60 && { snap_member_is_elderly_or_disabled: true }), enrolled_in_college_or_university_degree_program: true, enrolled_at_least_half_time: true, ...more });

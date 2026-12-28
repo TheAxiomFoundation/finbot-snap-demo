@@ -80,6 +80,49 @@ describe("a household in which somebody can't get SNAP", () => {
     }
   });
 
+  it("keeps a stated fact's sentence, for the rest of the answer too, when the engine's other runs fail or don't finish", async () => {
+    const chat = [{ role: "user", text: "No savings, nobody is disabled, not in New York City. SNAP?" }] as const;
+    const runs: Array<[string, () => Promise<never>]> = [
+      ["lost", () => Promise.reject(new TypeError("fetch failed"))], ["engine error", () => Promise.reject(new EngineError("axiom-engine 500"))], ["no end", () => new Promise<never>(() => {})],
+    ];
+    for (const slug of slugs) {
+      const fact = MEMBER_FACTS.programs[slug].stops.find(({ alone, several, value, unless, fact: name }) => alone && several === "member" && value === undefined && !unless && getProgram(slug)!.inputs.Person.some((one) => one.name === name))!.fact;
+      const { facts } = answers(slug);
+      const call = (size: number, own: Facts) => ({ program: slug, facts: { ...facts, household_size: size }, members: [40, 38].slice(0, size).map((member_age, i) => ({ facts: { member_age, member_is_us_citizen: true, ...(i === 0 && own) } })) });
+      for (const size of [1, 2]) {
+        const { error } = (await tools.compute.execute!(call(size, { [fact]: true }), context)) as Result;
+        expect(error, slug).toEqual(expect.any(String));
+        for (const [how, broken] of runs) {
+          // For one person alone the full month is asked for too; the engine's own time limit ends a run.
+          if (how === "no end" && size === 1) continue;
+          for (const name of ["compute", "lookup_value"] as const) {
+            const inChat = createTools(undefined, chat);
+            const use = (own: Facts) => (inChat[name].execute as unknown as (args: object, context: object) => Promise<unknown>)({ ...call(size, own), ...(name === "lookup_value" && { output: "snap_benefit" }) }, context);
+            vi.mocked(runCompiled).mockImplementation(async (program, request) => (request.mode === "fast" ? broken() : mockRun()(program, request)));
+            expect(await use({ [fact]: true }), `${slug} ${size} ${how} ${name}`).toMatchObject({ kind: "member_cannot_get_snap", error });
+            vi.mocked(runCompiled).mockImplementation(mockRun());
+            expect(await use({}), `${slug} ${size} ${how} ${name}`).toMatchObject({ kind: "member_cannot_get_snap", error });
+          }
+        }
+      }
+    }
+  });
+
+  it("keeps the sentence for a fact on no list when the results on how the office handles a case fail", async () => {
+    const slug = "us-ca-snap";
+    const [asked] = MEMBER_FACTS.programs[slug].other_results;
+    const call = { program: slug, facts: { ...answers(slug).facts, household_size: 1, gross_monthly_income: 900 }, members: [{ facts: { member_age: 40 } }], extra_outputs: [asked] };
+    const { other_results, ...refused } = (await tools.compute.execute!(call, context)) as Result;
+    expect(refused).toMatchObject({ kind: "member_cannot_get_snap", error: expect.stringMatching(/^I can't tell/) });
+    expect(other_results).toEqual(expect.any(Array));
+    vi.mocked(runCompiled).mockImplementation(async (program, request) => {
+      if (!request.queries.some(({ outputs }) => outputs.some((key) => key.endsWith("snap_benefit")))) throw new EngineError("axiom-engine 500");
+      return mockRun()(program, request);
+    });
+    const { _ms, ...without } = (await tools.compute.execute!(call, context)) as Result;
+    expect({ ...without, _ms: refused._ms }).toEqual(refused);
+  });
+
   it("gets none on a fact that says so by itself, wherever it stands", async () => {
     const triggers: Record<(typeof slugs)[number], string> = {
       "us-ca-snap": "member_disqualified_for_intentional_program_violation",

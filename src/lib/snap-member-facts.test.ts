@@ -13,9 +13,9 @@ const listsOf = (slug: string) => MEMBER_FACTS.programs[slug];
 const alone = (facts: Facts) => ({ facts, beside: [facts] });
 /** Facts that meet a condition. */
 const meeting = (slug: string, name?: string): Facts => {
-  const { true: yes, and_true, false: no, stated, above_zero } = MEMBER_FACTS.conditions[name ?? ""] ?? {};
+  const { true: yes, and_true, false: no, stated, above_zero, fits } = MEMBER_FACTS.conditions[name ?? ""] ?? {};
   const first = (value: boolean | number, names?: string[]) => (names ?? []).filter((fact) => inputsOf(slug).includes(fact)).slice(0, 1).map((fact) => [fact, value]);
-  return Object.fromEntries([...first(true, yes), ...first(true, and_true), ...first(false, no), ...first(slotsOf(getProgram(slug)!).some(({ name: one, dtype }) => dtype === "bool" && stated?.includes(one)) ? false : 1, stated), ...first(500, above_zero)]);
+  return Object.fromEntries([...first(true, yes), ...first(true, and_true), ...first(false, no), ...first(slotsOf(getProgram(slug)!).some(({ name: one, dtype }) => dtype === "bool" && stated?.includes(one)) ? false : 1, stated), ...first(500, above_zero), ...(fits ?? []).slice(0, 1).map(({ fact, from }) => [fact, from === undefined ? 40 : true])]);
 };
 /** Facts that keep it from being met, where stating nothing meets it. */
 const against = (name?: string): Facts => Object.fromEntries((MEMBER_FACTS.conditions[name ?? ""]?.none_above_zero ?? []).map((amount) => [amount, 500]));
@@ -48,9 +48,15 @@ describe("the facts that stop a SNAP result", () => {
     const { stops, harmless, harmless_numbers = [], zero_causes } = listsOf(slug);
     const named = [...stops.flatMap(({ unless = [], alone_unless = [] }) => [...unless, ...alone_unless]), ...[...harmless, ...harmless_numbers].flatMap(({ only_if, lifts_if }) => [only_if ?? [], lifts_if ?? []].flat())];
     for (const name of new Set(named)) {
-      const { without, law: _law, size_at_least: _least, equals_size: _size, no_age_above: _age, ...lists } = MEMBER_FACTS.conditions[name];
+      const { without, law: _law, size_at_least: _least, equals_size: _size, no_age_above: _age, fits = [], ...lists } = MEMBER_FACTS.conditions[name];
       if (without) expect(stops.map(({ kind }) => kind)).toContain(without);
       for (const names of Object.values(lists)) expect([name, names.some((one) => inputsOf(slug).includes(one))]).toEqual([name, true]);
+      // A number is compared with what the calculation uses: a yes from a number on, or a number by its value.
+      for (const { fact, from } of fits) {
+        const slot = slotsOf(getProgram(slug)!).find((one) => one.name === fact && !one.aux);
+        expect([name, fact, slot?.dtype === "bool"]).toEqual([name, fact, from !== undefined]);
+        expect([name, fact, slot !== undefined]).toEqual([name, fact, true]);
+      }
     }
     const causes = zero_causes.map(({ cause }) => cause);
     expect([...harmless.flatMap(({ lifts = [] }) => lifts), ...Object.values(MEMBER_FACTS.named_and_lifted)].filter((cause) => cause === "nothing" || !causes.includes(cause))).toEqual([]);
@@ -102,10 +108,37 @@ describe("the facts that stop a SNAP result", () => {
     const program = getProgram(slug)!;
     for (const { fact, only_if } of [...listsOf(slug).harmless, ...(listsOf(slug).harmless_numbers ?? [])]) {
       if (!only_if) continue;
-      const { equals_size } = MEMBER_FACTS.conditions[only_if];
-      expect([fact, hasUnlistedFact(program, alone({ ...meeting(slug, only_if), [fact]: equals_size ? 3 : other(slug, fact) }), equals_size ? 3 : sizeFor(only_if))]).toEqual([fact, false]);
+      const { equals_size, fits } = MEMBER_FACTS.conditions[only_if];
+      const number = Math.max(40, fits?.[0].from ?? 0);
+      expect([fact, hasUnlistedFact(program, alone({ ...meeting(slug, only_if), [fact]: equals_size ? 3 : fits ? number : other(slug, fact) }), equals_size ? 3 : sizeFor(only_if))]).toEqual([fact, false]);
       expect([fact, hasUnlistedFact(program, alone({ ...against(only_if), [fact]: other(slug, fact) }), 1)]).toEqual([fact, true]);
     }
+  });
+
+  it("a number that repeats a fact is harmless beside it if the two say the same, and stops the result beside another answer and by itself", () => {
+    const [FORTY, FIVE, TRIBE, TWENTY] = ["member_is_qualified_alien_with_forty_qualifying_quarters", "qualified_alien_five_year_status_period_met", "member_is_american_indian_born_in_canada_or_recognized_indian_tribe_member", "state_agency_averaged_student_work_hours_meet_twenty_per_week"];
+    const [PAID, OWN] = ["student_paid_employment_hours_per_week", "student_self_employment_hours_per_week"];
+    const QUARTERS: [Facts[], Facts[]] = [[{ of: 40, [FORTY]: true }, { of: 52, [FORTY]: true }, { of: "40", [FORTY]: true }, { of: 12, [FORTY]: false }], [{ of: 39, [FORTY]: true }, { of: 40, [FORTY]: false }, { of: 40 }, { of: 40, member_is_lawful_permanent_resident: true }]];
+    const CO = ["us-co-snap"];
+    const pairs: Array<[string[], string, Facts[], Facts[]]> = [
+      [slugs, "member_qualifying_quarters", ...QUARTERS], [CO, "credited_work_quarters_under_title_ii", ...QUARTERS], [CO, "qualifying_work_quarters_countable_for_snap", ...QUARTERS],
+      [CO, "qualified_noncitizen_years_lived_in_united_states_in_qualified_status", [{ of: 5, [FIVE]: true }, { of: 4, [FIVE]: false }], [{ of: 4, [FIVE]: true }, { of: 5, [FIVE]: false }, { of: 5 }]],
+      [slugs, "member_american_indian_blood_fraction", [{ of: 0.5, [TRIBE]: true }], [{ of: 0.25, [TRIBE]: true }, { of: 0.5 }]],
+      [CO, "student_paid_employment_average_hours_per_week", [{ of: 25, [PAID]: 25 }, { of: 20, [TWENTY]: true }, { of: 20, [PAID]: 20, [TWENTY]: true }], [{ of: 25, [PAID]: 10 }, { of: 25, [PAID]: 0 }, { of: 19, [TWENTY]: true }, { of: 25, [PAID]: 25, [TWENTY]: false }, { of: 25 }]],
+      [CO, "student_paid_employment_average_hours_per_month", [{ of: 80, [TWENTY]: true }], [{ of: 79, [TWENTY]: true }, { of: 80 }, { of: 100, [PAID]: 25 }]],
+      [CO, "student_self_employment_average_hours_per_week", [{ of: 25, [OWN]: 25 }], [{ of: 25, [OWN]: 10 }, { of: 25 }]],
+    ];
+    for (const [programs, name, same, different] of pairs) {
+      for (const slug of programs) {
+        for (const [facts, stops] of [...same.map((one) => [one, false] as const), ...different.map((one) => [one, true] as const)]) {
+          const { of, ...beside } = facts;
+          expect([slug, name, facts, hasUnlistedFact(getProgram(slug)!, alone({ ...beside, [name]: of }), 1)]).toEqual([slug, name, facts, stops]);
+        }
+      }
+    }
+    // Each number with such a condition is named here.
+    const named = (slug: string) => (listsOf(slug).harmless_numbers ?? []).filter(({ only_if }) => MEMBER_FACTS.conditions[only_if ?? ""]?.fits).map(({ fact }) => fact).sort();
+    for (const slug of slugs) expect(named(slug)).toEqual(pairs.filter(([programs]) => programs.includes(slug)).map(([, name]) => name).sort());
   });
 
   it("the other fact may be the person's own or the household's, but not another person's; beside a fact on the household it may be anybody's", () => {

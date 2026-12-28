@@ -279,7 +279,8 @@ export async function memberRefusal(options: BuildOptions): Promise<MemberRefusa
   // A member who can't get SNAP goes first: that sentence says more.
   if (onSnap && !(stopped && size !== null && size > 1) && (everyone.some(agesDiffer) || statedFacts({ facts, members }).some((stated) => hasUnlistedFact(program, stated, size, outputsOverride?.length === 1 ? outputsOverride[0] : undefined)))) return open;
   if (size === 1) {
-    if (stopped && (await fullMonth(options))?.benefit !== 0) {
+    // The refusal doesn't hang on this run: only a $0 that the rules give goes before it.
+    if (stopped && (await fullMonth(options).catch(() => null))?.benefit !== 0) {
       return {
         error: stopped,
         kind: "member_cannot_get_snap",
