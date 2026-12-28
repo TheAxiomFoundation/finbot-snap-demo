@@ -4,7 +4,7 @@ import { getProgram } from "./catalog";
 import { describeProgramPayload } from "./describe";
 import { buildRequest } from "./request-builder";
 
-const NOTE = "Count wages only up to that limit";
+const NOTE = "Usually, count wages from each employer only up to the annual limit for the year you ask about. In 2026 that limit is $184,500. If the business got a new owner during the year, what the old owner paid you may count toward the same limit.";
 
 describe("Social Security wage limit", () => {
   const program = getProgram("us-oasdi-wage-tax")!;

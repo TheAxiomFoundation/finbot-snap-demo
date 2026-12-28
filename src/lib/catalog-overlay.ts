@@ -109,10 +109,34 @@ export const CATALOG_OVERLAY: Record<string, ProgramOverlay> = {
   "us-oasdi-wage-tax": {
     // 26 USC 3121(a)(1) stops taxable wages at the contribution and benefit
     // base, which SSA set at $184,500 for 2026 (90 FR 49047). The limit applies
-    // to each employer's wages. Its rule is encoded for single payments, and
-    // 3101(a) doesn't read it (rulespec-us#951), so $250,000 gives $15,500
-    // where the tax is $11,439.
-    notes: ["Axiom doesn't apply the wage limit on Social Security tax yet ($184,500 from each employer in 2026). Count wages only up to that limit, or the amount comes out too high."],
+    // to each employer's wages, and an employer who takes over the business
+    // during the year counts what the earlier one paid. Its rule is encoded for
+    // single payments, and 3101(a) doesn't read it (rulespec-us#951), so
+    // $250,000 from one employer gives $15,500 where the tax is $11,439.
+    //
+    // 26 USC 3101(c) exempts wages that an international agreement leaves
+    // exclusively to the other country's social security system. The program
+    // has no input for that.
+    notes: [
+      "Axiom doesn't apply the wage limit on Social Security tax yet. Usually, count wages from each employer only up to the annual limit for the year you ask about. In 2026 that limit is $184,500. If the business got a new owner during the year, what the old owner paid you may count toward the same limit.",
+      "Axiom doesn't check whether an agreement with another country covers your job. If your pay is under that country's social security system instead of the US one, this tax may not be due.",
+    ],
+  },
+  "us-il-scretd": {
+    // 320 ILCS 30/2(a) sets a maximum household income for a "Qualified
+    // Taxpayer", and 30/3 lets "a taxpayer" apply. The rule for
+    // qualified_taxpayer tests the income; il_scretd_deferral_amount doesn't
+    // read that rule.
+    //
+    // 320 ILCS 30/3: the collector "may use" eligibility for the assessment
+    // freeze as qualification for items (a), 65 by June 1, and (c), three
+    // years of owning and living in qualifying property in Illinois. The
+    // deferral amount takes it for both. The rule for qualified_taxpayer
+    // doesn't: it asks for the age and the certification themselves.
+    notes: [
+      "Axiom gives the deferral amount without applying Illinois's household income limit. Ask your county collector whether your income is within it.",
+      "When calculating the deferral amount, Axiom takes eligibility for the senior assessment freeze as proof that you'll be 65 by June 1 and that you've owned and lived in an Illinois home for the last three years. Ask your county collector whether they accept it.",
+    ],
   },
   "us-fiit": {
     // The tax by the brackets. The outputs after it hold a credit or the
