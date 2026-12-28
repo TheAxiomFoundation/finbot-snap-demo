@@ -157,52 +157,36 @@ const TAXES = [...TAX_FIGURES, "capital_gains_tax", "main_capital_gains_tax", "u
 /** The filing statuses by the number that the rules read. Any other number has
  *  the rates for a single person there, and so does a status that nobody stated. */
 const FILING = ["as single", "jointly", "separately", "as head of household", "as a surviving spouse"];
-/** An answer's words for a tax of $0. */
-const NO_TAX = /\$0(?![\d,]*[1-9]|\.\d*[1-9])|\b(?:0 dollars|zero)\b|\bnothing\b[^.?!]*\b(?:owed?|tax(?:es)?)\b|\b(?:owe|pay|tax(?:es)?)\b[^.?!]*\bnothing\b|\bno (?:[\w-]+ ){0,4}tax(?:es)?\b|(?:n['\u2019]t|\bnot) owe\b/i;
+/** Whether a call gave a result, for any program. */
+const gave = ({ toolName, result }: Outcome) => ["compute", "lookup_value"].includes(toolName) && !(result as { error?: string } | null)?.error;
 
 /** A call for the federal tax: what it gave, and what it stated. */
-function federal({ toolName, args, result: value }: Outcome): { outputs: Array<{ name?: string; value?: unknown }>; stated: Record<string, unknown> } | null {
-  const { program } = (args ?? {}) as { program?: string };
-  const result = (value ?? {}) as Partial<ShapedResult> & { name?: string; value?: unknown; error?: string };
-  if (program === undefined || result.error || !WITHHELD_RESULTS[program] || !["compute", "lookup_value"].includes(toolName)) return null;
+function federal(outcome: Outcome): { outputs: Array<{ name?: string; value?: unknown }>; stated: Record<string, unknown> } | null {
+  const { program } = (outcome.args ?? {}) as { program?: string };
+  const result = (outcome.result ?? {}) as Partial<ShapedResult> & { name?: string; value?: unknown };
+  if (program === undefined || !WITHHELD_RESULTS[program] || !gave(outcome)) return null;
   return { outputs: result.outputs ?? [result], stated: result.applied?.facts_applied ?? {} };
 }
 
 const dollars = (value: number) => `${value < 0 ? "-" : ""}$${Math.abs(Math.round(value)).toLocaleString("en-US")}`;
 
-/** The tax that a call gave, and the taxable income and filing status that it's
- *  for, as the calculation read them; null without a tax. */
-export function federalTax(outcome: Outcome): { tax: number; basis: string; alone: boolean } | null {
-  const { outputs, stated } = federal(outcome) ?? { outputs: [], stated: {} };
-  const tax = TAXES.map((name) => outputs.find((o) => o.name === name)?.value).find((value) => typeof value === "number");
-  if (tax === undefined || !Object.hasOwn(stated, "taxable_income")) return null;
-  return {
-    tax,
-    basis: `for a taxable income of ${dollars(Number(stated.taxable_income))}, filing ${FILING[Math.round(Number(stated.filing_status ?? 0))] ?? FILING[0]}.`,
-    alone: outputs.every((o) => TAXES.includes(o.name ?? "")),
-  };
-}
-
-/** Whether an answer names this tax, to the dollar or to the cent. */
-function isNamed(answer: string, tax: number): boolean {
-  if (Math.round(tax) === 0) return NO_TAX.test(answer);
-  const text = answer.replace(/(\d),(?=\d{3}(?!\d))/g, "$1");
-  return [Math.round(tax), Math.floor(tax)].some((whole) => new RegExp(`(?<![\\d.,])${whole}(?!\\d)`).test(text));
-}
-
-/** The sentence that says what each federal tax of an answer is for, or null.
- *  It stands for the taxes that the answer names. Where it names none, it may
- *  have put one in other words: a tax that was calculated by itself has it then. */
-export function incomeLine(outcomes: readonly Outcome[], answer: string): string | null {
-  const taxes = outcomes.flatMap((outcome) => federalTax(outcome) ?? []);
-  const named = taxes.filter(({ tax }) => isNamed(answer, tax));
-  const shown = named.length > 0 ? named : taxes.filter(({ alone }) => alone);
-  const bases = [...new Set(shown.map(({ basis }) => basis))];
-  if (bases.length < 2) return bases.length === 0 ? null : `This is ${bases[0]}`;
-  return bases.map((basis) => {
-    const amounts = [...new Set(shown.flatMap((one) => (one.basis === basis ? [dollars(one.tax)] : [])))];
-    return `${amounts.join(" and ")} ${amounts.length > 1 ? "are" : "is"} ${basis}`;
-  }).join(" ");
+/** The sentence that says what each federal tax of an answer is for, with the
+ *  taxable income and the filing status as the calculation read them, or null.
+ *  It gives the amount, unless one tax is all that the answer calculated. */
+export function incomeLine(outcomes: readonly Outcome[]): string | null {
+  let onlyOne = true;
+  const amounts = new Map<string, Set<string>>();
+  for (const outcome of outcomes.filter(gave)) {
+    const { outputs, stated } = federal(outcome) ?? { outputs: [], stated: {} };
+    const tax = TAXES.map((name) => outputs.find((o) => o.name === name)?.value).find((value) => typeof value === "number");
+    onlyOne &&= tax !== undefined && outputs.every((o) => TAXES.includes(o.name ?? ""));
+    if (tax === undefined || stated.taxable_income === undefined) continue;
+    const basis = `for a taxable income of ${dollars(Number(stated.taxable_income))}, filing ${FILING[Math.round(Number(stated.filing_status ?? 0))] ?? FILING[0]}.`;
+    amounts.set(basis, (amounts.get(basis) ?? new Set()).add(dollars(tax)));
+  }
+  if (amounts.size === 0) return null;
+  if (onlyOne && amounts.size === 1) return `This is ${[...amounts.keys()][0]}`;
+  return [...amounts].map(([basis, taxes]) => `${[...taxes].join(" and ")} ${taxes.size > 1 ? "are" : "is"} ${basis}`).join(" ");
 }
 
 /** The line under an answer that has a federal tax, or null. It's the same

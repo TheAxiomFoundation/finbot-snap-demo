@@ -28,18 +28,17 @@
 import type { StreamTextTransform, TextStreamPart, ToolSet } from "ai";
 
 import { getProgram } from "./catalog";
-import { FIRST_MONTH_OFFICE, FIRST_MONTH_REASON, FULL_MONTH_ONLY, TAXABLE_INCOME_MISSING } from "./missing-number";
+import { FIRST_MONTH_OFFICE, FIRST_MONTH_REASON, FULL_MONTH_ONLY, statesTaxableIncome, TAXABLE_INCOME_MISSING } from "./missing-number";
 import { isPaused, isSnapSlug, PAUSED_PROGRAMS, pausedReply, pausedSnapOf, pausedStatesIn } from "./paused-programs";
+import type { Facts } from "./request-builder";
 import { THE_BENEFIT } from "./snap-cases";
 import { givenLines, type Given } from "./snap-given";
 import { isOtherResult } from "./snap-member-facts";
 import { SNAP_TABLE_VALUES, type ChatTurn } from "./snap-household";
 import { STATE_NAMES } from "./state-names";
-import { creditsLine, federalTax, incomeLine, REASONS, withoutWithheldResult } from "./withheld-results";
+import { creditsLine, incomeLine, REASONS, withoutWithheldResult } from "./withheld-results";
 
 const SNAP = /\b(snap|food[- ]?stamps?|food (assistance|benefits?)|nutrition assistance|calfresh|ebt)\b/i;
-/** A question on a tax, and not only on a deduction or a credit. */
-const TAX = /\btax(?:es)?\b(?![- ](?:deductions?|credits?|breaks?)\b)/i;
 /** Cash assistance in an earlier answer, by the names of the States' programs. */
 const CASH_NAMES = /\b(tanf|calworks|cash (assistance|aid)|temporary family assistance|colorado works|tca|atap|tfa|fep)\b/i;
 /** A result for a first month: by its name, or by the facts it took as given. */
@@ -273,7 +272,6 @@ const MEMBER_REFUSAL = "member_cannot_get_snap";
  *  still refuse; any other chat streams as before. */
 export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], history: ToolOutcome[] = []): StreamTextTransform<TOOLS> {
   const aboutSnap = chat.some((turn) => turn.role === "user" && SNAP.test(turn.text));
-  const aboutTax = chat.some((turn) => turn.role === "user" && TAX.test(turn.text));
   return () => {
     const outcomes: ToolOutcome[] = [];
     const paused = new Set<string>();
@@ -302,12 +300,12 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
       if (kind === MEMBER_REFUSAL && until_corrected) uncorrected.set(String(program), String(error));
       else if (kind === MEMBER_REFUSAL) barred.add(String(error));
       if (SNAP_REFUSALS.has(String(kind))) refusals.set(String(program), String(error));
-      // The federal tax waits for the taxable income. Beside another result of the
-      // same call the question stands only if the chat is about a tax.
-      const question = kind === TAXABLE_INCOME_MISSING ? error : aboutTax ? fields(not_calculated).question : undefined;
-      const asked = String(fields(outcome.args).program);
-      if (question) refusals.set(asked, String(question));
-      if (federalTax(outcome)) calculated.add(asked);
+      // An income tax waits for the taxable income, beside another result of the
+      // same call too. Once a call of the answer states it, there's nothing to ask.
+      const question = kind === TAXABLE_INCOME_MISSING ? error : fields(not_calculated).question;
+      const tax = String(fields(outcome.args).program);
+      if (question) refusals.set(tax, String(question));
+      else if (statesTaxableIncome(tax, fields(fields(fields(outcome.result).applied).facts_applied) as Facts)) calculated.add(tax);
       // The tools wait for this question, so it's shown after a result too.
       if (kind === "household_facts_missing") calculated.delete(String(program));
       const slug = snapResultFor(outcome);
@@ -368,7 +366,7 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
         given.forEach((one, i) => { given[i] = { ...one, printed_notes: one.printed_notes?.filter((words) => !holdsNote(sent + text, words)) }; });
       }
       if (atEnd && given.length > 0 && (sent + text).trim()) text = `${text.trimEnd()}\n\n${givenLines(given, (words) => holdsNote(sent + text, words))}`;
-      const ends = atEnd ? [...((sent + text).trim() ? [incomeLine(outcomes, sent + text), creditsLine(outcomes)] : []), ...withheld().map((reason) => REASONS[reason].answer)] : [];
+      const ends = atEnd ? [...((sent + text).trim() ? [incomeLine(outcomes), creditsLine(outcomes)] : []), ...withheld().map((reason) => REASONS[reason].answer)] : [];
       for (const words of ends) if (words && !holds(sent + text, words)) text = `${text.trimEnd()}\n\n${words}`.trimStart();
       if (text.trim() === "") return "";
       if (sent && !/\s$/.test(sent) && !/^\s/.test(text)) text = `\n\n${text}`;

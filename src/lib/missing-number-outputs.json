@@ -59,5 +59,14 @@
       "tentative_minimum_tax_after_amtftc",
       "unrecaptured_section_1250_gain_tax"
     ]
+  },
+  "us-ny-income-tax": {
+    "ny_pit_pilot_state_taxable_income": [
+      "ny_pit_pilot_head_of_household_bracket_selector",
+      "ny_pit_pilot_joint_or_surviving_bracket_selector",
+      "ny_pit_pilot_main_income_tax",
+      "ny_pit_pilot_single_or_separate_bracket_selector",
+      "ny_pit_pilot_taxable_income"
+    ]
   }
 }

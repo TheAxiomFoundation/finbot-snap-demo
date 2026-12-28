@@ -3,8 +3,8 @@
  * states them:
  * - the share of SNAP's first month in California and New York, when a household
  *   may get only a part. The pinned release doesn't have it.
- * - the taxable income of the federal income tax. The rules don't work it out
- *   from other incomes, so the app asks for it. A stated $0 counts.
+ * - the taxable income of the federal and New York's income tax. The rules don't
+ *   work it out from other incomes, so the app asks for it. A stated $0 counts.
  *
  * Such an output goes out without a value, and with the reason. Every other
  * output of the same calculation goes out as it is. Which outputs rest on a
@@ -32,7 +32,11 @@ export const FIRST_MONTH_REASON = "Axiom can't calculate the part of the first m
 export const FIRST_MONTH_OFFICE = "Your State's SNAP office can tell you what you get for the first month.";
 export const FULL_MONTH_ONLY = "The SNAP calculated here is for a full month.";
 
-const INCOME = { program: "us-fiit", input: "taxable_income" };
+/** The income taxes, and the taxable income that each is calculated on. */
+const TAXABLE_INCOME: Record<string, { input: string; name: string }> = {
+  "us-fiit": { input: "taxable_income", name: "taxable income" },
+  "us-ny-income-tax": { input: "ny_pit_pilot_state_taxable_income", name: "New York taxable income" },
+};
 /** What a tool returns in place of a result when nothing else was asked for. */
 export const TAXABLE_INCOME_MISSING = "taxable_income_missing";
 
@@ -66,17 +70,22 @@ function firstMonthGap(slug: string, facts: Facts, { outputs, provenance }: Shap
   };
 }
 
-/** The federal tax, and what else rests on a taxable income that nobody stated. */
+/** Whether these are the facts of an income tax with a taxable income. */
+export const statesTaxableIncome = (slug: string, facts: Facts) =>
+  TAXABLE_INCOME[slug] !== undefined && amount(facts[TAXABLE_INCOME[slug].input]) !== null;
+
+/** An income tax, and what else rests on a taxable income that nobody stated. */
 function taxableIncomeGap(slug: string, facts: Facts, { outputs, period }: ShapedResult): Gap | null {
-  if (slug !== INCOME.program || amount(facts[INCOME.input]) !== null) return null;
-  const names = outputs.map((o) => o.name).filter((name) => OUTPUTS[slug][INCOME.input].includes(name) && !withheldFor(slug, name));
+  if (!TAXABLE_INCOME[slug] || statesTaxableIncome(slug, facts)) return null;
+  const { input, name } = TAXABLE_INCOME[slug];
+  const names = outputs.map((o) => o.name).filter((one) => OUTPUTS[slug][input].includes(one) && !withheldFor(slug, one));
   if (names.length === 0) return null;
   return {
     outputs: names,
-    inputs: [INCOME.input],
-    question: `What's your taxable income for ${period.slice(0, 4)}? That's your income after deductions.`,
+    inputs: [input],
+    question: `What's your ${name} for ${period.slice(0, 4)}? That's your income after deductions.`,
     hint:
-      `The call states no \`${INCOME.input}\`, so nothing that rests on it was calculated. Give no amount for it, $0 included. ` +
+      `The call states no \`${input}\`, so nothing that rests on it was calculated. Give no amount for it, $0 included. ` +
       `If the user has said what it is (a zero counts), or has named an income and the deductions from it, call again with it. ` +
       `Otherwise the app puts the question for it to the user: don't answer it yourself, and wait for the next message.`,
   };
