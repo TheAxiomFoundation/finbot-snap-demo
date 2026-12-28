@@ -152,8 +152,9 @@ type Outcome = { toolName: string; args: unknown; result: unknown };
 const TAX_FIGURES = ["regular_tax_before_credits", "income_tax_main_rates"];
 /** Gains and dividends that can have rates of their own. */
 const GAINS = ["long_term_capital_gains", "qualified_dividend_income", "capital_gains_28_percent_rate_gain", "unrecaptured_section_1250_gain"];
-/** Every figure that is a tax, the whole one first. */
-const TAXES = [...TAX_FIGURES, "capital_gains_tax", "main_capital_gains_tax", "unrecaptured_section_1250_gain_tax", "capital_gains_28_percent_rate_gain_tax"];
+/** Every figure that is a tax. The tax at the ordinary rates doesn't hold the one on gains, nor the other way round. */
+const GAINS_TAXES = ["capital_gains_tax", "main_capital_gains_tax", "unrecaptured_section_1250_gain_tax", "capital_gains_28_percent_rate_gain_tax"];
+const TAXES = [...TAX_FIGURES, ...GAINS_TAXES];
 /** The filing statuses by the number that the rules read. Any other number has
  *  the rates for a single person there, and so does a status that nobody stated. */
 const FILING = ["as single", "jointly", "separately", "as head of household", "as a surviving spouse"];
@@ -178,11 +179,14 @@ export function incomeLine(outcomes: readonly Outcome[]): string | null {
   const amounts = new Map<string, Set<string>>();
   for (const outcome of outcomes.filter(gave)) {
     const { outputs, stated } = federal(outcome) ?? { outputs: [], stated: {} };
-    const tax = TAXES.map((name) => outputs.find((o) => o.name === name)?.value).find((value) => typeof value === "number");
-    onlyOne &&= tax !== undefined && outputs.every((o) => TAXES.includes(o.name ?? ""));
-    if (tax === undefined || stated.taxable_income === undefined) continue;
+    // The tax at the ordinary rates and the one on gains, unless that is $0 beside it.
+    const first = (names: string[]) => names.map((name) => outputs.find((o) => o.name === name)?.value).find((value) => typeof value === "number");
+    const [ordinary, onGains] = [first(TAX_FIGURES), first(GAINS_TAXES)];
+    const taxes = [ordinary, ordinary !== undefined && onGains === 0 ? undefined : onGains].filter((tax) => tax !== undefined);
+    onlyOne &&= taxes.length > 0 && outputs.every((o) => TAXES.includes(o.name ?? ""));
+    if (taxes.length === 0 || stated.taxable_income === undefined) continue;
     const basis = `for a taxable income of ${dollars(Number(stated.taxable_income))}, filing ${FILING[Math.round(Number(stated.filing_status ?? 0))] ?? FILING[0]}.`;
-    amounts.set(basis, (amounts.get(basis) ?? new Set()).add(dollars(tax)));
+    amounts.set(basis, new Set([...(amounts.get(basis) ?? []), ...taxes.map(dollars)]));
   }
   if (amounts.size === 0) return null;
   if (onlyOne && amounts.size === 1) return `This is ${[...amounts.keys()][0]}`;
@@ -192,20 +196,26 @@ export function incomeLine(outcomes: readonly Outcome[]): string | null {
 /** The line under an answer that has a federal tax on a stated taxable income,
  *  or null. It's the same whatever else a call stated. Only if the answer also
  *  gave the tax on the stated gains, for each of its taxes and from the same
- *  income, status and gains, is nothing said of gains. */
+ *  income, status and gains, is nothing said of gains. If it gave one for some of
+ *  them, the line fits each of its amounts. */
 export function creditsLine(outcomes: readonly Outcome[]): string | null {
   const calls = outcomes.flatMap((outcome) => federal(outcome) ?? []).filter(({ stated }) => stated.taxable_income !== undefined);
   const having = (...names: string[]) => calls.filter(({ outputs }) => outputs.some((o) => names.includes(o.name ?? "") && typeof o.value === "number"));
   const basis = ({ stated }: (typeof calls)[number]) => ["taxable_income", "filing_status", ...GAINS].map((name) => Number(stated[name] ?? 0)).join(" ");
   const taxes = having(...TAX_FIGURES);
   if (taxes.length === 0) return null;
-  const gains = new Set(having("capital_gains_tax").filter(({ stated }) => GAINS.some((name) => Number(stated[name]) > 0)).map(basis));
-  const figure = taxes.every((tax) => gains.has(basis(tax)))
+  const onGains = (...names: string[]) => having(...names).filter(({ stated }) => GAINS.some((name) => Number(stated[name]) > 0));
+  const gains = new Set(onGains("capital_gains_tax").map(basis));
+  const every = taxes.every((tax) => gains.has(basis(tax)));
+  const some = !every && onGains(...GAINS_TAXES).length > 0;
+  const figure = every
     ? "This is the tax before credits, and the alternative minimum tax isn't in it. "
+    : some
+    ? "These amounts are before credits, and the alternative minimum tax isn't in them. The tax at the lower rates on long-term capital gains and qualified dividends isn't in all of them. "
     : "This is the tax at the ordinary rates, before credits. The tax at the lower rates on long-term capital gains and qualified dividends isn't in it, and neither is the alternative minimum tax. " +
       "If your income includes such gains or dividends, your tax can be different. ";
   return (
     figure +
-    `Credits for [children](${CHILD_CREDIT_PAGE}) and for people with [lower wages](${EARNED_INCOME_CREDIT_PAGE}) can reduce it or be paid out to you; Axiom can't calculate them yet. The IRS can tell you which ones you qualify for.`
+    `Credits for [children](${CHILD_CREDIT_PAGE}) and for people with [lower wages](${EARNED_INCOME_CREDIT_PAGE}) can reduce ${some ? "the tax" : "it"} or be paid out to you; Axiom can't calculate them yet. The IRS can tell you which ones you qualify for.`
   );
 }

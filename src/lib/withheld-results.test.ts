@@ -217,7 +217,7 @@ describe.skipIf(!hasEngine)("a federal tax, on the compiled rules", () => {
     const input = "ny_pit_pilot_state_taxable_income";
     const lookUp = (output: string, facts: Facts = {}) => call(tools.lookup_value, { program, period: "2026", output, facts });
     const stated = (value: number) => call(tools.compute, { program, period: "2026", facts: { [input]: value } });
-    const asked = { error: "What's your New York taxable income for 2026? That's your income after deductions.", kind: "taxable_income_missing", program };
+    const asked = { error: "What's your New York taxable income for 2026? That's the taxable income on your New York return, after New York's own deductions and exclusions.", kind: "taxable_income_missing", program };
     expect(Object.keys(missing[program])).toEqual([input]);
     for (const facts of [{}, { ny_pit_pilot_filing_status_joint_or_surviving_spouse: true }] as Facts[]) expect(await call(tools.compute, { program, period: "2026", facts })).toMatchObject(asked);
     for (const name of missing[program][input]) expect(await lookUp(name), name).toMatchObject(asked);
@@ -360,8 +360,11 @@ describe("the answer", () => {
     const GAIN = { taxable_income: 60000, long_term_capital_gains: 30000 };
     const [without, gains, both, taxed] = [run(8000, { taxable_income: 60000 }), run(0, GAIN), run(8000, { taxable_income: 60000, qualified_dividend_income: 500 }), run(8000, GAIN, { name: "capital_gains_tax", value: 4500 })];
     for (const some of [[without], [gains], [both], [gains, without], [without, lookedUp(null, GAIN)], [without, lookedUp(0, { taxable_income: 60000 })]]) expect(line(...some)).toBe(LINE);
-    // The tax on the gains of another calculation takes nothing away: another income, another status or other gains.
-    for (const some of [[without, gains, taxed], [both, lookedUp(4500, GAIN)], [gains, lookedUp(null, GAIN)], [gains, lookedUp(0, { ...GAIN, taxable_income: 20000 })], [gains, lookedUp(4500, { ...GAIN, filing_status: 1 })], [gains, lookedUp(1500, { ...GAIN, long_term_capital_gains: 10000 })]]) expect(line(...some)).toBe(LINE);
+    expect(line(gains, lookedUp(null, GAIN))).toBe(LINE);
+    // With the tax on the gains of another calculation it fits both: another income, another status or other gains, or none.
+    const SOME = LINE.replace(/^.*?tax can be different\./, "These amounts are before credits, and the alternative minimum tax isn't in them. The tax at the lower rates on long-term capital gains and qualified dividends isn't in all of them.").replace("can reduce it", "can reduce the tax");
+    const part = run(0, GAIN, { name: "main_capital_gains_tax", value: 1500 });
+    for (const some of [[taxed, without], [without, taxed], [part], [without, gains, taxed], [both, lookedUp(4500, GAIN)], [gains, lookedUp(0, { ...GAIN, taxable_income: 20000 })], [gains, lookedUp(4500, { ...GAIN, filing_status: 1 })], [gains, lookedUp(1500, { ...GAIN, long_term_capital_gains: 10000 })]]) expect(line(...some)).toBe(SOME);
     const NO_GAINS = LINE.replace(/^.*?tax can be different\./, "This is the tax before credits, and the alternative minimum tax isn't in it.");
     for (const some of [[taxed], [gains, taxed], [gains, lookedUp(4500, { ...GAIN, filing_status: "0" })], [lookedUp(0, GAIN), gains]]) expect(line(...some)).toBe(NO_GAINS);
     expect(line(lookedUp(4500, GAIN))).toBeNull();
@@ -384,9 +387,11 @@ describe("the answer", () => {
     // The tax on gains alone has the sentence, and the line on the tax before credits doesn't fit it.
     for (const name of ["capital_gains_tax", "main_capital_gains_tax"]) expect(await shown([...lookedUp(name, 1500, { taxable_income: 60000, long_term_capital_gains: 30000 }), text("**$1,500**"), ...END], "The tax on my gains?")).toBe(under("**$1,500**", "$60,000, filing as single", false));
     for (const name of ["income_tax_bracket_1_threshold", "ordinary_taxable_income"]) expect(await shown([...lookedUp(name, 12400, STATED.applied.facts_applied), text("It's $12,400."), ...END], "Where does the first bracket end?")).toBe("It's $12,400.");
-    // Beside another result it names the amount, so that it can't be read as being about that one: the whole tax, not the part on gains.
+    // Beside another result it names the amount, so that it can't be read as being about that one: the tax at the ordinary rates and the one on gains, unless that's $0.
     const three = result(slug, { outputs: [{ name: headline, value: 5020 }, { name: "senior_deduction", value: 4500 }, { name: "capital_gains_tax", value: 1500 }], ...STATED });
-    expect(await shown([...three, text("**$5,020**"), ...END], "My tax and my senior deduction?")).toBe(`**$5,020**\n\n${NAMED}\n\n${LINKED}`);
+    expect(await shown([...three, text("**$5,020**"), ...END], "My tax and my senior deduction?")).toBe(`**$5,020**\n\n${NAMED.replace("$5,020 is", "$5,020 and $1,500 are")}\n\n${LINKED}`);
+    const none = result(slug, { outputs: [{ name: headline, value: 5020 }, { name: "senior_deduction", value: 4500 }, { name: "capital_gains_tax", value: 0 }], ...STATED });
+    expect(await shown([...none, text("**$5,020**"), ...END], "My tax and my senior deduction?")).toBe(`**$5,020**\n\n${NAMED}\n\n${LINKED}`);
     const both = result(slug, { outputs: [{ name: headline, value: 5020 }, { name: "senior_deduction", value: 4500 }], ...STATED });
     for (const words of ["$5,020, with a deduction of $4,500", "About $5,000 in tax, with a deduction of $4,500", "About $418 a month in tax. Your deduction is $4,500."]) expect(await shown([...both, text(words), ...END], "My tax and my senior deduction?"), words).toBe(`${words}\n\n${NAMED}\n\n${LINKED}`);
     expect(await shown([...snap, ...tax, text("SNAP is $298 a month, and the tax is $5,020."), ...END], "SNAP and my federal income tax?")).toBe(`SNAP is $298 a month, and the tax is $5,020.\n\n${SNAP_LINE}\n\n${NAMED}\n\n${LINKED}`);
@@ -436,7 +441,7 @@ describe("the answer", () => {
   });
 
   it("asks for New York's own taxable income", async () => {
-    const NEW_YORK = "What's your New York taxable income for 2026? That's your income after deductions.";
+    const NEW_YORK = "What's your New York taxable income for 2026? That's the taxable income on your New York return, after New York's own deductions and exclusions.";
     const program = "us-ny-income-tax";
     const asked = result(program, { error: NEW_YORK, kind: "taxable_income_missing", program });
     const given = result(program, { outputs: [{ name: "ny_pit_pilot_main_income_tax", value: 2500 }], applied: { notes: [], facts_applied: { ny_pit_pilot_state_taxable_income: 50000 } } });

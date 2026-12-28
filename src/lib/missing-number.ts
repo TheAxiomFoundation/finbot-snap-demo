@@ -33,9 +33,12 @@ export const FIRST_MONTH_OFFICE = "Your State's SNAP office can tell you what yo
 export const FULL_MONTH_ONLY = "The SNAP calculated here is for a full month.";
 
 /** The income taxes, and the taxable income that each is calculated on. */
-const TAXABLE_INCOME: Record<string, { input: string; name: string }> = {
-  "us-fiit": { input: "taxable_income", name: "taxable income" },
-  "us-ny-income-tax": { input: "ny_pit_pilot_state_taxable_income", name: "New York taxable income" },
+const TAXABLE_INCOME: Record<string, { input: string; name: string; means: string; stated: string }> = {
+  "us-fiit": { input: "taxable_income", name: "taxable income", means: "your income after deductions", stated: "has named an income and the deductions from it" },
+  "us-ny-income-tax": {
+    input: "ny_pit_pilot_state_taxable_income", name: "New York taxable income",
+    means: "the taxable income on your New York return, after New York's own deductions and exclusions", stated: "has named a New York income and all of New York's deductions and exclusions from it",
+  },
 };
 /** What a tool returns in place of a result when nothing else was asked for. */
 export const TAXABLE_INCOME_MISSING = "taxable_income_missing";
@@ -78,16 +81,16 @@ export const restsOnTaxableIncome = (slug: string, name: string) =>
 function taxableIncomeGap(slug: string, facts: Facts, { outputs, period }: ShapedResult): Gap | null {
   const names = outputs.map((o) => o.name).filter((one) => restsOnTaxableIncome(slug, one) && !withheldFor(slug, one));
   if (names.length === 0) return null;
-  const { input, name } = TAXABLE_INCOME[slug];
+  const { input, name, means, stated } = TAXABLE_INCOME[slug];
   if (amount(facts[input]) !== null) return null;
   return {
     outputs: names,
     inputs: [input],
-    question: `What's your ${name} for ${period.slice(0, 4)}? That's your income after deductions.`,
+    question: `What's your ${name} for ${period.slice(0, 4)}? That's ${means}.`,
     hint:
       `The call states no \`${input}\`, so nothing that rests on it was calculated. Give no amount for it, $0 included. ` +
-      `If the user has said what it is (a zero counts), or has named an income and the deductions from it, call again with it. ` +
-      `Otherwise the app puts the question for it to the user: don't answer it yourself, and wait for the next message.`,
+      `If the user has said what it is (a zero counts), or ${stated}, call again with it. ` +
+      `Otherwise the app puts the question for it to the user: don't answer it yourself, and wait for the next message. If this answer already has a tax for somebody else, put the question yourself.`,
   };
 }
 
