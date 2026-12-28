@@ -21,7 +21,7 @@ const listed = (items: string[], last: string) => (items.length < 2 ? items.join
  *  takes child support as an average or an estimate, and other income by kind:
  *  each kind that isn't 0 is named on its own. */
 const AMOUNTS: Array<{ slots: string[]; less?: string; or?: string; kinds?: string[]; some: (amount: string) => string; none: string }> = [
-  { slots: ["snap_gross_monthly_earned_income", "snap_countable_earned_income"], some: (a) => `${a} a month in earnings`, none: "earnings" },
+  { slots: ["snap_gross_monthly_earned_income", "snap_countable_earned_income"], some: (a) => `${a} a month in earnings, before personal taxes and payroll deductions`, none: "earnings" },
   {
     slots: ["snap_total_monthly_unearned_income"],
     kinds: [
@@ -89,7 +89,8 @@ const PEOPLE: Array<{ when: (is: (slot: string) => boolean) => boolean; one: str
 ];
 
 /** The facts a SNAP calculation used, as they were sent: "you live in Colorado,
- *  3 people, $1,800 a month in earnings, ...". */
+ *  3 people, $1,800 a month in earnings, before personal taxes and payroll
+ *  deductions, ...". */
 export function takenAsGiven(options: BuildOptions): string {
   const { program } = options;
   const sent = new Map<string, Map<string, Value>>();
