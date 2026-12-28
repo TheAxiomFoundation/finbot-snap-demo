@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { runInNewContext } from "node:vm";
 import * as ai from "ai";
@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mockRun, passing } from "../../scripts/mock-engine";
 import { answers } from "../../scripts/snap-scenarios";
 import * as answeringRoutes from "./answering";
+import { getProgram } from "./catalog";
 import * as copy from "./copy";
 import { runCompiled } from "./engine";
 import * as grounding from "./grounding";
@@ -21,6 +22,7 @@ import { MEMBER_CANNOT_GET_SNAP } from "./snap-members";
 import { CITY_QUESTION, SNAP_QUESTION, STATE_QUESTION, type ChatTurn } from "./snap-household";
 import { UNDETERMINED } from "./snap-undetermined";
 import { createTools } from "./tools";
+import { REASONS } from "./withheld-results";
 
 vi.mock("./engine", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./engine")>()),
@@ -34,6 +36,9 @@ const FIRST_MONTH_SENTENCE = "Axiom can't calculate the part of the first month 
 const chat = (...texts: string[]): ChatTurn[] => texts.map((text, i) => ({ role: i % 2 ? "assistant" : "user", text }));
 const outcome = (program: string, result: object, toolName = "compute"): ToolOutcome => ({ toolName, args: { program }, result });
 const TAX = outcome("us-oasdi-wage-tax", { outputs: [{ name: "oasdi_wage_tax", value: 3360 }] });
+
+const SMALLER_ALLOWANCE =
+  "This doesn't count California's smaller allowance for some households that pay for other utilities, such as water, sewer, trash or a phone, but not for heating or cooling. If you pay for any of these, ask your county CalFresh office whether it changes your result.";
 
 /** The text an answer shows, from the parts of its steps. */
 async function shown(parts: object[], texts: string[], history: ToolOutcome[] = []): Promise<string> {
@@ -104,6 +109,107 @@ describe("an answer in which cash assistance was refused", () => {
     const both = [...result("us-ga-snap", { error: GEORGIA, kind: "program_paused", program: "us-ga-snap" }), ...result("us-ga-tanf", { error: pausedReply("us-ga-tanf"), kind: "program_paused", program: "us-ga-tanf" })];
     const shownBoth = await shown([...both, text("SNAP: $485"), ...END], ["SNAP and TANF in Georgia?"]);
     expect(shownBoth.split("\n\n").sort()).toEqual([GEORGIA, pausedReply("us-ga-tanf")].sort());
+  });
+});
+
+describe("an answer with a SNAP result for California", () => {
+  const HEATING = "household_has_heating_and_cooling_costs_separate_from_rent_or_mortgage";
+  /** A tool's own result, with the rules' engine stood in for. */
+  const calculated = async (program: string, facts: object, output?: string) => {
+    const args = { program, ...answers(program), facts: { ...answers(program).facts, ...facts }, ...(output && { output }) };
+    const name = output ? "lookup_value" : "compute";
+    return result(program, await (createTools()[name].execute as unknown as (args: object, options: object) => Promise<object>)(args, { toolCallId: "t", messages: [] }), name);
+  };
+  const count = (answer: string) => answer.split(SMALLER_ALLOWANCE).length - 1;
+
+  it("ends once with the sentence on the smaller allowance, where no heating or cooling was counted", async () => {
+    const [without, no, heated] = [await calculated("us-ca-snap", {}), await calculated("us-ca-snap", { [HEATING]: false }, "snap_eligible"), await calculated("us-ca-snap", { [HEATING]: true })];
+    const ny = await calculated("us-ny-snap", {});
+    for (const parts of [without, no, [...without, ...no], [...heated, ...without, ...ny]]) {
+      const answer = await shown([...parts, text("**Done.**"), ...END], ["CalFresh?"]);
+      expect(count(answer)).toBe(1);
+      expect(answer.endsWith(`tell me.\n\n${SMALLER_ALLOWANCE}`), answer).toBe(true);
+    }
+    // What the assistant wrote stays as it is, also the sentence itself.
+    expect((await shown([...without, text(`**Done.** ${SMALLER_ALLOWANCE}`), ...END], ["CalFresh?"])).startsWith(`**Done.** ${SMALLER_ALLOWANCE}\n\nThis takes as given: `)).toBe(true);
+    for (const parts of [heated, ny, await calculated("us-co-snap", {})]) expect(count(await shown([...parts, text("**Done.**"), ...END], ["SNAP?"]))).toBe(0);
+    // An answer without a word from the assistant gets nothing more than before.
+    const credit = result("us-fiit", { error: "No.", kind: "result_withheld", reason: Object.keys(REASONS)[0] });
+    const cash = result("us-ca-tanf", { error: pausedReply("us-ca-tanf"), kind: "program_paused", program: "us-ca-tanf" });
+    for (const parts of [without, [...without, ...credit], [...without, ...cash]]) expect(count(await shown([...parts, text(" "), ...END], ["CalFresh, cash aid and my tax credit?"]))).toBe(0);
+  });
+
+  it("comes after every other text of the answer, before the closing event, and never alone", async () => {
+    const california = (more: object = {}) => [{}, { [HEATING]: true }].map((facts_applied) => result("us-ca-snap", { outputs: [], applied: { facts_applied }, taken_as_given: { result: "$298", facts: "A" }, ...more }));
+    const [cold, heated] = california();
+    /** A sentence of the app's cut in two by a call, at every place. */
+    const cut = async (words: string, parts: (first: object, second: object) => [object[], object[]]) => {
+      for (let at = 1; at < words.length; at += 1) {
+        const [without, counted] = parts(text(words.slice(0, at)), text(words.slice(at)));
+        const before = await shown([...counted, ...END], ["CalFresh, and my tax?"]);
+        expect(await shown([...without, ...END], ["CalFresh, and my tax?"]), `${at} ${words}`).toBe(`${before}\n\n${SMALLER_ALLOWANCE}`);
+      }
+    };
+    for (const [reason, { reply, answer }] of Object.entries(REASONS)) {
+      const refused = result("us-fiit", { error: reply, kind: "result_withheld", reason });
+      for (const words of new Set([reply, answer])) await cut(words, (a, b) => [[...cold, a, ...refused, b], [...heated, a, ...refused, b]]);
+    }
+    const [first, firstHeated] = california({ not_calculated: { outputs: ["snap_benefit"] }, taken_as_given: undefined });
+    await cut(FIRST_MONTH_SENTENCE, (a, b) => [[a, ...first, b], [a, ...firstHeated, b]]);
+
+    const stream = answerStream(chat("CalFresh?"), [])({ tools: {}, stopStream() {} } as never) as unknown as TransformStream<object, { type: string }>;
+    const reader = convertArrayToReadableStream<object>([...cold, text("**Done.**"), ...END]).pipeThrough(stream).getReader();
+    const types: string[] = [];
+    for (let next = await reader.read(); !next.done; next = await reader.read()) types.push(next.value.type);
+    expect(types.slice(-3)).toEqual(["step-finish", "text-delta", "finish"]);
+
+    // A refusal took the assistant's only words away, and the last step says nothing.
+    const contradiction = result("us-ca-snap", { error: "The person is 67.", kind: "age_contradicts_answer", program: "us-ca-snap" });
+    expect(await shown([text("Let me check."), ...contradiction, ...cold, ...END], ["CalFresh?"])).toBe(await shown([text("Let me check."), ...contradiction, ...heated, ...END], ["CalFresh?"]));
+  });
+
+  it("leaves an amount in two pieces, and the replies on withheld results, as they were", async () => {
+    const zero = result("us-ca-snap", { name: "snap_standard_utility_allowance_state_option", value: 0, applied: { facts_applied: {} } }, "lookup_value");
+    expect(await shown([text("Your utility allowance is"), ...zero, text(" 0. Ask your county for details."), ...END], ["What's my utility allowance?"]))
+      .toBe(`Your utility allowance is 0. Ask your county for details.\n\n${SMALLER_ALLOWANCE}`);
+    for (const [reason, { answer, reply }] of Object.entries(REASONS)) {
+      const refused = result("us-fiit", { error: reply, kind: "result_withheld", reason });
+      const asked = `You asked: "${answer.replaceAll(".", "?")}"`;
+      expect(await shown([...refused, text(asked), ...END], ["And that?"]), reason).toBe(`${asked}\n\n${answer}`);
+      // Beside a result for California the sentence comes after the reply.
+      const cold = result("us-ca-snap", { outputs: [], applied: { facts_applied: {} } });
+      expect(await shown([...cold, ...refused, text(asked), ...END], ["And that?"]), reason).toBe(`${asked}\n\n${answer}\n\n${SMALLER_ALLOWANCE}`);
+    }
+  });
+
+  const LOOKED_UP = [
+    "snap_benefit", "snap_monthly_allotment", "snap_regular_month_allotment", "snap_allotment_before_minimum", "snap_calculated_monthly_allotment_before_minimums",
+    "snap_eligible", "snap_standard_income_eligible", "snap_standard_net_income_eligible", "calfresh_income_and_resource_eligible", "calfresh_categorical_zero_benefit_denial_applies",
+    "snap_household_food_contribution", "snap_net_income", "snap_net_income_for_allotment", "snap_net_monthly_income",
+    "shelter_costs", "snap_total_allowable_shelter_expenses", "snap_excess_shelter_cost", "snap_excess_shelter_deduction", "snap_excess_shelter_deduction_for_net_income",
+    "snap_standard_utility_allowance", "snap_standard_utility_allowance_eligible", "snap_utility_allowance_for_shelter_costs",
+  ];
+  const ALLOWANCES = ["snap_standard_utility_allowance_state_option", "snap_limited_utility_allowance_state_option", "snap_individual_utility_allowance_state_option"];
+
+  it("has it for each looked-up result that heating costs change, and for no other", async () => {
+    const looked = (name: string, facts_applied: object = {}) => result("us-ca-snap", { name, value: 0, applied: { facts_applied } }, "lookup_value");
+    const has = async (parts: object[]) => count(await shown([...parts, text("**Done.**"), ...END], ["CalFresh?"])) === 1;
+    for (const { name } of getProgram("us-ca-snap")!.outputs) expect(await has(looked(name)), name).toBe([...LOOKED_UP, ...ALLOWANCES].includes(name));
+    for (const name of [...LOOKED_UP, ...ALLOWANCES]) expect([await has(looked(name, { [HEATING]: false })), await has(looked(name, { [HEATING]: true }))], name).toEqual([true, false]);
+    expect(await has(result("us-ca-snap", { error: MEMBER_CANNOT_GET_SNAP, kind: "member_cannot_get_snap", program: "us-ca-snap" }))).toBe(false);
+    // A first month without an amount.
+    expect(await has(result("us-ca-snap", { outputs: [], not_calculated: { outputs: ["snap_benefit"] }, applied: { facts_applied: {} } }))).toBe(true);
+  });
+
+  const RULES = path.join(process.env.AXIOM_ARTIFACTS_DIR ?? path.resolve("engine/artifacts"), "us-ca-snap.compiled.json");
+  it.skipIf(!existsSync(RULES))("names all of them, as the rules have them", () => {
+    const rules = (JSON.parse(readFileSync(RULES, "utf8")) as { program: { derived: Array<{ name: string }> } }).program.derived;
+    const resting = new Set([HEATING]);
+    for (let before = 0; before < resting.size; ) {
+      before = resting.size;
+      for (const { name, ...rule } of rules) if ([...resting].some((one) => JSON.stringify(rule).includes(`"name":"${one}"`))) resting.add(name);
+    }
+    expect([...resting].sort()).toEqual([HEATING, ...LOOKED_UP, ALLOWANCES[0]].sort());
   });
 });
 
@@ -547,16 +653,17 @@ describe("the routes", () => {
       ], question);
       // The app's own lines. The first says what the assistant left out here: that the amount is a full month's.
       const [words, office, one, other, ...rest] = text.split("\n\n");
-      expect([words, office, rest]).toEqual(["**$298**.", `${FIRST_MONTH_SENTENCE} The SNAP calculated here is for a full month.`, []]);
+      const smaller = program === "us-ca-snap" ? [SMALLER_ALLOWANCE] : [];
+      expect([words, office, rest]).toEqual(["**$298**.", `${FIRST_MONTH_SENTENCE} The SNAP calculated here is for a full month.`, smaller]);
       expect(one.startsWith(`The first month takes as given: you live in ${state}, 1 person, `), one).toBe(true);
       expect(other.startsWith(`$298 takes as given: you live in ${state}, 1 person, `), other).toBe(true);
       expect(results.first).toMatchObject({ outputs: expect.arrayContaining([expect.objectContaining({ name: "snap_benefit", value: null })]), not_calculated: { outputs: ["snap_benefit"] } });
       expect(JSON.stringify(results.first)).not.toContain("$0");
       expect(results.full).toMatchObject({ outputs: expect.arrayContaining([expect.objectContaining({ name: "snap_benefit", value: 298 })]) });
       expect(results.full).not.toHaveProperty("not_calculated");
-      // Nothing comes from the app but that sentence and the line that it always writes.
+      // Nothing comes from the app but its sentences and the line that it always writes.
       const cash = await both([call("first", "lookup_value", { program, output: "snap_benefit", facts: { ...facts, ...flag } }), say("**Tax: $559.**")], question);
-      expect(cash.text.replace(`${FIRST_MONTH_SENTENCE}\n\n`, "")).toMatch(/^\*\*Tax: \$559\.\*\*\n\nThis takes as given: [^\n]* If one of these is wrong, tell me\.$/);
+      expect(cash.text.split("\n\n"), program).toEqual(["**Tax: $559.**", expect.stringMatching(/^This takes as given: [^\n]* If one of these is wrong, tell me\.$/), ...smaller]);
       expect((await both([call("a", "compute", { program, facts: { ...facts, ...flag } }), say("")], `First-month SNAP in ${state}?`)).results.a).toMatchObject({ kind: "household_facts_missing" });
     }
     // New York: a member who can't get SNAP, and a call that leaves the member out.
