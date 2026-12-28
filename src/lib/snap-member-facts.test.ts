@@ -161,6 +161,8 @@ describe("the facts that stop a SNAP result", () => {
       ["person_responsible_for_care_of_incapacitated_person", false, false], ["person_responsible_for_care_of_dependent_child_under_dependent_child_care_age_limit", false, false], ["person_is_parent_or_other_household_member_with_responsibility_for_care_of_incapacitated_person", false, false],
       ["person_regular_participant_in_drug_or_alcohol_treatment_or_rehabilitation_program", false, false], ["person_is_regular_participant_in_drug_addiction_or_alcoholic_treatment_and_rehabilitation_program", false, false],
       ["member_obviously_mentally_or_physically_unfit_for_employment_as_determined_by_local_office", false, false], ["individual_is_exempt_from_abawd_requirements", true, false], ["abawd_meets_exemption", true, false], ["abawd_has_exemption", true, false],
+      ["member_age_16_or_17_is_not_household_head_or_attends_school_or_training_half_time", false, false], ["member_student_enrolled_at_least_half_time_and_student_eligible", false, false], ["member_is_indian_or_urban_indian", true, false], ["member_is_california_indian", true, false],
+      ["member_subject_to_and_complying_with_title_iv_work_requirement", true, false],
       // An exemption that isn't named may be one beside which a sanction goes on: 7 CFR 273.7(g)(2).
       ["individual_exempt_from_work_requirements", true, true],
     ];

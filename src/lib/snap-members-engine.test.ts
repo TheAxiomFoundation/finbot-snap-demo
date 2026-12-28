@@ -667,6 +667,11 @@ describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real en
       expect(applied.facts_applied).toMatchObject({ member_age: 20, enrolled_at_least_half_time: true });
       expect(applied.facts_applied).not.toHaveProperty("student_age");
     }
+    // The age counts for the work rules where only the student rule's own name has it.
+    expect(benefitOf(await one({ ...student(20, { student_school_term_has_begun: false, snap_abawd_countable_months_in_three_year_period: 4 }), member_age: 20, student_age: 20 }))).toBe(0);
+    const { member_age: _unstated, ...ageless } = student(20, { student_school_term_has_begun: false, snap_abawd_countable_months_in_three_year_period: 4, student_age: 20 });
+    expect(benefitOf(await one(ageless))).toBe(0);
+    expect(benefitOf(await one(student(20, { [ELIGIBLE]: true }), { student_age: 20 }))).toBe(298);
     // Two ages that differ still stop the answer.
     expect(await one(student(40, { student_age: 20, [ELIGIBLE]: true }))).toMatchObject(refusal(slug, "cannot_tell"));
     expect(benefitOf(await one({ enrolled_in_college_or_university_degree_program: true, [ELIGIBLE]: true, member_is_us_citizen: true }))).toBe(298);
@@ -686,7 +691,9 @@ describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real en
       }
     }
     for (const fact of ["member_is_ssi_recipient_in_cash_out_state", "member_determined_eligible_for_family_assistance_or_nonemergency_safety_net_benefits", "member_authorized_to_receive_family_assistance_nonemergency_safety_net_or_ssi_benefits_but_not_yet_paid", "member_family_assistance_nonemergency_safety_net_or_ssi_benefits_suspended_or_being_recouped"]) {
-      if (inputs.includes(fact)) expect(await one(student(20, { [fact]: true })), fact).toMatchObject({ kind: "snap_not_determined", error: expect.stringContaining("students who get cash assistance or SSI") });
+      if (!inputs.includes(fact)) continue;
+      expect(await one(student(20, { [fact]: true })), fact).toMatchObject({ kind: "snap_not_determined", error: expect.stringContaining("students who get cash assistance or SSI") });
+      expect(await one(student(20, { [fact]: true, snap_abawd_countable_months_in_three_year_period: 4 })), fact).toMatchObject({ kind: "snap_not_determined" });
     }
     // An exemption of which a part is stated stays open whatever the months say: a student whom the rule lets in is exempt
     // from the time limit too, 7 CFR 273.24(c)(5). Nobody is by that who studies less than half time or before the term.
@@ -698,9 +705,13 @@ describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real en
     for (const more of [{ enrolled_at_least_half_time: false }, { student_school_term_has_begun: false }, { [ELIGIBLE]: false }] as Facts[]) expect(benefitOf(await one(student(20, { [study[0]]: true, [MONTHS]: 4, ...more }))), JSON.stringify(more)).toBe(0);
     // Beside another reason for the $0, a part of an exemption takes only the others as given. Earnings without hours are one.
     const NO_NUMBER = { member_refused_or_failed_to_provide_or_apply_for_ssn: true };
-    for (const [more, words] of [[{ member_weekly_work_hours: 10 }, "no exemption for students applies, such as"], [{}, "no other exemption for students applies"], [{ [study[0]]: true }, "no other exemption for students applies"], [{ [trained[1]]: true }, "no other exemption for students applies"], [{ member_subject_to_and_complying_with_title_iv_work_requirement: true }, "no other exemption for students applies"], [{ student_school_term_has_begun: false }, null]] as Array<[Facts, string | null]>) {
-      const result = await one(student(20, { ...more, ...NO_NUMBER }), { [EARNED[slug]]: 900 });
-      expect([benefitOf(result), JSON.stringify(result).includes(words ?? "for students applies")], JSON.stringify(more)).toEqual([0, words !== null]);
+    const [NONE, OTHER] = ["no exemption for students applies, such as", "no other exemption for students applies"];
+    for (const [more, earned, words] of [
+      [{ member_weekly_work_hours: 10 }, 900, NONE], [{}, 0, NONE], [{}, 900, OTHER], [{ [study[0]]: true }, 0, OTHER], [{ [trained[1]]: true }, 0, OTHER],
+      [{ member_subject_to_and_complying_with_title_iv_work_requirement: true }, 0, OTHER], [{ student_school_term_has_begun: false }, 0, null],
+    ] as Array<[Facts, number, string | null]>) {
+      const result = await one(student(20, { ...more, ...NO_NUMBER }), { [EARNED[slug]]: earned });
+      expect([benefitOf(result), JSON.stringify(result).includes(words ?? "for students applies")], JSON.stringify([more, earned])).toEqual([0, words !== null]);
     }
     expect(JSON.stringify(await one(student(20, { [MONTHS]: 3 })))).toContain("no exemption for students applies, such as");
     const lifting = (cause: string) =>
@@ -715,16 +726,20 @@ describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real en
       // Income over every limit is $0 for anybody.
       if (slug !== "us-co-snap") expect(benefitOf(await call({ [EARNED[slug]]: 9000 })), JSON.stringify(part)).toBe(0);
     }
-    const others = [["time_limit", { member_is_us_citizen: true, [MONTHS]: 4 }], ["status_rule", { member_is_us_citizen: false }], ["number_rule", { member_is_us_citizen: true, ...NO_NUMBER }]] as Array<[string, Facts]>;
+    const others = [["work_rules", { member_is_us_citizen: true, member_participated_in_snap_et_if_assigned: false }], ["time_limit", { member_is_us_citizen: true, [MONTHS]: 4 }], ["status_rule", { member_is_us_citizen: false }], ["number_rule", { member_is_us_citizen: true, ...NO_NUMBER }]] as Array<[string, Facts]>;
     for (const [cause, own] of others) for (const name of lifting(cause)) {
       const person = { member_age: 40, ...own, ...(isPerson({ [name]: true }) && { [name]: true }) };
       const facts = isPerson({ [name]: true }) ? {} : { [name]: true };
       for (const more of [{}, { [savings]: 5000 }] as Facts[]) expect(["snap_not_determined", "member_cannot_get_snap"], JSON.stringify([name, more])).toContain((await one(person, { ...facts, ...more })).kind);
     }
+    // A named fact that nothing lifts keeps the $0.
+    const { fact: violation } = MEMBER_FACTS.programs[slug].stops.find(({ fact, value = true }) => value === true && /program_violation|fraud/.test(fact))!;
+    const exempt = lifting("time_limit").find((name) => isPerson({ [name]: true }))!;
+    expect(benefitOf(await one({ member_age: 40, member_is_us_citizen: true, [MONTHS]: 4, [exempt]: true, ...(isPerson({ [violation]: true }) && { [violation]: true }) }, { [savings]: 5000, ...(!isPerson({ [violation]: true }) && { [violation]: true }) }))).toBe(0);
     // Nobody else's call changes.
     expect(benefitOf(await one({ member_age: 40, student_age: 20, member_is_us_citizen: true }))).toBe(298);
     expect(JSON.stringify(await one({ member_age: 20, member_is_us_citizen: true }))).not.toContain("student_age");
-  }, 60_000);
+  }, 120_000);
 
   it("a person living alone gets the rules' answer where the facts themselves lift such a fact", async () => {
     for (const { program, facts, person, benefit, says } of households as unknown as Array<{ program: string; facts: Facts; person: Facts; benefit: number | null; says?: string }>) {
