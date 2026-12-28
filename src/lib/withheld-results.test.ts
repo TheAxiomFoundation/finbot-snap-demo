@@ -353,16 +353,21 @@ describe("the answer", () => {
     expect(await shown([...payroll, text("**$3,720**"), ...END], "My Social Security tax?")).toBe("**$3,720**");
   });
 
-  it("is the same line whatever was stated, and says nothing of gains once their own tax was calculated too", () => {
-    const run = (value: number, facts: object, ...more: object[]) => ({ toolName: "compute", args: { program: slug }, result: { outputs: [{ name: headline, value }, ...more], applied: { notes: [], facts_applied: facts } } });
+  it("is the same line whatever was stated, and says nothing of gains once the same calculation gave their own tax too", () => {
+    const run = (value: number | null, facts: object, ...more: object[]) => ({ toolName: "compute", args: { program: slug }, result: { outputs: [{ name: headline, value }, ...more], applied: { notes: [], facts_applied: facts } } });
     const lookedUp = (value: number | null, facts: object) => ({ toolName: "lookup_value", args: { program: slug }, result: { name: "capital_gains_tax", value, applied: { notes: [], facts_applied: facts } } });
     const line = (...outcomes: object[]) => plain(creditsLine(outcomes as Parameters<typeof creditsLine>[0]));
     const GAIN = { taxable_income: 60000, long_term_capital_gains: 30000 };
     const [without, gains, both, taxed] = [run(8000, { taxable_income: 60000 }), run(0, GAIN), run(8000, { taxable_income: 60000, qualified_dividend_income: 500 }), run(8000, GAIN, { name: "capital_gains_tax", value: 4500 })];
     for (const some of [[without], [gains], [both], [gains, without], [without, lookedUp(null, GAIN)], [without, lookedUp(0, { taxable_income: 60000 })]]) expect(line(...some)).toBe(LINE);
+    // The tax on the gains of another calculation takes nothing away: another income, another status or other gains.
+    for (const some of [[without, gains, taxed], [both, lookedUp(4500, GAIN)], [gains, lookedUp(null, GAIN)], [gains, lookedUp(0, { ...GAIN, taxable_income: 20000 })], [gains, lookedUp(4500, { ...GAIN, filing_status: 1 })], [gains, lookedUp(1500, { ...GAIN, long_term_capital_gains: 10000 })]]) expect(line(...some)).toBe(LINE);
     const NO_GAINS = LINE.replace(/^.*?tax can be different\./, "This is the tax before credits, and the alternative minimum tax isn't in it.");
-    for (const some of [[taxed], [without, gains, taxed], [both, lookedUp(4500, GAIN)], [lookedUp(0, GAIN), gains]]) expect(line(...some)).toBe(NO_GAINS);
+    for (const some of [[taxed], [gains, taxed], [gains, lookedUp(4500, { ...GAIN, filing_status: "0" })], [lookedUp(0, GAIN), gains]]) expect(line(...some)).toBe(NO_GAINS);
     expect(line(lookedUp(4500, GAIN))).toBeNull();
+    // Nor does it stand beside a tax without a stated taxable income, or without an amount.
+    expect(line(run(0, { long_term_capital_gains: 100000 }))).toBeNull();
+    expect(line(run(null, GAIN))).toBeNull();
   });
 
   const lookedUp = (name: string, value: unknown, facts_applied: object) => result(slug, { name, value, applied: { notes: [], facts_applied } }, "lookup_value");
@@ -441,6 +446,12 @@ describe("the answer", () => {
     const federal = result(slug, { error: QUESTION, kind: "taxable_income_missing", program: slug });
     expect(await shown([...federal, ...asked, text("**$0**"), ...END], "My income taxes in New York?")).toBe(`${NEW_YORK}\n\n${QUESTION}`);
     expect(await shown([...tax, ...asked, text("The federal tax is $5,020."), ...END], "My income taxes in New York?")).toBe(`${NEW_YORK}\n\nThe federal tax is $5,020.\n\n${BASIS}\n\n${LINKED}`);
+  });
+
+  it("asks nothing for a program that isn't there, whatever its name", async () => {
+    for (const program of ["constructor", "toString", "no-such-program"]) {
+      expect(await shown([...result(program, { error: "Unknown program", name: "x" }), text("I don't know that program."), ...END], "My tax?"), program).toBe("I don't know that program.");
+    }
   });
 
   it("ends with the reply for a credit once a tool refused it, and without an amount for it", async () => {

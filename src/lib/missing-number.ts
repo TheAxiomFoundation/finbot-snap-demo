@@ -72,7 +72,7 @@ function firstMonthGap(slug: string, facts: Facts, { outputs, provenance }: Shap
 
 /** Whether a result rests on the taxable income of an income tax. */
 export const restsOnTaxableIncome = (slug: string, name: string) =>
-  TAXABLE_INCOME[slug] !== undefined && OUTPUTS[slug][TAXABLE_INCOME[slug].input].includes(name);
+  Object.hasOwn(TAXABLE_INCOME, slug) && OUTPUTS[slug][TAXABLE_INCOME[slug].input].includes(name);
 
 /** An income tax, and what else rests on a taxable income that nobody stated. */
 function taxableIncomeGap(slug: string, facts: Facts, { outputs, period }: ShapedResult): Gap | null {

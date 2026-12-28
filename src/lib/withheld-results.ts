@@ -189,14 +189,18 @@ export function incomeLine(outcomes: readonly Outcome[]): string | null {
   return [...amounts].map(([basis, taxes]) => `${[...taxes].join(" and ")} ${taxes.size > 1 ? "are" : "is"} ${basis}`).join(" ");
 }
 
-/** The line under an answer that has a federal tax, or null. It's the same
- *  whatever the call stated, unless the answer's calculations also gave the tax
- *  on the stated gains: then nothing is said of gains. */
+/** The line under an answer that has a federal tax on a stated taxable income,
+ *  or null. It's the same whatever else a call stated. Only if the answer also
+ *  gave the tax on the stated gains, for each of its taxes and from the same
+ *  income, status and gains, is nothing said of gains. */
 export function creditsLine(outcomes: readonly Outcome[]): string | null {
-  const taxes = outcomes.flatMap((outcome) => federal(outcome) ?? []);
-  if (!taxes.some(({ outputs }) => outputs.some((o) => TAX_FIGURES.includes(o.name ?? "") && typeof o.value === "number"))) return null;
-  const gainsTaxed = taxes.some(({ outputs, stated }) => outputs.some((o) => o.name === "capital_gains_tax" && typeof o.value === "number") && GAINS.some((name) => Number(stated[name]) > 0));
-  const figure = gainsTaxed
+  const calls = outcomes.flatMap((outcome) => federal(outcome) ?? []).filter(({ stated }) => stated.taxable_income !== undefined);
+  const having = (...names: string[]) => calls.filter(({ outputs }) => outputs.some((o) => names.includes(o.name ?? "") && typeof o.value === "number"));
+  const basis = ({ stated }: (typeof calls)[number]) => ["taxable_income", "filing_status", ...GAINS].map((name) => Number(stated[name] ?? 0)).join(" ");
+  const taxes = having(...TAX_FIGURES);
+  if (taxes.length === 0) return null;
+  const gains = new Set(having("capital_gains_tax").filter(({ stated }) => GAINS.some((name) => Number(stated[name]) > 0)).map(basis));
+  const figure = taxes.every((tax) => gains.has(basis(tax)))
     ? "This is the tax before credits, and the alternative minimum tax isn't in it. "
     : "This is the tax at the ordinary rates, before credits. The tax at the lower rates on long-term capital gains and qualified dividends isn't in it, and neither is the alternative minimum tax. " +
       "If your income includes such gains or dividends, your tax can be different. ";
