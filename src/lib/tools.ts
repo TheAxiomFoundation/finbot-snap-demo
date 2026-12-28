@@ -414,7 +414,8 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
     const { sentences, not_asked, student } = withLines(lines, name, value);
     const printed_notes = firstMonth ? [] : sentencesUnder(options, name, value);
     return {
-      ...(barredHere.has(options.program.slug) && { after_refusal: true }),
+      // Two calls of one step don't know of each other when they start.
+      ...(barredHere.has(options.program.slug) && !barredFor(options) && { after_refusal: true }),
       taken_as_given: {
         result: firstMonth ? FIRST_MONTH : resultOf(name, value), facts: takenAsGiven(options),
         ...(not_asked && { not_asked }), ...(student && { student }), ...(sentences.length > 0 && { sentences }), ...(printed_notes.length > 0 && { printed_notes }),

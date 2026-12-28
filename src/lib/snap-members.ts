@@ -143,11 +143,11 @@ const agesDiffer = (own: Facts) => inCollege(own) && isNumber(own[AGE]) && isNum
 
 /** Whether a call says all that an earlier one said, of the household and of
  *  each person in the same place. The app itself adds or leaves out the student
- *  rule's own age. */
+ *  rule's own age, but not one that differs from the usual one. */
 export function saysAll(options: BuildOptions, earlier: BuildOptions): boolean {
   const [now, before] = [memberFacts(options), memberFacts(earlier)];
   return now.length >= before.length && before.every((own, i) =>
-    Object.keys(own).every((name) => (name === STUDENT_AGE ? ageOf(now[i]) === ageOf(own) : states({ facts: now[i] }, name, null, [own[name]]) || String(own[name] ?? "").trim() === "")));
+    Object.keys(own).every((name) => (name === STUDENT_AGE && !agesDiffer(own) ? ageOf(now[i]) === ageOf(own) : states({ facts: now[i] }, name, null, [own[name]]) || String(own[name] ?? "").trim() === "")));
 }
 
 /** What a member's facts leave open that would hide a rule the person fails.
