@@ -1,25 +1,20 @@
 /**
  * Facts that the SNAP rules here can't count rightly yet, for each State: the
- * reply that the tools give instead of a result, or the sentence that the app
- * writes under the amount, which stays.
+ * sentence that the app writes under the amount. The amount stays as it is.
  */
-import { computeProgram, type BuildOptions, type Facts } from "./request-builder";
+import type { BuildOptions, Facts } from "./request-builder";
 import { memberFacts } from "./snap-household";
-import type { UndeterminedSnap } from "./snap-undetermined";
 
 const RETURNS = "temporary_absence_for_allowed_reason_with_intent_to_return";
 const LEFT_HOME = ["all_household_members_experiencing_homelessness", "homeless_household_free_shelter_all_month"];
 const yes = (facts: Facts, names: readonly string[]) => names.every((name) => facts[name] === true);
 /** In whole dollars, as the rules read these inputs. */
-const above = (facts: Facts, name: string, limit = 0) => Math.round(Number(facts[name] ?? 0)) > limit;
+const some = (facts: Facts, name: string) => Math.round(Number(facts[name] ?? 0)) > 0;
 const elderlyOrDisabled = (people: Facts[]) => people.some((person) => person.snap_member_is_elderly_or_disabled === true);
 
 interface Case {
   when: (facts: Facts, people: Facts[]) => boolean;
-  instead?: string;
-  under?: string;
-  /** The sentence only under these results, and not under the maximum. */
-  raises?: RegExp;
+  under: string;
 }
 
 const CASES: Record<string, readonly Case[]> = {
@@ -35,51 +30,23 @@ const CASES: Record<string, readonly Case[]> = {
   "us-co-snap": [
     {
       // Two pieces of land (4.408.1.B, 4.409.B). The rules read one of the two values.
-      when: (facts) => above(facts, "real_property_county_assessor_actual_value") && above(facts, "real_property_current_assessed_valuation"),
+      when: (facts) => some(facts, "real_property_county_assessor_actual_value") && some(facts, "real_property_current_assessed_valuation"),
       under: "This counts one of the two land values. If they belong to two pieces of land, the answer may be different. Your county office can tell you.",
     },
     {
       // The cost of a home counts during an absence for one of these reasons (4.407.3.D). The rules leave it out beside free shelter.
-      when: (facts) => yes(facts, LEFT_HOME) && above(facts, "household_shelter_costs_incurred") && facts[RETURNS] === undefined,
+      when: (facts) => yes(facts, LEFT_HOME) && some(facts, "household_shelter_costs_incurred") && facts[RETURNS] === undefined,
       under: "If you left a home that you pay for because of work, training, illness or a disaster and plan to go back, its costs may count. Your county office can tell you.",
-    },
-    {
-      when: (facts) => yes(facts, [...LEFT_HOME, RETURNS]) && above(facts, "household_shelter_costs_incurred"),
-      instead: "Axiom can't calculate SNAP in Colorado yet for somebody who pays for a home while staying elsewhere for free. Your county office can tell you.",
-    },
-    {
-      // $165 for bills over $35 (4.407.61.A). The benefit takes the bills less $35, which is as much from $200 on.
-      when: (facts, people) => elderlyOrDisabled(people) && above(facts, "total_medical_expenses", 35) && !above(facts, "total_medical_expenses", 199),
-      under: "This doesn't count Colorado's standard medical deduction of $165, so the real amount may be higher. Your county office can tell you.",
-      raises: /^snap_(benefit|allotment|monthly_allotment)$/,
     },
   ],
 };
 
-const casesOf = ({ program, facts = {}, members }: BuildOptions) =>
-  (CASES[program.slug] ?? []).filter((one) => one.when(facts, memberFacts({ facts, members })));
-
-/** The reply instead of a SNAP result, or null. */
-export function uncountedSnap(options: BuildOptions): UndeterminedSnap | null {
-  const error = casesOf(options).find((one) => one.instead)?.instead;
-  if (!error) return null;
-  return {
-    error,
-    kind: "snap_not_determined",
-    program: options.program.slug,
-    hint: "Reply with the sentences in `error`, word for word. Don't say that the household gets an amount or $0, or is or isn't eligible, and don't leave a fact out to get a result.",
-  };
-}
-
 /** The results that are the benefit itself, or whether there is one. */
 const THE_BENEFIT = /^snap_(benefit|allotment|monthly_allotment|regular_month_allotment|eligible)$/;
 
-/** The sentences under a result, for the line on what it took as given. */
-export async function sentencesUnder(options: BuildOptions, name: string, value: unknown): Promise<string[]> {
-  const cases = THE_BENEFIT.test(name) ? casesOf(options).filter((one) => one.under && (one.raises?.test(name) ?? true)) : [];
-  const most = cases.some((one) => one.raises)
-    ? await computeProgram({ ...options, extraOutputs: undefined, outputsOverride: ["snap_maximum_allotment"] }).catch(() => null) // the result stands without it
-    : null;
-  const maximum = most?.outputs[0]?.value;
-  return cases.filter((one) => !one.raises || typeof value !== "number" || value !== maximum).map((one) => one.under!);
+/** The sentences under a benefit, for the line on what it took as given. A $0
+ *  or a "no" gets none: it can have a reason that no other count changes. */
+export function sentencesUnder({ program, facts = {}, members }: BuildOptions, name: string, value: unknown): string[] {
+  if (!THE_BENEFIT.test(name) || !(value === "holds" || Number(value) > 0)) return [];
+  return (CASES[program.slug] ?? []).filter((one) => one.when(facts, memberFacts({ facts, members }))).map((one) => one.under);
 }

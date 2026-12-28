@@ -16,8 +16,6 @@ const CO = "us-co-snap";
 const HEAP = "New York's rules and federal law differ on the heating allowance for households that get energy aid (HEAP). Your SNAP office can tell you which one it uses.";
 const LAND = "This counts one of the two land values. If they belong to two pieces of land, the answer may be different. Your county office can tell you.";
 const HOME = "If you left a home that you pay for because of work, training, illness or a disaster and plan to go back, its costs may count. Your county office can tell you.";
-const MEDICAL = "This doesn't count Colorado's standard medical deduction of $165, so the real amount may be higher. Your county office can tell you.";
-const AWAY = "Axiom can't calculate SNAP in Colorado yet for somebody who pays for a home while staying elsewhere for free. Your county office can tell you.";
 
 describe.skipIf(!engineAvailable())("SNAP facts that the rules can't count yet, on the compiled rules", () => {
   const tools = createTools();
@@ -32,33 +30,31 @@ describe.skipIf(!engineAvailable())("SNAP facts that the rules can't count yet, 
   const BACK = "temporary_absence_for_allowed_reason_with_intent_to_return";
   const ENERGY = { household_entitled_to_heap_or_liheaa_payment: true, snap_total_monthly_unearned_income: 1000, household_shelter_costs_incurred: 400 };
   const OLD = { member_age: 70, snap_member_is_elderly_or_disabled: true };
-  const bills = (total_medical_expenses: number | string) => ({ ...INCOME, total_medical_expenses });
+  const NO_SSN = { member_refused_or_failed_to_provide_or_apply_for_ssn: true };
 
   /** Facts, the benefit, the sentences under it, and what looked-up results
    *  give: a value, and the sentences unless there are none. */
   type Row = [Facts, Facts, number, string[], Record<string, [unknown, string[]?]>];
   const CASES: Array<[string, string, Row[]]> = [
-    [CO, "two values for land, and one", [
+    [CO, "two values for land, one, and two for somebody who can't get SNAP", [
       [VALUES, {}, 298, [LAND], { snap_eligible: ["holds", [LAND]], snap_real_property_fair_market_value: [2000], snap_member_citizen_or_national_status_eligible: ["holds"] }],
       [{ real_property_county_assessor_actual_value: 2000 }, {}, 298, [], {}],
+      [VALUES, NO_SSN, 0, [], { snap_eligible: ["not_holds"] }],
     ]],
-    [CO, "a home left behind, and one that nobody goes back to", [
+    [CO, "a home left behind, and one with a word on going back", [
       [LEFT, {}, 60, [HOME], { snap_regular_month_allotment: [60, [HOME]], snap_member_citizen_or_national_status_eligible: ["holds"] }],
       [{ ...LEFT, [BACK]: false }, {}, 60, [], { snap_regular_month_allotment: [60] }],
+      [{ ...LEFT, [BACK]: true }, {}, 60, [], { snap_eligible: ["holds"], snap_net_income: [791] }],
     ]],
-    [CO, "medical bills over $35 and under $200, in whole dollars", [
-      [bills(35), OLD, 60, [], {}],
-      [bills(36), OLD, 61, [MEDICAL], { snap_allotment: [61, [MEDICAL]] }],
-      [bills("199.4"), OLD, 109, [MEDICAL], {}],
-      [bills("199.75"), OLD, 110, [], { snap_allotment: [110] }],
+    [CO, "both in one result", [[{ ...VALUES, ...LEFT }, {}, 60, [LAND, HOME], {}]]],
+    [CO, "two values for land beside medical bills", [
+      [{ ...VALUES, ...INCOME, total_medical_expenses: 100 }, OLD, 80, [LAND], { snap_regular_month_allotment: [110, [LAND]] }],
+      [{ ...INCOME, total_medical_expenses: 100 }, OLD, 80, [], { snap_regular_month_allotment: [110] }],
     ]],
-    [CO, "medical bills, only where the amount leaves the deduction out and can be higher", [
-      [bills(100), OLD, 80, [MEDICAL], { snap_allotment: [80, [MEDICAL]], snap_regular_month_allotment: [110], snap_eligible: ["holds"] }],
-      [bills(100), {}, 60, [], {}],
-      [{ total_medical_expenses: 100 }, OLD, 298, [], { snap_allotment: [298] }],
+    [NY, "energy aid, and energy aid without a benefit", [
+      [ENERGY, {}, 62, [HEAP], { snap_eligible: ["holds", [HEAP]] }],
+      [{ ...ENERGY, snap_total_monthly_unearned_income: 3000 }, {}, 0, [], { snap_eligible: ["not_holds"] }],
     ]],
-    [CO, "two values for land and medical bills", [[{ ...VALUES, ...bills(100) }, OLD, 80, [LAND, MEDICAL], { snap_regular_month_allotment: [110, [LAND]] }]]],
-    [NY, "energy aid", [[ENERGY, {}, 62, [HEAP], { snap_eligible: ["holds", [HEAP]] }]]],
   ];
   const call = (program: string, facts: Facts, person: Facts) => ({ program, period: SNAP_TEST_PERIOD, facts: { ...answers(program).facts, ...facts }, members: [{ facts: { member_age: 40, ...person } }] });
   const compute = async (...args: Parameters<typeof call>) => (await tools.compute.execute!(call(...args), context)) as Result;
@@ -76,19 +72,6 @@ describe.skipIf(!engineAvailable())("SNAP facts that the rules can't count yet, 
     }
   }, 60_000);
 
-  it("a home that somebody plans to go back to: the reply for the household's results, and no other", async () => {
-    const facts = { ...LEFT, [BACK]: true };
-    for (const result of [await compute(CO, facts, {}), await lookup("snap_benefit", CO, facts, {}), await lookup("snap_eligible", CO, facts, {}), await lookup("snap_net_income", CO, facts, {})]) {
-      expect(result).toMatchObject({ kind: "snap_not_determined", error: AWAY });
-      expect(result).not.toHaveProperty("outputs");
-      expect(result).not.toHaveProperty("value");
-    }
-    const people = getProgram(CO)!.outputs.filter(({ entity, name }) => entity === "Person" && /^snap_member_.*eligible$/.test(name)).map(({ name }) => name);
-    expect(people).toContain("snap_member_citizen_or_national_status_eligible");
-    for (const name of people) expect((await lookup(name, CO, facts, {})).value, name).toBe((await lookup(name, CO, INCOME, {})).value);
-    expect((await lookup("snap_maximum_allotment", CO, facts, {})).value).toBe(298);
-  }, 60_000);
-
   it("something sold at its value, and something given away beside it, as the hint asks for it: the rules' answers", async () => {
     expect(CATALOG_OVERLAY[CO].hints!.transferred_resources_sold_or_traded_at_or_near_fair_market_value).toContain("If something was given away too, leave this out.");
     const [sold, gift] = [await compute(CO, { ...GIFT, ...SOLD }, {}), await compute(CO, GIFT, {})];
@@ -100,7 +83,7 @@ describe.skipIf(!engineAvailable())("SNAP facts that the rules can't count yet, 
 });
 
 describe("the sentences under a result", () => {
-  const [a, b, plain]: Given[] = [{ result: "$80", facts: "A", printed_notes: [MEDICAL] }, { result: "$99", facts: "B", printed_notes: [MEDICAL] }, { result: "Snap net income ($900)", facts: "A" }];
+  const [a, b, plain]: Given[] = [{ result: "$80", facts: "A", printed_notes: [LAND] }, { result: "$99", facts: "B", printed_notes: [LAND] }, { result: "Snap net income ($900)", facts: "A" }];
   const answer = async (words: string, ...given: Given[]) => {
     const parts = [
       ...given.flatMap((taken_as_given) => [{ type: "tool-result", toolName: "compute", args: { program: CO }, result: { outputs: [], taken_as_given } }]),
@@ -114,18 +97,18 @@ describe("the sentences under a result", () => {
   };
 
   it("come last with one line of facts, and each beside its line with several", () => {
-    expect(givenLines([a, plain, a])).toBe(`This takes as given: A. If one of these is wrong, tell me.\n\n${MEDICAL}`);
-    expect(givenLines([{ ...a, printed_notes: [LAND, MEDICAL] }])).toBe(`This takes as given: A. If one of these is wrong, tell me.\n\n${LAND} ${MEDICAL}`);
-    expect(givenLines([a, { ...b, printed_notes: undefined }])).toBe(`$80 takes as given: A. ${MEDICAL}\n\n$99 takes as given: B. If one of these is wrong, tell me.`);
+    expect(givenLines([a, plain, a])).toBe(`This takes as given: A. If one of these is wrong, tell me.\n\n${LAND}`);
+    expect(givenLines([{ ...a, printed_notes: [LAND, HOME] }])).toBe(`This takes as given: A. If one of these is wrong, tell me.\n\n${LAND} ${HOME}`);
+    expect(givenLines([a, { ...b, printed_notes: undefined }])).toBe(`$80 takes as given: A. ${LAND}\n\n$99 takes as given: B. If one of these is wrong, tell me.`);
     expect(givenLines([plain])).toBe("This takes as given: A. If one of these is wrong, tell me.");
   });
 
   it("stand once for one result, also in bold by the assistant, and for each of two", async () => {
-    const bold = MEDICAL.replace("$165", "**$165**");
+    const bold = LAND.replace("one of the two", "**one of the two**").replace("answer may", "answer\n\nmay");
     expect(await answer("**$80.**", a)).toBe(`**$80.**\n\n${givenLines([a])}`);
-    for (const words of [MEDICAL, bold]) expect(await answer(`**$80.** ${words}`, a)).toBe(`**$80.** ${words}\n\nThis takes as given: A. If one of these is wrong, tell me.`);
+    for (const words of [LAND, bold]) expect(await answer(`**$80.** ${words}`, a)).toBe(`**$80.** ${words}\n\nThis takes as given: A. If one of these is wrong, tell me.`);
     expect(await answer(`**$80 or $99.** ${bold}`, a, b)).toBe(`**$80 or $99.** ${bold}\n\n${givenLines([a, b])}`);
-    expect(givenLines([a, b]).split(MEDICAL)).toHaveLength(3);
+    expect(givenLines([a, b]).split(LAND)).toHaveLength(3);
   });
 });
 
