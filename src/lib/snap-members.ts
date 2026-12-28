@@ -6,7 +6,8 @@
  * (compute's and every looked-up one) when a fact says that a member can't get
  * it, when the rules find a member who fails the citizenship, Social Security
  * number, student or work rule, or when that can't be checked for everybody.
- * A person living alone gets the rules' answer as before.
+ * A person living alone gets the rules' answer, unless it's open
+ * (snap-undetermined.ts).
  */
 import type { CatalogOutput, CatalogProgram } from "./catalog";
 import { EngineError, readOutput, runCompiled } from "./engine";
@@ -147,7 +148,9 @@ export function householdSize({ facts, members }: Pick<BuildOptions, "facts" | "
 const COLLEGE = "enrolled_in_college_or_university_degree_program";
 const TRADE_SCHOOL = "enrolled_in_business_technical_trade_or_vocational_school_requiring_high_school_diploma";
 const HALF_TIME = "enrolled_at_least_half_time";
-const MONTHS_USED = "snap_abawd_countable_months_in_three_year_period";
+export const MONTHS_USED = "snap_abawd_countable_months_in_three_year_period";
+/** The months a person has used up, under either of the inputs' names. */
+export const monthsUsed = (facts: Facts) => Math.max(Number(facts[MONTHS_USED] ?? 0), Number(facts.abawd_snap_benefit_months_in_36_month_period ?? 0));
 
 /** Whether the facts put a person in college under any of the inputs' names;
  *  the student rule reads only two of them. */
@@ -174,7 +177,7 @@ export function readStrictly(facts: Facts): Facts {
     if (facts[COLLEGE] === undefined && facts[TRADE_SCHOOL] !== true) added[COLLEGE] = true;
     if (facts[HALF_TIME] === undefined) added[HALF_TIME] = true;
   }
-  const months = Math.max(Number(facts[MONTHS_USED] ?? 0), Number(facts.abawd_snap_benefit_months_in_36_month_period ?? 0));
+  const months = monthsUsed(facts);
   if (months >= 3) added[MONTHS_USED] = Math.max(months, 4);
   return added;
 }
