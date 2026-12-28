@@ -249,6 +249,12 @@ function holds(text: string, words: string): boolean {
   return all.includes(one) || Object.values(REASONS).some(({ answer, reply }) => answer === words && all.includes(reply));
 }
 
+/** The same for a sentence under a SNAP result, in bold or over two lines too. */
+function holdsNote(text: string, words: string): boolean {
+  const [all, one] = [text, words].map((value) => value.replaceAll("\u2019", "'").replaceAll("**", "").replace(/\s+/g, " "));
+  return all.includes(one);
+}
+
 /** What the tools return in place of a SNAP result for the other States
  *  (snap-household.ts, snap-members.ts, snap-undetermined.ts). */
 const SNAP_REFUSALS = new Set([
@@ -336,6 +342,10 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
         const whole = (sent + text).replaceAll("\u2019", "'");
         const sentences = [FIRST_MONTH_REASON, FIRST_MONTH_OFFICE, ...(month.full ? [FULL_MONTH_ONLY] : [])].filter((sentence) => !whole.includes(sentence));
         if (sentences.length > 0) text = `${text.trimEnd()}\n\n${sentences.join(" ")}`;
+      }
+      // With several lines each keeps its sentence: the assistant's may be about another.
+      if (atEnd && new Set(given.map((one) => one.facts)).size === 1) {
+        given.forEach((one, i) => { given[i] = { ...one, printed_notes: one.printed_notes?.filter((words) => !holdsNote(sent + text, words)) }; });
       }
       if (atEnd && given.length > 0 && (sent + text).trim()) text = `${text.trimEnd()}\n\n${givenLines(given)}`;
       const ends = atEnd ? [(sent + text).trim() && creditsLine(outcomes), ...withheld().map((reason) => REASONS[reason].answer)] : [];
