@@ -288,6 +288,16 @@ describe("an answer in which a tool withheld SNAP's first month", () => {
     const other = result("us-ca-snap", { name: "expedited_service_available", value: "holds", program: "us-ca-snap" }, "lookup_value", { output: "expedited_service_available" });
     expect(await shown([...open, ...other, text("Faster service: yes."), ...END], asked)).toContain(CANNOT_TELL);
     expect(await shown([...benefit, ...open, text(words), ...END], asked)).toContain(CANNOT_TELL);
+    // One that holds for the answer goes only with a result that the tools gave for a fuller call.
+    const barred = result("us-ca-snap", { error: CANNOT_TELL, kind: "member_cannot_get_snap", program: "us-ca-snap" });
+    const fuller = result("us-ca-snap", { ...full, after_refusal: true });
+    expect(await shown([...barred, ...fuller, text(words), ...END], asked)).toBe(`${words}
+
+${line(plain)}`);
+    expect(await shown([...barred, ...benefit, text(words), ...END], asked)).toContain(CANNOT_TELL);
+    expect(await shown([...barred, ...fuller, ...barred, text(words), ...END], asked)).toContain(CANNOT_TELL);
+    const handled = result("us-ca-snap", { name: "expedited_service_available", value: "holds", program: "us-ca-snap", after_refusal: true }, "lookup_value", { output: "expedited_service_available" });
+    expect(await shown([...barred, ...handled, text("Faster service: yes."), ...END], asked)).toContain(CANNOT_TELL);
   });
 
   it("stays away from a first month that was calculated, in any State", async () => {

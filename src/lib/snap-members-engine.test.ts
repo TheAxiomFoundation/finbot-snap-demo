@@ -569,6 +569,53 @@ describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real en
     for (const own of [{ [YES]: true, [NUMBER]: 12 }, { [NUMBER]: 40 }] as Facts[]) expect(await tools.compute.execute!(call(own), context), JSON.stringify(own)).toMatchObject(refusal(slug, "cannot_tell"));
   });
 
+  it.each(slugs)("%s: in a chat, a call that says all that a refused one said, and more, is looked at by itself", async (slug) => {
+    const turns = [{ role: "user", text: "SNAP? I have no savings and I'm not disabled." }, { role: "assistant", text: `${SNAP_QUESTION} ${STATE_QUESTION} ${CITY_QUESTION}` }, { role: "user", text: "No." }] as const;
+    const call = (own: Facts, home: Facts) => ({ program: slug, period: SNAP_TEST_PERIOD, facts: { ...answers(slug).facts, household_size: 1, ...home }, members: [{ facts: own }] });
+    const less = { member_age: 40, member_is_us_citizen: false, member_is_lawful_permanent_resident: true };
+    const [first, YES] = [{ ...less, member_qualifying_quarters: 40 }, { member_is_qualified_alien_with_forty_qualifying_quarters: true }];
+    for (const name of ["compute", "lookup_value"] as const) {
+      const inChat = createTools(undefined, turns);
+      const use = (own: Facts, home: Facts = {}) => (inChat[name].execute as unknown as (args: object, context: object) => Promise<{ value?: unknown }>)(name === "compute" ? call(own, home) : { ...call(own, home), output: "snap_benefit" }, context);
+      expect(await use(first)).toMatchObject(refusal(slug, "cannot_tell"));
+      // Not one that leaves something out or says it otherwise.
+      for (const own of [less, { ...less, ...YES }, { ...first, ...YES, member_age: 41 }, { ...first, ...YES, member_qualifying_quarters: 41 }] as Facts[]) expect(await use(own), JSON.stringify(own)).toMatchObject(refusal(slug, "cannot_tell"));
+      const full = await use({ ...first, ...YES });
+      expect([name === "compute" ? benefitOf(full) : full.value, full]).toEqual([298, expect.objectContaining({ after_refusal: true })]);
+      // One that has a new reason is refused for that, and then the next has to say that too.
+      for (const home of [{ [unlistedIn(slug, "bool")]: true }, {}] as Facts[]) expect(await use({ ...first, ...YES }, home)).toMatchObject(refusal(slug, "cannot_tell"));
+    }
+  });
+
+  it.each(slugs)("%s: a number said under two names gives the amount if both are the same", async (slug) => {
+    if (slug === "us-ca-snap") return;
+    const [READ, ...NAMES] = slug === "us-ny-snap" ? ["member_weekly_work_hours", "employed_hours_per_week"] : ["liquid_resource_current_redemption_rate", "checking_account_balances"];
+    const person: Facts = { member_age: 40, member_is_us_citizen: true };
+    const call = (facts: Facts) => ({ program: slug, period: SNAP_TEST_PERIOD, facts: { ...answers(slug).facts, household_size: 1, ...(slug === "us-co-snap" && facts) }, members: [{ facts: { ...person, ...(slug === "us-ny-snap" && facts) } }] });
+    for (const name of NAMES) {
+      expect(benefitOf(await tools.compute.execute!(call({ [name]: 10, [READ]: 10 }), context)), name).toBe(298);
+      expect(await tools.compute.execute!(call({ [name]: 12, [READ]: 10 }), context), name).toMatchObject(refusal(slug, "cannot_tell"));
+    }
+    // With a second account beside it the one number isn't all of it.
+    if (slug === "us-co-snap") {
+      const both = call({ checking_account_balances: 10, savings_account_balances: 10, [READ]: 10 });
+      expect(await tools.compute.execute!(both, context)).toMatchObject(refusal(slug, "cannot_tell"));
+    }
+  });
+
+  it("a vehicle for a disabled member lifts no $0 without savings, and the years of a parole leave it open", async () => {
+    const VEHICLE = "vehicle_necessary_for_transport_of_physically_disabled_household_member";
+    for (const slug of ["us-ca-snap", "us-ny-snap"]) {
+      const older = { facts: { member_age: 68, member_is_us_citizen: true, snap_member_is_elderly_or_disabled: true } };
+      const result = await tools.compute.execute!({ program: slug, period: SNAP_TEST_PERIOD, facts: { ...answers(slug).facts, household_size: 2, snap_total_monthly_unearned_income: 6000, [VEHICLE]: true }, members: [older, older] }, context);
+      expect(benefitOf(result), slug).toBe(0);
+    }
+    for (const slug of slugs) {
+      const parole = { facts: { member_age: 30, member_is_us_citizen: false, member_parole_period_years: 2 } };
+      expect(await tools.compute.execute!({ program: slug, period: SNAP_TEST_PERIOD, facts: { ...answers(slug).facts, household_size: 1 }, members: [parole] }, context), slug).toMatchObject(refusal(slug, "cannot_tell"));
+    }
+  });
+
   it("Colorado: a call with a name in the wrong place keeps nothing back from the next one, which has the right name", async () => {
     const turns = [{ role: "user", text: "SNAP? I have no savings and I'm not disabled." }, { role: "assistant", text: `${SNAP_QUESTION} ${STATE_QUESTION}` }, { role: "user", text: "No." }] as const;
     const two = (...members: Facts[]) => ({ program: "us-co-snap", period: SNAP_TEST_PERIOD, facts: { ...answers("us-co-snap").facts, household_size: 2 }, members: members.map((facts) => ({ facts })) });
@@ -610,7 +657,7 @@ describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real en
     }
     expect(await one(student(20, { student_age: 50 }))).toMatchObject(refusal(slug, "cannot_tell"));
     // Disabled or too ill to work, under whichever name, exempts at any age.
-    for (const ill of [{ snap_member_is_elderly_or_disabled: true }, { member_receives_blindness_or_disability_benefits: true }, { member_physically_or_mentally_unfit_for_employment: true }, { member_medically_certified_physically_or_mentally_unfit_for_employment: true }, { student_physically_or_mentally_unfit: true }] as Facts[]) {
+    for (const ill of [{ snap_member_is_elderly_or_disabled: true }, { member_receives_blindness_or_disability_benefits: true, snap_member_is_elderly_or_disabled: false }, { member_physically_or_mentally_unfit_for_employment: true }, { member_medically_certified_physically_or_mentally_unfit_for_employment: true }, { student_physically_or_mentally_unfit: true }] as Facts[]) {
       for (const more of [{}, { student_age: 30 }] as Facts[]) expect(benefitOf(await one(student(30, { ...ill, ...more }))), JSON.stringify([ill, more])).toBe(298);
     }
     expect(benefitOf(await one(student(30, { snap_member_is_elderly_or_disabled: true, student_physically_or_mentally_unfit: false })))).toBe(0);
@@ -647,7 +694,7 @@ describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real en
     const { true: met = [] } = MEMBER_FACTS.conditions.eligible_as_a_student as { true?: string[] };
     const { false: later = [] } = MEMBER_FACTS.conditions.term_not_begun as { false?: string[] };
     const ELIGIBLE = "member_student_enrolled_at_least_half_time_and_student_eligible";
-    const count: Record<string, number> = { "us-ca-snap": 9, "us-co-snap": 18, "us-ny-snap": 2 };
+    const count: Record<string, number> = { "us-ca-snap": 6, "us-co-snap": 16, "us-ny-snap": 2 };
     const settled: Facts[] = [...met.map((name) => ({ [name]: true })), ...later.map((name) => ({ [name]: false }))].filter((fact) => inputs.includes(Object.keys(fact)[0]));
     expect(settled.length).toBe(count[slug]);
     const isPerson = (fact: Facts) => getProgram(slug)!.inputs.Person.some(({ name }) => name === Object.keys(fact)[0]);
@@ -656,6 +703,12 @@ describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real en
       const person = Object.fromEntries(Object.entries({ ...student(20), ...ages }).filter(([, value]) => value !== undefined)) as Facts;
       const result = await (isPerson(fact) ? one({ ...person, ...fact }) : one(person, fact));
       expect([fact, ages, benefitOf(result), JSON.stringify(result).includes("no exemption for students applies")]).toEqual([fact, ages, 298, false]);
+    }
+    // Eligible for a later month says nothing of this one, nor does the notice, and a woman alone has no child here.
+    const LATER = ["household_entitled_to_benefits_in_next_month", "household_entitled_to_benefits_for_following_month", "household_determined_eligible_to_receive_benefits_for_subsequent_month", "household_determined_eligible_for_subsequent_month", "household_determined_eligible_for_next_subsequent_month"];
+    for (const name of [...LATER, "notice_of_action_indicates_snap_allotment", "snap_unit_is_woman_or_women_with_children", "person_is_woman_or_woman_with_children"].filter((one) => inputs.includes(one))) {
+      const fact = { [name]: true };
+      for (const ages of [{}, { student_age: 20 }] as Facts[]) expect(benefitOf(await (isPerson(fact) ? one({ ...student(20), ...ages, ...fact }) : one({ ...student(20), ...ages }, fact))), name).toBe(0);
     }
     // What was said stays as it was said: a look-up of the enrollment says yes, and no "no" goes to the assistant.
     const ENROLLED = "snap_member_enrolled_in_institution_of_higher_education";

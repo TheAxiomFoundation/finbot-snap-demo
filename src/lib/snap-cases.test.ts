@@ -177,8 +177,15 @@ describe.skipIf(!engineAvailable())("what goes with a benefit in California and 
         // It goes with no other figure.
         expect(added(await lookup("snap_net_income", call))[0] ?? "").not.toContain("exemption");
       }
+      // Nor beside a fact that can lift the student rule, where another one leaves the $0: an exemption was stated then.
+      const PLACED = "person_assigned_to_or_placed_in_ihe_through_or_in_compliance_with_wioa_title_i_program";
+      const NO_NUMBER = { member_refused_or_failed_to_provide_or_apply_for_ssn: true };
+      if (program === NY) for (const [person, said] of [[NO_NUMBER, true], [{ ...NO_NUMBER, [PLACED]: true }, false]] as Array<[Facts, boolean]>) {
+        const result = await compute(one(program, {}, { ...student, ...person }));
+        expect([benefitOf(result), JSON.stringify(result).includes("exemption for students applies")], JSON.stringify(person)).toEqual([0, said]);
+      }
       // Nor with anybody whom the student rule lets pass, also where the income leaves $0.
-      for (const person of [{ member_age: 52 }, { member_age: 17 }, { student_paid_employment_hours_per_week: 25 }, { enrolled_at_least_half_time: false }, { member_receives_blindness_or_disability_benefits: true }] as Facts[]) {
+      for (const person of [{ member_age: 52 }, { member_age: 17 }, { student_paid_employment_hours_per_week: 25 }, { enrolled_at_least_half_time: false }, { member_receives_blindness_or_disability_benefits: true, snap_member_is_elderly_or_disabled: false }] as Facts[]) {
         for (const facts of [{}, { [EARNED[program]]: 4000 }] as Facts[]) expect(JSON.stringify(await compute(one(program, facts, { ...student, ...person }))), JSON.stringify([program, person, facts])).not.toContain("exemption for students");
       }
     }
@@ -212,7 +219,7 @@ describe.skipIf(!engineAvailable())("what goes with a benefit in California and 
     for (const [program, facts, person, said, counted] of [
       ...[CA, NY].flatMap((slug) => [[slug, { [COSTS]: 36 }, OLDER, true, false], [slug, { [COSTS]: 200 }, OLDER, true, false], [slug, { [COSTS]: 600 }, OLDER, true, false], [slug, { [COSTS]: 200 }, {}, true, false], [slug, { [COSTS]: 35 }, OLDER, false, false], [slug, { [COSTS]: 200, [CAN]: true }, OLDER, false, true]]),
       [CA, { [COSTS]: 100, [CAN]: true }, OLDER, true, true], [NY, { [COSTS]: 100, [CAN]: true }, OLDER, false, true],
-      [CO, { total_medical_expenses: 200 }, OLDER, false, true], [CO, { total_medical_expenses: 200 }, { member_receives_blindness_or_disability_benefits: true }, true, false], [CO, {}, {}, false, false],
+      [CO, { total_medical_expenses: 200 }, OLDER, false, true], [CO, { total_medical_expenses: 200 }, { member_receives_blindness_or_disability_benefits: true, snap_member_is_elderly_or_disabled: false }, true, false], [CO, {}, {}, false, false],
     ] as Array<[string, Facts, Facts, boolean, boolean]>) {
       const about = JSON.stringify([program, facts, person]);
       const call = one(program, { ...income[program], ...facts }, person);
