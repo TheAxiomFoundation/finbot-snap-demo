@@ -145,7 +145,7 @@ describe("catalog coverage in tool cards", () => {
     expect(income).toContain("gives the deferral amount without applying Illinois's household income limit");
     expect(freeze).toContain("When calculating the deferral amount, Axiom takes eligibility for the senior assessment freeze as proof");
     expect(freeze).toContain("you'll be 65 by June 1");
-    expect(freeze).toContain("you've owned and lived in an Illinois home for three years");
+    expect(freeze).toContain("you've owned and lived in an Illinois home for the last three years");
     expect(others).toEqual([]);
   });
 

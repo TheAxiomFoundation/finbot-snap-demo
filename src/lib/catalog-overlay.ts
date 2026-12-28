@@ -118,7 +118,7 @@ export const CATALOG_OVERLAY: Record<string, ProgramOverlay> = {
     // exclusively to the other country's social security system. The program
     // has no input for that.
     notes: [
-      "Axiom doesn't apply the wage limit on Social Security tax yet. Usually, count wages from each employer only up to the annual limit for the year you run. In 2026 that limit is $184,500. If the business got a new owner during the year, what the old owner paid you may count toward the same limit.",
+      "Axiom doesn't apply the wage limit on Social Security tax yet. Usually, count wages from each employer only up to the annual limit for the year you ask about. In 2026 that limit is $184,500. If the business got a new owner during the year, what the old owner paid you may count toward the same limit.",
       "Axiom doesn't check whether an agreement with another country covers your job. If your pay is under that country's social security system instead of the US one, this tax may not be due.",
     ],
   },
@@ -135,7 +135,7 @@ export const CATALOG_OVERLAY: Record<string, ProgramOverlay> = {
     // doesn't: it asks for the age and the certification themselves.
     notes: [
       "Axiom gives the deferral amount without applying Illinois's household income limit. Ask your county collector whether your income is within it.",
-      "When calculating the deferral amount, Axiom takes eligibility for the senior assessment freeze as proof that you'll be 65 by June 1 and that you've owned and lived in an Illinois home for three years. Ask your county collector whether they accept it.",
+      "When calculating the deferral amount, Axiom takes eligibility for the senior assessment freeze as proof that you'll be 65 by June 1 and that you've owned and lived in an Illinois home for the last three years. Ask your county collector whether they accept it.",
     ],
   },
   "us-fiit": {
