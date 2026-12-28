@@ -23,7 +23,11 @@ export function numbersInResults(results: unknown[]): Set<number> {
     } else if (Array.isArray(v)) {
       v.forEach(visit);
     } else if (v && typeof v === "object") {
-      Object.values(v).forEach(visit);
+      // The app prints these sentences itself (snap-cases.ts).
+      for (const [key, value] of Object.entries(v)) {
+        if (key === "sentences") dollarsIn(String(value)).forEach(visit);
+        else visit(value);
+      }
     }
   };
   results.forEach(visit);

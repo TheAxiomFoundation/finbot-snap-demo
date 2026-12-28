@@ -7,8 +7,9 @@
  * - Under every SNAP result it prints what the calculation took as given
  *   (snap-given.ts). When a tool withheld the first month, it says before that
  *   that the part can't be calculated yet, and whom to ask.
- * - After an answer with a SNAP result for California, unless heating or
- *   cooling was stated, it writes the sentence on the State's smaller allowance.
+ * - After an answer with a figure behind California's SNAP benefit, but not the
+ *   benefit, it writes the sentence on the State's smaller allowance, unless
+ *   heating or cooling was stated.
  * - Under every federal tax result it prints that no credit is in it
  *   (withheld-results.ts).
  * - An answer in which a tool refused a credit or the alternative minimum tax
@@ -29,7 +30,9 @@ import type { StreamTextTransform, TextStreamPart, ToolSet } from "ai";
 import { getProgram } from "./catalog";
 import { FIRST_MONTH_OFFICE, FIRST_MONTH_REASON, FULL_MONTH_ONLY } from "./missing-number";
 import { isPaused, isSnapSlug, PAUSED_PROGRAMS, pausedReply, pausedSnapOf, pausedStatesIn } from "./paused-programs";
+import { THE_BENEFIT } from "./snap-cases";
 import { givenLines, type Given } from "./snap-given";
+import { isOtherResult } from "./snap-member-facts";
 import { SNAP_TABLE_VALUES, type ChatTurn } from "./snap-household";
 import { STATE_NAMES } from "./state-names";
 import { creditsLine, REASONS, withoutWithheldResult } from "./withheld-results";
@@ -46,10 +49,11 @@ const DOLLARS = /\$\s?\d|\b\d[\d,.]*\s?(dollars|usd|bucks)\b/i;
  *  allowance (MPP 63-502.363(d) and (e)). */
 const SMALLER_ALLOWANCE =
   "This doesn't count California's smaller allowance for some households that pay for other utilities, such as water, sewer, trash or a phone, but not for heating or cooling. If you pay for any of these, ask your county CalFresh office whether it changes your result.";
-/** The looked-up results it belongs to: those that heating costs change, and the allowances. */
+/** The looked-up results it belongs to: those that heating costs change, and the allowances.
+ *  The benefit itself has sentences of its own (snap-cases.ts). */
 const WITH_UTILITIES = new Set([
-  "snap_benefit", "snap_monthly_allotment", "snap_regular_month_allotment", "snap_allotment_before_minimum", "snap_calculated_monthly_allotment_before_minimums",
-  "snap_eligible", "snap_standard_income_eligible", "snap_standard_net_income_eligible", "calfresh_income_and_resource_eligible", "calfresh_categorical_zero_benefit_denial_applies",
+  "snap_allotment_before_minimum", "snap_calculated_monthly_allotment_before_minimums",
+  "snap_standard_income_eligible", "snap_standard_net_income_eligible", "calfresh_income_and_resource_eligible", "calfresh_categorical_zero_benefit_denial_applies",
   "snap_household_food_contribution", "snap_net_income", "snap_net_income_for_allotment", "snap_net_monthly_income",
   "shelter_costs", "snap_total_allowable_shelter_expenses", "snap_excess_shelter_cost", "snap_excess_shelter_deduction", "snap_excess_shelter_deduction_for_net_income",
   "snap_standard_utility_allowance", "snap_standard_utility_allowance_eligible", "snap_utility_allowance_for_shelter_costs",
@@ -258,7 +262,7 @@ function holdsNote(text: string, words: string): boolean {
 /** What the tools return in place of a SNAP result for the other States
  *  (snap-household.ts, snap-members.ts, snap-undetermined.ts). */
 const SNAP_REFUSALS = new Set([
-  "household_facts_missing", "age_contradicts_answer", "student_facts_missing", "members_missing", "snap_not_determined",
+  "household_facts_missing", "age_contradicts_answer", "care_costs_contradict_answer", "student_facts_missing", "members_missing", "snap_not_determined",
 ]);
 const MEMBER_REFUSAL = "member_cannot_get_snap";
 
@@ -274,6 +278,8 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
      *  SNAP. */
     const refusals = new Map<string, string>();
     const barred = new Set<string>();
+    /** Refusals that a later call of the answer can correct, until it gives a result. */
+    const uncorrected = new Map<string, string>();
     /** Programs with a SNAP result in this chat, and in this answer. */
     const calculated = new Set(history.flatMap((outcome) => snapResultFor(outcome) ?? []));
     const given: Given[] = [];
@@ -281,7 +287,7 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
     /** On SNAP's first month: a tool withheld it in this answer, a result for it
      *  was calculated, and so was one for a full month. */
     const month = { withheld: false, first: false, full: false };
-    let [wrote, smallerAllowance] = [false, false];
+    let [wrote, smallerAllowance, benefit] = [false, false, false];
     let closing: TextStreamPart<TOOLS> | undefined;
     let held = "";
     let sent = "";
@@ -289,16 +295,21 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
       outcomes.push(outcome);
       for (const slug of refusedIn(outcome)) paused.add(slug);
       for (const reason of withheldIn(outcome)) refused.add(reason);
-      const { kind, program, error, taken_as_given, not_calculated, name, value, outputs } = fields(outcome.result);
-      if (kind === MEMBER_REFUSAL) barred.add(String(error));
+      const { kind, program, error, taken_as_given, not_calculated, name, value, outputs, until_corrected } = fields(outcome.result);
+      if (kind === MEMBER_REFUSAL && until_corrected) uncorrected.set(String(program), String(error));
+      else if (kind === MEMBER_REFUSAL) barred.add(String(error));
       if (SNAP_REFUSALS.has(String(kind))) refusals.set(String(program), String(error));
       // The tools wait for this question, so it's shown after a result too.
       if (kind === "household_facts_missing") calculated.delete(String(program));
       const slug = snapResultFor(outcome);
       if (slug) calculated.add(slug);
+      if (slug && !(typeof name === "string" && isOtherResult(getProgram(slug)!, name))) uncorrected.delete(slug);
       if (taken_as_given) given.push(taken_as_given as Given);
       const { facts_applied } = fields(fields(outcome.result).applied);
-      if (facts_applied && fields(facts_applied)[HEATING] !== true && calculatedFor(outcome)?.slug === "us-ca-snap" && (name === undefined || WITH_UTILITIES.has(String(name)))) smallerAllowance = true;
+      if (facts_applied && calculatedFor(outcome)?.slug === "us-ca-snap") {
+        if (name === undefined || THE_BENEFIT.test(String(name))) benefit = true;
+        else if (fields(facts_applied)[HEATING] !== true && WITH_UTILITIES.has(String(name))) smallerAllowance = true;
+      }
       if (slug) {
         if (not_calculated) month.withheld = true;
         if ([{ name, value }, ...list(outputs)].some((o) => FIRST_MONTH_RESULT.test(String(o.name)) && typeof o.value === "number")) month.first = true;
@@ -309,13 +320,13 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
     };
     /** The results whose reply ends the answer: a tool refused one in it. The line
      *  under a federal tax says it for all of them. */
-    const withheld = () => (creditsLine(outcomes) ? [] : Object.keys(REASONS).filter((reason) => refused.has(reason)));
+    const withheld = (answer = "") => (creditsLine(outcomes, answer) ? [] : Object.keys(REASONS).filter((reason) => refused.has(reason)));
     /** The refusals to show. Once the chat has a result for a program, only a
      *  paused State's, a member's and the question are; the model reads the
      *  others. */
     const shown = () => [
       ...[...paused].map(pausedReply),
-      ...barred,
+      ...new Set([...barred, ...uncorrected.values()]),
       ...[...refusals].flatMap(([program, text]) => (calculated.has(program) ? [] : [text])),
     ];
     const release = (atEnd: boolean): string => {
@@ -327,7 +338,7 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
       }
       // The question is the whole reply, unless the answer calculated something.
       // Only the reply on cash assistance stays beside it, also without a tool call.
-      if (replies.length > paused.size && !outcomes.some(calculatedFor)) {
+      if (replies.length > paused.size && !outcomes.some((one) => calculatedFor(one) || list(fields(one.result).other_results).length > 0)) {
         const written = Object.keys(PAUSED_PROGRAMS).filter((slug) => !isSnapSlug(slug)).map(pausedReply).filter((reply) => text.includes(reply) && !sent.includes(reply));
         text = written.join("\n\n");
       }
@@ -347,8 +358,8 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
       if (atEnd && new Set(given.map((one) => one.facts)).size === 1) {
         given.forEach((one, i) => { given[i] = { ...one, printed_notes: one.printed_notes?.filter((words) => !holdsNote(sent + text, words)) }; });
       }
-      if (atEnd && given.length > 0 && (sent + text).trim()) text = `${text.trimEnd()}\n\n${givenLines(given)}`;
-      const ends = atEnd ? [(sent + text).trim() && creditsLine(outcomes), ...withheld().map((reason) => REASONS[reason].answer)] : [];
+      if (atEnd && given.length > 0 && (sent + text).trim()) text = `${text.trimEnd()}\n\n${givenLines(given, (words) => holdsNote(sent + text, words))}`;
+      const ends = atEnd ? [(sent + text).trim() && creditsLine(outcomes, sent + text), ...withheld(sent + text).map((reason) => REASONS[reason].answer)] : [];
       for (const words of ends) if (words && !holds(sent + text, words)) text = `${text.trimEnd()}\n\n${words}`.trimStart();
       if (text.trim() === "") return "";
       if (sent && !/\s$/.test(sent) && !/^\s/.test(text)) text = `\n\n${text}`;
@@ -377,7 +388,7 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
           if (last) given.length = 0;
         }
         // With the sentence to come, the closing event waits for the last text.
-        if (part.type === "finish" && wrote && smallerAllowance) closing = part;
+        if (part.type === "finish" && wrote && smallerAllowance && !benefit) closing = part;
         else controller.enqueue(part);
       },
       flush(controller) {

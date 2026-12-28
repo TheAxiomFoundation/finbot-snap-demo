@@ -40,9 +40,10 @@ import {
   type Stamps,
 } from "./request-builder";
 import { FIRST_MONTH, resultOf, takenAsGiven, type Given } from "./snap-given";
-import { sentencesUnder } from "./snap-cases";
-import { ageContradiction, questionBefore, SNAP_TABLE_VALUES, type ChatTurn, type HouseholdQuestion } from "./snap-household";
-import { memberRefusal, memberRules, type MemberRefusal } from "./snap-members";
+import { linesFor, sentencesUnder, withLines, type Line } from "./snap-cases";
+import { ageContradiction, careContradiction, questionBefore, SNAP_TABLE_VALUES, type ChatTurn, type HouseholdQuestion } from "./snap-household";
+import { isNamed, isOtherResult, misnamedFacts, underReadNames, type Misnamed } from "./snap-member-facts";
+import { householdSize, leftOpen, memberRefusal, memberRules, withStudentFacts, type MemberRefusal } from "./snap-members";
 import { undeterminedSnap } from "./snap-undetermined";
 import { shownProgram, withheldFor, withheldReply, withoutWithheld } from "./withheld-results";
 
@@ -110,7 +111,7 @@ function programOr404(slug: string, output?: string): CatalogProgram | PausedPro
 /** The question to put before this SNAP result, or null. A wrong input name
  *  comes before it: buildRequest throws the error that names it. */
 function beforeSnap(options: BuildOptions, tableValue: boolean, chat?: readonly ChatTurn[]): HouseholdQuestion | null {
-  const question = (chat && questionBefore(options.program, chat, tableValue)) ?? (tableValue ? null : ageContradiction(options.program, options));
+  const question = (chat && questionBefore(options.program, chat, tableValue)) ?? (tableValue ? null : ageContradiction(options.program, options) ?? careContradiction(options.program, options));
   if (question) buildRequest(options);
   return question;
 }
@@ -315,11 +316,52 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
   const noteBarred = (refusal: MemberRefusal) => {
     if (chat && refusal.kind === "member_cannot_get_snap") barredHere.set(refusal.program, refusal);
   };
+  /** The SNAP facts that this answer's calls stated under a name for which the
+   *  calculation reads another. In a chat no SNAP is given until a call states
+   *  the same value under that name, for the same person or household: a call
+   *  without it would give the amount for other facts. */
+  const misnamedHere = new Map<string, Misnamed[]>();
+  /** The correction to make, or null. Like a misspelt name it's asked for
+   *  before anything is calculated, and no result has a value carried over. */
+  const otherName = async (options: BuildOptions) => {
+    const { program } = options;
+    const found = misnamedFacts(program, options, householdSize(options)).filter((one) => !isNamed(one, options));
+    if (chat && found.length > 0) {
+      misnamedHere.set(program.slug, [...(misnamedHere.get(program.slug) ?? []), ...found]);
+      // Another fact of the call that stops SNAP holds for the rest of the answer, as beside the right name.
+      const barred = await memberRefusal(withStudentFacts(underReadNames(options, householdSize(options)))).catch(() => null);
+      if (barred) noteBarred(barred);
+    }
+    const names = [...new Set(found.flatMap(({ reads, alone }) => (alone ? [reads] : [])))];
+    if (names.length === 0) return null;
+    return {
+      error: names.map((name) => `This calculation reads \`${name}\`.`).join(" "),
+      suggestions: names,
+      hint: "Nothing was calculated. If what the user said is the same thing, send the same value for the same person under this name instead, and call again.",
+    };
+  };
+  /** What stands in place of SNAP as long as a call hasn't made it, or null. */
+  const notCorrected = (options: BuildOptions): MemberRefusal | null => {
+    const { program } = options;
+    const names = [...(misnamedHere.get(program.slug) ?? []), ...misnamedFacts(program, options, householdSize(options))].filter((one) => !isNamed(one, options)).map(({ reads }) => reads);
+    if (names.length === 0) return null;
+    return {
+      ...leftOpen(program),
+      until_corrected: true,
+      hint: `Nothing was calculated. An earlier call holds a value for ${[...new Set(names)].map((name) => `\`${name}\``).join(" and ")}: send it under that name unchanged, for the same person, and call again. Otherwise reply with the sentences in \`error\`, word for word, and give no amount.`,
+    };
+  };
   /** What a SNAP result took as given, for the line under the answer. */
-  const given = (options: BuildOptions, name: string, value: unknown, firstMonth = false): { taken_as_given?: Given } => {
+  const given = (options: BuildOptions, name: string, value: unknown, firstMonth = false, lines: readonly Line[] = []): { taken_as_given?: Given } => {
     if (options.program.program_id !== "snap") return {};
+    const { sentences, not_asked } = withLines(lines, name, value);
     const printed_notes = firstMonth ? [] : sentencesUnder(options, name, value);
-    return { taken_as_given: { result: firstMonth ? FIRST_MONTH : resultOf(name, value), facts: takenAsGiven(options), ...(printed_notes.length > 0 && { printed_notes }) } };
+    return {
+      taken_as_given: {
+        result: firstMonth ? FIRST_MONTH : resultOf(name, value), facts: takenAsGiven(options),
+        ...(not_asked && { not_asked }), ...(sentences.length > 0 && { sentences }), ...(printed_notes.length > 0 && { printed_notes }),
+      },
+    };
   };
   return {
     list_programs: tool({
@@ -440,16 +482,25 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
               throw err;
             }
           });
-          const options: BuildOptions = { program, period, facts, members, extraOutputs: validExtras };
-          const refusal = beforeSnap(options, false, chat) ?? barredHere.get(program.slug);
-          if (refusal) return refusal;
-          const [full, barred, undetermined] = await Promise.all([computeProgram(options), memberRefusal(options), undeterminedSnap(options)]);
+          const options = withStudentFacts({ program, period, facts, members, extraOutputs: validExtras });
+          // What was asked besides on how the office handles a case stands beside
+          // an amount that is withheld for a fact that the calculation doesn't use.
+          const others = (validExtras ?? []).map((name) => resolveOutput(program, name).name).filter((name) => isOtherResult(program, name));
+          const withOthers = async (refused: MemberRefusal) =>
+            refused.other_results_stand && others.length > 0
+              ? { ...refused, other_results: withoutWithheld(program, await computeProgram({ ...options, extraOutputs: undefined, outputsOverride: others })).outputs }
+              : refused;
+          const question = (await otherName(options)) ?? beforeSnap(options, false, chat);
+          if (question) return question;
+          const before = barredHere.get(program.slug) ?? notCorrected(options);
+          if (before) return withOthers(before);
+          const [full, barred, undetermined, lines] = await Promise.all([computeProgram(options), memberRefusal(options), undeterminedSnap(options), linesFor(options)]);
           if (barred) noteBarred(barred);
-          const withheld = barred ?? undetermined;
-          if (withheld) return withheld;
+          if (barred) return withOthers(barred);
+          if (undetermined) return undetermined;
           const { provenance, stamps, ...rest } = withoutWithheld(program, full);
           const headline = rest.outputs.find((o) => o.name === program.primary_output);
-          const result = { ...rest, ...given(options, program.primary_output, headline?.value, rest.not_calculated?.outputs.includes(program.primary_output)) };
+          const result = { ...rest, ...given(options, program.primary_output, headline?.value, rest.not_calculated?.outputs.includes(program.primary_output), lines) };
           onProvenance?.({ type: "provenance", tool: "compute", program: program.slug, stamps, provenance });
           return extraErrors.length === 0
             ? result
@@ -488,13 +539,16 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           if (paused) return pausedProgram(paused);
           const reason = withheldFor(program.slug, meta.name);
           if (reason) return withheldReply(program.slug, reason);
-          const options: BuildOptions = { program, period, facts, members, outputsOverride: [meta.name] };
+          const options = withStudentFacts({ program, period, facts, members, outputsOverride: [meta.name] });
           const tableValue = SNAP_TABLE_VALUES.has(meta.name);
-          const refusal = beforeSnap(options, tableValue, chat) ?? (tableValue ? undefined : barredHere.get(program.slug));
+          const other = isOtherResult(program, meta.name);
+          const before = tableValue ? undefined : barredHere.get(program.slug) ?? (other ? undefined : notCorrected(options));
+          const refusal = (tableValue || other ? null : await otherName(options)) ?? beforeSnap(options, tableValue, chat) ?? (before?.other_results_stand && other ? undefined : before);
           if (refusal) return refusal;
           const personal = memberRules(program).some((rule) => rule.name === meta.name);
-          const [full, barred, undetermined] = await Promise.all([
+          const [full, barred, undetermined, lines] = await Promise.all([
             computeProgram(options), tableValue ? null : memberRefusal(options), tableValue ? null : undeterminedSnap(options, personal),
+            tableValue ? [] : linesFor(options),
           ]);
           if (barred) noteBarred(barred);
           const withheld = barred ?? undetermined;
@@ -541,7 +595,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
             url: meta.id ? citationUrl(meta.id) : null,
             ...(amended && { amended_by: amended }),
             applied: shaped.applied,
-            ...(!tableValue && given(options, meta.name, value?.value, shaped.not_calculated !== undefined)),
+            ...(!tableValue && given(options, meta.name, value?.value, shaped.not_calculated !== undefined, lines)),
           };
         } catch (err) {
           try {

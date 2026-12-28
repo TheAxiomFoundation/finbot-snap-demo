@@ -150,30 +150,35 @@ type Outcome = { toolName: string; args: unknown; result: unknown };
 
 /** The federal tax itself, and the tax at the main rates that it's made of. */
 const TAX_FIGURES = ["regular_tax_before_credits", "income_tax_main_rates"];
-/** The gains that have lower rates of their own. */
+/** Gains and dividends that can have rates of their own. */
 const GAINS = ["long_term_capital_gains", "qualified_dividend_income", "capital_gains_28_percent_rate_gain", "unrecaptured_section_1250_gain"];
+/** An answer's words for a tax of $0. */
+const NO_TAX = /\$0(?![\d,]*[1-9]|\.\d*[1-9])|\b(?:0 dollars|zero)\b|\bnothing\b[^.?!]*\b(?:owed?|tax(?:es)?)\b|\b(?:owe|pay|tax(?:es)?)\b[^.?!]*\bnothing\b|\bno (?:[\w-]+ ){0,4}tax(?:es)?\b|(?:n['\u2019]t|\bnot) owe\b/i;
 
-/** The line under an answer with a federal tax on a taxable income that the call
- *  stated, or null. It speaks of the lower rates on long-term gains when one of
- *  the answer's calculations had such gains and none gave their tax. */
-export function creditsLine(outcomes: readonly Outcome[]): string | null {
+/** The line under an answer that shows a federal tax, or null. It's the same
+ *  whatever the call stated, unless the answer's calculations also gave the tax
+ *  on the stated gains: then nothing is said of gains. A $0 that misses the
+ *  taxable income counts as shown when the answer names it. */
+export function creditsLine(outcomes: readonly Outcome[], answer = ""): string | null {
   const taxes = outcomes.flatMap(({ toolName, args, result: value }) => {
     const { program } = (args ?? {}) as { program?: string };
     const result = (value ?? {}) as Partial<ShapedResult> & { name?: string; value?: unknown; error?: string };
-    const entry = program === undefined || result.error ? undefined : WITHHELD_RESULTS[program];
-    if (!entry || !["compute", "lookup_value"].includes(toolName)) return [];
+    if (program === undefined || result.error || !WITHHELD_RESULTS[program] || !["compute", "lookup_value"].includes(toolName)) return [];
     const outputs: Array<{ name?: string; value?: unknown }> = result.outputs ?? [result];
     const stated = result.applied?.facts_applied ?? {};
+    const tax = outputs.find((o) => TAX_FIGURES.includes(o.name ?? ""));
     return [{
-      shown: Object.hasOwn(stated, "taxable_income") && outputs.some((o) => TAX_FIGURES.includes(o.name ?? "")),
-      gains: GAINS.some((name) => Number(stated[name]) > 0),
-      gainsTaxed: outputs.some((o) => o.name === "capital_gains_tax"),
+      shown: tax !== undefined && (Object.hasOwn(stated, "taxable_income") || Number(tax.value) !== 0 || NO_TAX.test(answer)),
+      gainsTaxed: outputs.some((o) => o.name === "capital_gains_tax" && typeof o.value === "number") && GAINS.some((name) => Number(stated[name]) > 0),
     }];
   });
   if (!taxes.some((tax) => tax.shown)) return null;
-  const gains = taxes.some((tax) => tax.gains) && !taxes.some((tax) => tax.gainsTaxed);
+  const figure = taxes.some((tax) => tax.gainsTaxed)
+    ? "This is the tax before credits, and the alternative minimum tax isn't in it. "
+    : "This is the tax at the ordinary rates, before credits. The tax at the lower rates on long-term capital gains and qualified dividends isn't in it, and neither is the alternative minimum tax. " +
+      "If your income includes such gains or dividends, your tax can be different. ";
   return (
-    `This is the tax before credits, and without ${gains ? "the separate tax at lower rates on long-term capital gains and qualified dividends or " : ""}the alternative minimum tax. ` +
+    figure +
     `Credits for [children](${CHILD_CREDIT_PAGE}) and for people with [lower wages](${EARNED_INCOME_CREDIT_PAGE}) can reduce it or be paid out to you; Axiom can't calculate them yet. The IRS can tell you which ones you qualify for.`
   );
 }

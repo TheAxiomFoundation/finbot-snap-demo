@@ -6,14 +6,21 @@
  * (compute's and every looked-up one) when a fact says that a member can't get
  * it, when the rules find a member who fails the citizenship, Social Security
  * number, student or work rule, or when that can't be checked for everybody.
+ * They withhold it as well when a fact is stated that the calculation doesn't
+ * use and that isn't listed as harmless, and a $0 that a listed one could lift
+ * (snap-member-facts.ts). Those two leave a result on how the office handles a
+ * case (faster service, a notice).
  * A person living alone gets the rules' answer, unless it's open
- * (snap-undetermined.ts).
+ * (snap-undetermined.ts) or a fact leaves open whether this person can get
+ * SNAP: the rules read few of these facts, so only a $0 of theirs goes out.
  */
 import type { CatalogOutput, CatalogProgram } from "./catalog";
-import { EngineError, readOutput, runCompiled } from "./engine";
+import { EngineError, readOutput, runCompiled, type ExecutionRequest } from "./engine";
 import { buildRequest, isMemberCountSlot, queryKey, type BuildOptions, type Facts, type MemberSpec } from "./request-builder";
 import { memberFacts, statedAge } from "./snap-household";
+import { hasUnlistedFact, isOtherResult, keepsZero, liftedBy, statedFacts, stoppedBy, zeroCauses, type Says } from "./snap-member-facts";
 
+const HIGHER_LIMIT = "calfresh_mce_member_household_exclusion_applies";
 /** The member rules, as California, Colorado and New York name them, and the
  *  outcome of somebody who can get SNAP. The programs of the other States test
  *  the four in one rule, snap_member_eligible. */
@@ -28,7 +35,7 @@ const MEMBER_RULES: Record<string, "holds" | "not_holds"> = {
   snap_member_eligible: "holds",
   // A member barred for a violation closes California's higher income limit
   // to the whole household.
-  calfresh_mce_member_household_exclusion_applies: "not_holds",
+  [HIGHER_LIMIT]: "not_holds",
 };
 
 /** The member rules of a program that decide who counts in the household. */
@@ -39,92 +46,18 @@ export function memberRules(program: CatalogProgram): CatalogOutput[] {
   return program.outputs.filter((o) => o.entity === program.member_entity && gates.has(o.name) && Object.hasOwn(MEMBER_RULES, o.name));
 }
 
-/** Somebody counts in another SNAP household too, which only residents of such a
- *  shelter may (7 CFR 273.3). */
-const COUNTED_TWICE = "household_contains_individual_participating_in_more_than_one_household_or_project_area";
-const IN_SHELTER = "resident_of_battered_women_and_children_shelter_and_prior_abusive_household_member";
-
-/** Facts that say by themselves that somebody in the household can't get SNAP.
- *  The four rules don't read them; most of Colorado's reach no result at all. */
-export const BARRED_MEMBER_FACTS: ReadonlySet<string> = new Set([
-  // All three
-  COUNTED_TWICE,
-  // New York
-  "household_member_ineligible_to_participate_in_snap",
-  "household_member_disqualified_for_intentional_program_violation",
-  "household_member_disqualified_for_failure_to_comply_with_periodic_reporting_requirements",
-  "household_member_disqualified_for_failure_to_comply_with_work_requirements",
-  "household_has_member_disqualified_under_this_subsection_during_period_of_ineligibility",
-  "person_fails_to_comply_with_any_work_requirement_to_which_person_is_subject",
-  // New York and California
-  "household_head_disqualified_for_work_requirement_noncompliance",
-  "household_member_ineligible_due_to_drug_felony_fleeing_or_sentence_noncompliance",
-  "household_member_failed_monthly_reporting_requirement",
-  "household_member_determined_present_in_violation_of_immigration_and_nationality_act",
-  // California
-  "failed_to_comply_with_work_registration_or_fset_program_requirement",
-  "federal_food_stamp_program_time_limit_has_expired",
-  "individual_discontinued_for_failing_to_comply_with_abawd_work_requirement",
-  "individual_disqualified_for_not_meeting_food_stamp_work_requirements",
-  "individual_voluntarily_quits_job_as_described_in_section_63_408_11",
-  "work_registrant_voluntarily_quit_job",
-  "member_disqualified_for_intentional_program_violation",
-  "member_disqualified_for_work_requirement_noncompliance",
-  "member_failed_monthly_reporting_requirement",
-  "member_is_fleeing_felon",
-  "member_is_probation_or_parole_violator",
-  "member_is_institutionalized_in_nonexempt_facility",
-  "not_eligible_for_federal_food_stamp_benefits_based_solely_on_immigration_status_under_prwora_as_amended_by_food_stamp_reauthorization_act_of_2002",
-  // Colorado
-  "household_contains_full_count_disqualified_member",
-  "household_contains_prorated_count_disqualified_member",
-  "household_has_certain_ineligible_individual",
-  "household_includes_member_serving_ipv_or_fraud_conviction_disqualification",
-  "household_member_disqualified_for_failure_to_meet_ssn_requirement",
-  "ineligible_individual_applies_on_behalf_of_eligible_minors",
-  "member_convicted_of_drug_related_felony_where_snap_benefits_used_to_purchase_drugs_at_application",
-  "member_disqualified_for_snap_ipv_at_application",
-  "nonexempt_household_member_failed_to_register_for_work",
-  "only_adult_in_household_is_ineligible_individual",
-  "only_adult_living_in_home_not_eligible_for_snap",
-  "sponsored_non_citizen_in_household_ineligible_while_verification_missing",
-  "certification_or_recertification_personnel_determine_household_member_ineligible_for_snap_because_present_in_violation_of_immigration_laws",
-  "determination_person_present_in_violation_of_immigration_laws_made",
-  "disqualified_for_ipv_or_fraud",
-  "failed_or_refused_ssn",
-  "firm_evidence_household_illegally_in_united_states",
-  "fleeing_felon",
-  "individual_denied_eligibility_under_abawd_time_limit",
-  "individual_disqualified_after_receiving_snap_months",
-  "individual_disqualified_for_failure_to_comply_with_work_requirements",
-  "individual_disqualified_for_failure_to_provide_or_obtain_ssn",
-  "individual_disqualified_for_ipv_or_fraud",
-  "individual_is_ineligible_for_snap",
-  "individual_is_ineligible_non_citizen",
-  "individual_is_level_sanction_disqualified_member",
-  "individual_is_within_period_of_disqualification",
-  "individual_quit_most_recent_job_without_good_cause",
-  "individual_reduced_work_hours_without_good_cause",
-  "individual_voluntarily_quit_employment",
-  "ineligible_noncitizen",
-  "level_sanction_disqualified_individual_is_in_snap_household_with_other_eligible_members",
-  "local_office_determined_individual_voluntarily_quit_employment",
-  "local_office_determined_individual_voluntarily_quit_or_failed_to_accept_suitable_employment_without_good_cause",
-  "local_office_determined_individual_voluntarily_quit_or_reduced_work_hours_without_good_cause_while_participating",
-  "member_committed_act_of_voluntary_quit",
-  "member_refused_to_supply_ssn_at_application_or_failed_to_provide_proof_of_ssn_application",
-  "non_citizen_illegally_present_in_united_states_not_reported_to_uscis",
-  "person_determined_ineligible_non_citizen_for_snap",
-  "person_failed_to_participate_with_ef_program",
-  "sanctioned_abawd",
-  "undocumented_non_citizen",
-  "work_requirement_disqualification_imposed_because_of_ef_nonparticipation",
-  "work_requirement_sanctioned",
-  "disqualified_or_sanctioned_member_count",
-]);
-
 export const MEMBER_CANNOT_GET_SNAP =
   "Axiom can't calculate SNAP yet for a household where one member can't get it. The others may still qualify, so please ask your SNAP office.";
+
+/** The same for somebody who lives alone, where a fact is about everybody, or
+ *  where the calculation doesn't use one. */
+export const CANNOT_TELL =
+  "I can't tell from these answers whether you qualify for SNAP right now. Your local SNAP office can check your eligibility and any exceptions that apply.";
+/** And where a missing report is all that stands in the way. */
+export const WITHOUT_REPORT =
+  "A missing report can affect your SNAP benefits. Please ask your local SNAP office whether you can still submit it or have your benefits continued.";
+
+const SENTENCES: Record<Says, string> = { member: MEMBER_CANNOT_GET_SNAP, cannot_tell: CANNOT_TELL, missing_report: WITHOUT_REPORT };
 
 export type MemberRefusal = {
   error: string;
@@ -132,6 +65,10 @@ export type MemberRefusal = {
   program: string;
   ask?: string;
   hint: string;
+  /** Only amounts and answers on who gets SNAP are withheld (isOtherResult). */
+  other_results_stand?: true;
+  /** A later call of the same answer can still correct it (tools.ts). */
+  until_corrected?: true;
 };
 
 /** How many people the household has, by the largest number stated: a count
@@ -154,13 +91,45 @@ export const monthsUsed = (facts: Facts) => Math.max(Number(facts[MONTHS_USED] ?
 
 /** Whether the facts put a person in college under any of the inputs' names;
  *  the student rule reads only two of them. */
-const inCollege = (facts: Facts) =>
+export const inCollege = (facts: Facts) =>
   Object.entries(facts).some(
     ([name, value]) =>
       value === true &&
       (name === TRADE_SCHOOL || (/higher_education|college|university/.test(name) && !/is_not_institution|^other_household_member/.test(name)))
   );
 const fullTimeStudent = (facts: Facts) => facts.member_is_full_time_student === true || facts.student_is_full_time_student === true;
+
+/** Whether a fact says a number. A blank one doesn't, and neither does "student_age: false". */
+export const isNumber = (value: unknown) => typeof value !== "boolean" && String(value ?? "").trim() !== "" && Number.isFinite(Number(value));
+export const ageOf = (facts: Facts) => statedAge(Object.fromEntries(Object.entries(facts).filter(([, value]) => isNumber(value))));
+export const CERTIFIED_UNFIT = "member_medically_certified_physically_or_mentally_unfit_for_employment";
+/** "60 or over or disabled" means disabled for somebody whose stated age is under 60. */
+export const tooIll = (facts: Facts) =>
+  facts.member_physically_or_mentally_unfit_for_employment === true || facts.member_receives_blindness_or_disability_benefits === true ||
+  (facts.snap_member_is_elderly_or_disabled === true && (ageOf(facts) ?? 60) < 60);
+
+const [AGE, STUDENT_AGE, STUDENT_UNFIT] = ["member_age", "student_age", "student_physically_or_mentally_unfit"];
+
+/** The facts of a student who lives alone, with what the student rule reads
+ *  under names of its own: the age (one that isn't stated is 0 there, which
+ *  exempts), and that somebody is disabled or too ill to work, which exempts at
+ *  any age (7 CFR 273.5(b)(1) and (2); MPP 63-406.12; 10 CCR 2506-1, 4.306.1). */
+export function withStudentFacts(options: BuildOptions): BuildOptions {
+  const { program, facts, members } = options;
+  if (program.program_id !== "snap" || householdSize(options) !== 1) return options;
+  const [own] = memberFacts({ facts, members });
+  if (!inCollege(own)) return options;
+  const added: Facts = {
+    ...(isNumber(own[AGE]) && !isNumber(own[STUDENT_AGE]) && { [STUDENT_AGE]: own[AGE] }),
+    ...((tooIll(own) || own[CERTIFIED_UNFIT] === true) && own[STUDENT_UNFIT] === undefined && { [STUDENT_UNFIT]: true }),
+  };
+  const known = new Set((program.inputs[program.member_entity ?? ""] ?? []).map(({ name }) => name));
+  if (Object.keys(added).length === 0 || !Object.keys(added).every((name) => known.has(name))) return options;
+  return members?.length ? { ...options, members: [{ ...members[0], facts: { ...members[0].facts, ...added } }] } : { ...options, facts: { ...facts, ...added } };
+}
+/** Whether a student's age is stated twice, with two values. For anybody else
+ *  the student rule's own age decides nothing. */
+const agesDiffer = (own: Facts) => inCollege(own) && isNumber(own[AGE]) && isNumber(own[STUDENT_AGE]) && Number(own[AGE]) !== Number(own[STUDENT_AGE]);
 
 /** What a member's facts leave open that would hide a rule the person fails.
  *  An unstated age is 0, which exempts from the student and work rules; "in
@@ -187,7 +156,8 @@ export function readStrictly(facts: Facts): Facts {
  *  gave no answer for one of them. */
 export async function everybodyPasses(options: BuildOptions, size: number | null, strictly = true): Promise<boolean | null> {
   const { program } = options;
-  const rules = memberRules(program);
+  // As sent: whether the person passes, not whether California's higher limit is open.
+  const rules = memberRules(program).filter(({ name }) => strictly || name !== HIGHER_LIMIT);
   const known = new Set((program.inputs[program.member_entity ?? ""] ?? []).map((s) => s.name));
   // A household given only by its size shares its facts: one check covers it.
   const listed: MemberSpec[] = options.members?.length ? options.members : Array.from({ length: Math.min(size ?? 1, 20) }, () => ({}));
@@ -218,22 +188,120 @@ export async function everybodyPasses(options: BuildOptions, size: number | null
   }
 }
 
+/** The sentence that stands in place of an amount because of the facts, or
+ *  null. For somebody who lives alone a missing report has its own, if nothing
+ *  else stands in the way; with others the one that names no others goes first. */
+function stoppedByFacts({ program, facts, members }: BuildOptions, alone: boolean): string | null {
+  const says = memberFacts({ facts, members }).flatMap((own) => stoppedBy(program, own, alone).map((one) => one.says));
+  if (says.length === 0) return null;
+  return SENTENCES[says.includes("cannot_tell") ? "cannot_tell" : says[0]];
+}
+
+/** Results of the rules on the facts as sent, by name, those about a person for
+ *  the first one: a judgment's outcome or a number. Null when the engine gives none. */
+export async function readResults(options: BuildOptions, names: string[]): Promise<{ values: Record<string, string | number | undefined>; request: ExecutionRequest } | null> {
+  const { request, queried } = buildRequest({ ...options, extraOutputs: undefined, outputsOverride: names, memberChecks: [], mode: "fast" });
+  try {
+    const { results } = await runCompiled(options.program.slug, request);
+    const read = (name: string) => {
+      const key = queryKey(queried.find((output) => output.name === name)!);
+      const value = results.find((result) => result.outputs?.[key])?.outputs[key];
+      const found = value && readOutput(value);
+      return found?.outcome ?? found?.numeric;
+    };
+    return { values: Object.fromEntries(names.map((name) => [name, read(name)])), request };
+  } catch (err) {
+    if (!(err instanceof EngineError)) throw err;
+    return null;
+  }
+}
+
+/** A household's benefit for a full month and the maximum for its size, by the
+ *  rules on the facts as sent. Null when the engine gives no benefit. */
+export async function fullMonth(options: BuildOptions): Promise<{ benefit: number; maximum: number; request: ExecutionRequest } | null> {
+  const found = await readResults(options, ["snap_eligible", "snap_monthly_allotment", "snap_maximum_allotment"]);
+  if (!found) return null;
+  const { snap_eligible, snap_monthly_allotment, snap_maximum_allotment } = found.values;
+  const benefit = snap_eligible === "not_holds" ? 0 : snap_monthly_allotment;
+  if (typeof benefit !== "number") return null;
+  return { benefit, maximum: Number(snap_maximum_allotment), request: found.request };
+}
+
+/** Whether somebody lives alone and may not get SNAP: a fact says so, or $0
+ *  comes from one of the member rules. */
+export const aloneWithoutSnap = async (options: BuildOptions, benefit: number): Promise<boolean> =>
+  householdSize(options) === 1 && (stoppedByFacts(options, true) !== null || (benefit === 0 && (await everybodyPasses(options, 1, false)) === false));
+
+/** Whether the rules' $0 could be an amount because of a stated fact: everything
+ *  that it rests on (zero_causes in snap-member-facts.json) is something that
+ *  such a fact lifts, or the results don't show what it rests on. Beside a named
+ *  fact the $0 stands, unless that one is lifted itself. With several people
+ *  everybody passes the member rules by now. */
+async function zeroMayBeLifted(options: BuildOptions, size: number | null): Promise<boolean> {
+  const { program, facts, members } = options;
+  const lifted = new Set(statedFacts({ facts, members }).flatMap((stated) => liftedBy(program, stated, size)));
+  if (lifted.size === 0) return false;
+  if (size === 1 && keepsZero(program, memberFacts({ facts, members })[0], lifted)) return false;
+  if ((await fullMonth(options))?.benefit !== 0) return false;
+  const causes = zeroCauses(program);
+  const names = [...new Set(["snap_eligible", ...causes.flatMap(({ result, unless }) => (unless ? [result, unless] : [result]))])];
+  // The engine answers for people and for the household in runs of their own.
+  const personal = (name: string) => program.outputs.some((output) => output.name === name && output.entity === program.member_entity);
+  const found = await Promise.all([names.filter(personal), names.filter((name) => !personal(name))].map((some) => readResults(options, some)));
+  const results = Object.assign({}, ...found.map((one) => one?.values)) as Record<string, string | number | undefined>;
+  if (causes.some(({ result }) => results[result] === undefined)) return true;
+  const failing = causes.filter(({ result, fails, unless }) =>
+    (fails === "zero_while_eligible" ? results[result] === 0 && results.snap_eligible === "holds" : results[result] === fails) && !(unless && results[unless] === "holds"));
+  return failing.every(({ cause }) => lifted.has(cause));
+}
+
+/** What stands in place of a SNAP result that a stated fact leaves open. A
+ *  result on how the office handles a case stays. */
+export const leftOpen = (program: CatalogProgram): MemberRefusal => ({
+  error: CANNOT_TELL,
+  kind: "member_cannot_get_snap",
+  program: program.slug,
+  hint:
+    "Reply with the sentences in `error`, word for word. Give no amount, and don't say who can or can't get it. Don't call again without the fact. Only a result on how the office handles a case, such as faster service, stands: give what `other_results` holds, or look it up by itself.",
+  other_results_stand: true,
+});
+
 /** Why a SNAP result may not be given for this household, or null. */
 export async function memberRefusal(options: BuildOptions): Promise<MemberRefusal | null> {
-  const { program, facts, members } = options;
+  const { program, facts, members, outputsOverride } = options;
   if (program.program_id !== "snap") return null;
   const size = householdSize(options);
   const everyone = memberFacts({ facts, members });
+  const stopped = stoppedByFacts(options, size === 1);
+  // The facts that the calculation doesn't use leave a result on how the office handles a case.
+  const onSnap = !outputsOverride?.length || outputsOverride.some((name) => !isOtherResult(program, name));
+  const open = leftOpen(program);
+  // A member who can't get SNAP goes first: that sentence says more.
+  if (onSnap && !(stopped && size !== null && size > 1) && (everyone.some(agesDiffer) || statedFacts({ facts, members }).some((stated) => hasUnlistedFact(program, stated, size, outputsOverride?.length === 1 ? outputsOverride[0] : undefined)))) return open;
   if (size === 1) {
+    if (stopped && (await fullMonth(options))?.benefit !== 0) {
+      return {
+        error: stopped,
+        kind: "member_cannot_get_snap",
+        program: program.slug,
+        hint: "Reply with the sentences in `error`, word for word. Give no amount, and don't say whether this person can get it. Don't call again without the fact.",
+      };
+    }
+    if (onSnap && (await zeroMayBeLifted(options, size))) return open;
     const student = everyone[0];
-    if (!inCollege(student) || typeof student[HALF_TIME] === "boolean") return null;
-    const ask = "Is the student enrolled at least half time?";
+    if (!inCollege(student) || student[HALF_TIME] === false) return null;
+    const missing = [
+      ...(ageOf(student) === null && student.member_is_under_age_eighteen !== true ? ["how old is the student"] : []),
+      ...(student[HALF_TIME] !== true ? ["is the student enrolled at least half time"] : []),
+    ];
+    if (missing.length === 0) return null;
+    const ask = `${missing[0][0].toUpperCase()}${missing.join(", and ").slice(1)}?`;
     return {
-      error: `Axiom needs one more answer before it calculates SNAP. ${ask}`,
+      error: `Axiom needs ${missing.length > 1 ? "two more answers" : "one more answer"} before it calculates SNAP. ${ask}`,
       kind: "student_facts_missing",
       program: program.slug,
       ask,
-      hint: `Nothing was calculated. If the user already said it, send ${HALF_TIME} true or false on that member, with ${COLLEGE} or ${TRADE_SCHOOL}, and call again. Otherwise ask and wait; give no amount or eligibility opinion meanwhile.`,
+      hint: `Nothing was calculated. If the user already said it, send it on that member and call again: the age as ${AGE}, and ${HALF_TIME} true or false, with ${COLLEGE} or ${TRADE_SCHOOL}. Otherwise ask and wait; give no amount or eligibility opinion meanwhile.`,
     };
   }
   if (members?.length && size !== null && size > members.length) {
@@ -246,10 +314,7 @@ export async function memberRefusal(options: BuildOptions): Promise<MemberRefusa
       hint: `Nothing was calculated: the household has ${size} people, but members[] lists ${members.length}. Call again with one entry for every person, also one who can't get SNAP, each with what the user said about that person. Ask the user only if you can't tell who the others are.`,
     };
   }
-  const barred = everyone.some((own) =>
-    Object.entries(own).some(([name, value]) => BARRED_MEMBER_FACTS.has(name) && !(name === COUNTED_TWICE && own[IN_SHELTER] === true) && (value === true || (typeof value === "number" && value > 0)))
-  );
-  if (!barred && (await everybodyPasses(options, size)) === true) return null;
+  if (!stopped && (await everybodyPasses(options, size)) === true) return onSnap && (await zeroMayBeLifted(options, size)) ? open : null;
   if (size === null) {
     const ask = "How many people live in your household?";
     return {
@@ -261,7 +326,7 @@ export async function memberRefusal(options: BuildOptions): Promise<MemberRefusa
     };
   }
   return {
-    error: MEMBER_CANNOT_GET_SNAP,
+    error: stopped ?? MEMBER_CANNOT_GET_SNAP,
     kind: "member_cannot_get_snap",
     program: program.slug,
     hint:

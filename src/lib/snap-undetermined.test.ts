@@ -6,6 +6,7 @@ import { getProgram } from "./catalog";
 import { EngineError, runCompiled } from "./engine";
 import { buildSystemPrompt } from "./prompts";
 import { computeProgram, type Facts, type ShapedResult } from "./request-builder";
+import { MEMBER_FACTS } from "./snap-member-facts";
 import { UNDETERMINED } from "./snap-undetermined";
 import { createTools } from "./tools";
 
@@ -255,14 +256,33 @@ describe.skipIf(!engineAvailable())("on the real engine", () => {
     }
   }, 120_000);
 
-  it("keeps the rules' answer beside a name that the assistant isn't shown, and a looked-up rule that is settled", async () => {
+  it("keeps the rules' answer beside a fact that exempts from the three months by itself, and beside no other", async () => {
+    for (const slug of ["us-ca-snap", "us-ny-snap", COLORADO]) {
+      const { harmless } = MEMBER_FACTS.programs[slug];
+      const own = getProgram(slug)!.inputs.Person.map(({ name }) => name);
+      const answer = async (fact: string) => {
+        const [person, shared] = own.includes(fact) ? [{ [fact]: true }, {}] : [{}, { [fact]: true }];
+        const result = await compute(slug, shared, [{ member_age: 40, member_is_us_citizen: true, [MONTHS]: 3, ...person }]);
+        return result.kind ?? numericOutput(result as unknown as ShapedResult, "snap_benefit");
+      };
+      const alone = harmless.filter(({ only_if }) => !only_if);
+      const [settling, others] = [alone.filter((one) => one.settles_time_limit), alone.filter((one) => !one.settles_time_limit)];
+      expect(settling.length).toBeGreaterThan(0);
+      expect(others.map(({ fact }) => fact)).toContain("spouse_is_deceased");
+      for (const { fact } of settling) expect(await answer(fact), `${slug} ${fact}`).toBe(298);
+      // A fact on college brings the question about it first.
+      for (const { fact } of others) expect(["snap_not_determined", "student_facts_missing"], `${slug} ${fact}`).toContain(await answer(fact));
+    }
+  }, 120_000);
+
+  it("keeps the rules' answer beside an age that isn't a number, and a looked-up rule that is settled", async () => {
     const months = { member_age: 40, [MONTHS]: 3 };
     for (const [person, benefit] of [
-      [{ ...months, individual_is_pregnant: true }, 298], [{ ...months, person_has_disability: true }, 298], [{ ...IMMIGRANT, household_member_age_years: 40, student_age: false }, 0], [{ ...IMMIGRANT, student_age: false }, 0], [{ ...IMMIGRANT, household_member_age_years: 36, student_age: " " }, 0],
+      [{ ...months, member_is_pregnant: true }, 298], [{ ...IMMIGRANT, member_age: 40, student_age: false }, 0], [{ ...IMMIGRANT, student_age: false }, 0], [{ ...IMMIGRANT, member_age: 36, student_age: " " }, 0],
     ] as Array<[Facts, number]>) expect(numericOutput((await compute(COLORADO, { household_size: 1, ...person })) as unknown as ShapedResult, "snap_benefit"), JSON.stringify(person)).toBe(benefit);
     expect(await compute(COLORADO, { application_date: "2026-10-05" }, [{ member_age: 40, ...IMMIGRANT, member_is_refugee: true }])).toMatchObject({ kind: "snap_not_determined" });
-    // Such a name settles nothing on immigration.
-    for (const person of [{ member_age: 16, ...IMMIGRANT, abawd_snap_benefit_months_in_36_month_period: 0 }, { person_age: 34, ...IMMIGRANT, member_is_asylee: true }] as Facts[]) {
+    // A fact on work settles nothing on immigration.
+    for (const person of [{ member_age: 16, ...IMMIGRANT, abawd_snap_benefit_months_in_36_month_period: 0 }, { member_age: 34, ...IMMIGRANT, member_is_asylee: true, member_is_pregnant: true }] as Facts[]) {
       expect(await compute(COLORADO, {}, [person]), JSON.stringify(person)).toMatchObject({ kind: "snap_not_determined" });
     }
     for (const slug of ["us-ca-snap", "us-ny-snap", COLORADO]) {

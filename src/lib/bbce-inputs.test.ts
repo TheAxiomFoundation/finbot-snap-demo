@@ -72,6 +72,20 @@ describe("BBCE input plumbing", () => {
       .toEqual({ household_has_earned_income_budgeted_for_snap: false });
   });
 
+  it("sets New York's companion of a care cost to yes, never to no, and only if nobody stated it", () => {
+    const [COST, PAYS] = ["snap_allowable_monthly_dependent_care_expenses", "household_has_out_of_pocket_dependent_care_expenses"];
+    const build = (program: string, facts: Record<string, number | boolean>) => {
+      const { applied, request } = buildRequest({ program: getProgram(program)!, period: "2026-09", facts });
+      const sent = request.dataset.inputs.filter((i) => i.name.endsWith(`input.${PAYS}`)).map((i) => i.value.value);
+      return [sent.includes(true), Object.hasOwn(applied.derived_facts ?? {}, PAYS), applied.notes.filter((n) => n.startsWith(`Derived ${PAYS}=true from ${COST}=`)).length, applied.disclosures.filter((d) => d.includes("care costs given")).length];
+    };
+    expect(build("us-ny-snap", { [COST]: 900 })).toEqual([true, true, 1, 1]);
+    for (const facts of [{}, { [COST]: 0 }, { [COST]: 0, [PAYS]: false }, { [COST]: 900, [PAYS]: false }]) expect(build("us-ny-snap", facts as Record<string, number | boolean>), JSON.stringify(facts)).toEqual([false, false, 0, 0]);
+    for (const facts of [{ [PAYS]: true }, { [COST]: 0, [PAYS]: true }, { [COST]: 900, [PAYS]: true }]) expect(build("us-ny-snap", facts as Record<string, number | boolean>), JSON.stringify(facts)).toEqual([true, false, 0, 0]);
+    const colorado = getProgram("us-co-snap")!.inputs.Household.find(({ name, aux, dtype }) => !aux && dtype !== "bool" && /dependent_care/.test(name))!.name;
+    for (const [program, cost] of [["us-ca-snap", COST], ["us-co-snap", colorado]]) expect(build(program, { [cost]: 900 })).toEqual([false, false, 0, 0]);
+  });
+
   it("includes each relevant limitation once per request and only on its program", () => {
     for (const state of ["ma", "fl", "al", "tn"]) {
       const program = getProgram(`us-${state}-snap`)!;

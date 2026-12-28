@@ -5,7 +5,8 @@ import { answers } from "../../scripts/snap-scenarios";
 import { getCatalog, getProgram } from "./catalog";
 import { EngineError, runCompiled } from "./engine";
 import type { Facts } from "./request-builder";
-import { BARRED_MEMBER_FACTS, householdSize, MEMBER_CANNOT_GET_SNAP, memberRules, readStrictly } from "./snap-members";
+import { MEMBER_FACTS } from "./snap-member-facts";
+import { householdSize, leftOpen, MEMBER_CANNOT_GET_SNAP, memberRefusal, memberRules, readStrictly } from "./snap-members";
 import { createTools } from "./tools";
 
 vi.mock("./engine", async (importOriginal) => ({
@@ -93,11 +94,6 @@ describe("a household in which somebody can't get SNAP", () => {
     await withheld("us-co-snap", { disqualified_or_sanctioned_member_count: 1 });
   });
 
-  it("every such fact is an input of one of the three programs", () => {
-    const inputs = new Set(slugs.flatMap((slug) => Object.values(getProgram(slug)!.inputs).flat().map((s) => s.name)));
-    for (const name of BARRED_MEMBER_FACTS) expect(inputs, name).toContain(name);
-  });
-
   it("everybody else gets the answer as before", async () => {
     for (const slug of slugs) {
       await given(slug);
@@ -121,6 +117,40 @@ describe("a household in which somebody can't get SNAP", () => {
     }
   });
 
+  it("a $0 stays beside a fact that could lift something else, and is open where the rules show no other cause or not all", async () => {
+    for (const slug of slugs) {
+      const program = getProgram(slug)!;
+      const { harmless, zero_causes } = MEMBER_FACTS.programs[slug];
+      const lifting = harmless.find(({ fact, lifts, lifts_if, only_if }) => lifts?.includes("time_limit") && !lifts_if && !only_if && program.inputs.Person.some(({ name }) => name === fact))!.fact;
+      type Answers = Record<string, "holds" | "not_holds" | number | null>;
+      // Every result that a $0 can rest on, none of them failing, with other answers for some; null is one that the engine doesn't give.
+      const fine: Answers = Object.fromEntries(zero_causes.flatMap(({ result, fails, unless }) => [[result, fails === "not_holds" ? "holds" : fails === "holds" ? "not_holds" : 12], ...(unless ? [[unless, "not_holds"]] : [])]));
+      const refusal = (some: Answers, size = 1) => {
+        const engine: Answers = { ...fine, snap_monthly_allotment: 0, ...some };
+        vi.mocked(runCompiled).mockImplementation(async (name, request) => {
+          const { results: found, ...rest } = await mockRun((rule) => (rule in engine ? (typeof engine[rule] === "string" ? (engine[rule] as "holds") : undefined) : passing(rule)))(name, request);
+          const numbers = (i: number) => request.queries[i].outputs.map((key) => [key, key.split("#").pop()!]).filter(([, rule]) => typeof engine[rule] === "number");
+          return { ...rest, results: found.map((one, i) => ({ ...one, outputs: { ...one.outputs, ...Object.fromEntries(numbers(i).map(([id, rule]) => [id, { kind: "scalar" as const, name: rule, id, dtype: "decimal", value: { kind: "decimal", value: Number(engine[rule]) } }])) } })) };
+        });
+        return memberRefusal({ program, facts: { ...answers(slug).facts, household_size: size }, members: [{ facts: { member_age: 40, [lifting]: true } }, ...(size > 1 ? [{ facts: { member_age: 40 } }] : [])] });
+      };
+      const [out, open] = [{ snap_eligible: "not_holds" } as Answers, leftOpen(program)];
+      const limit = zero_causes.find(({ cause }) => cause === "limits")!.result;
+      expect(await refusal({ ...out, [limit]: "not_holds" }), slug).toBeNull();
+      expect(await refusal({ ...out, [limit]: "not_holds", snap_household_state_resident: null }), slug).toEqual(open);
+      expect(await refusal(out), slug).toEqual(open);
+      expect([await refusal({ ...out, [limit]: "not_holds" }, 2), await refusal(out, 2)], slug).toEqual([null, open]);
+      // An eligible household whose income leaves it nothing.
+      expect(await refusal({ snap_calculated_monthly_allotment_before_minimums: 0 }), slug).toBeNull();
+      expect(await refusal({}), slug).toEqual(open);
+      for (const { result, fails, unless } of zero_causes) {
+        if (!unless) continue;
+        expect(await refusal({ ...out, [result]: fails as "holds" }), unless).toBeNull();
+        expect(await refusal({ ...out, [result]: fails as "holds", [unless]: "holds" }), unless).toEqual(open);
+      }
+    }
+  });
+
   it("a list shorter than the household is refused, and so is a student of unknown hours who lives alone", async () => {
     for (const slug of slugs) {
       for (const result of await results(slug, { household_size: 3 }, [{}, {}])) {
@@ -128,8 +158,13 @@ describe("a household in which somebody can't get SNAP", () => {
       }
       const student = { enrolled_in_college_or_university_degree_program: true };
       for (const result of await results(slug, { household_size: 1 }, [student])) {
-        expect(result).toMatchObject({ kind: "student_facts_missing", ask: "Is the student enrolled at least half time?" });
+        expect(result).toMatchObject({ kind: "student_facts_missing", ask: "How old is the student, and is the student enrolled at least half time?", error: expect.stringContaining("two more answers") });
       }
+      const [AGED, HALF] = [{ member_age: 20 }, { enrolled_at_least_half_time: true }];
+      for (const [facts, ask] of [[AGED, "Is the student enrolled at least half time?"], [{ member_is_under_age_eighteen: true }, "Is the student enrolled at least half time?"], [HALF, "How old is the student?"], [{ ...HALF, member_age: " " }, "How old is the student?"]] as Array<[Facts, string]>) {
+        for (const result of await results(slug, { household_size: 1 }, [{ ...student, ...facts }])) expect(result).toMatchObject({ kind: "student_facts_missing", ask, error: `Axiom needs one more answer before it calculates SNAP. ${ask}` });
+      }
+      for (const facts of [{ ...AGED, ...HALF }, { member_is_under_age_eighteen: true, ...HALF }]) await given(slug, { household_size: 1 }, [{ ...student, ...facts }]);
       await given(slug, { household_size: 1 }, [{ ...student, enrolled_at_least_half_time: false }]);
     }
   });

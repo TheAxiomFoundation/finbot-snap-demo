@@ -12,7 +12,8 @@
 import { EngineError, readOutput, runCompiled } from "./engine";
 import { buildRequest, queryKey, resolveOutput, type BuildOptions, type Facts } from "./request-builder";
 import { memberFacts, statedAge } from "./snap-household";
-import { everybodyPasses, householdSize, monthsUsed, MONTHS_USED } from "./snap-members";
+import { settlesTimeLimit } from "./snap-member-facts";
+import { ageOf, CERTIFIED_UNFIT, everybodyPasses, householdSize, inCollege, isNumber, monthsUsed, MONTHS_USED, tooIll } from "./snap-members";
 
 /** What the visitor reads in place of the result, by program. */
 export const UNDETERMINED: Readonly<Record<string, string>> = {
@@ -23,14 +24,6 @@ export const UNDETERMINED: Readonly<Record<string, string>> = {
 const GREEN_CARD = "member_is_lawful_permanent_resident";
 const NO_WAIT = ["member_is_refugee", "member_is_asylee", "member_has_deportation_or_removal_withheld"];
 const UNDER_18 = "member_is_under_age_eighteen";
-const CERTIFIED_UNFIT = "member_medically_certified_physically_or_mentally_unfit_for_employment";
-/** Whether a fact says a number. A blank one doesn't, and neither does "student_age: false". */
-const isNumber = (value: unknown) => typeof value !== "boolean" && String(value ?? "").trim() !== "" && Number.isFinite(Number(value));
-const ageOf = (facts: Facts) => statedAge(Object.fromEntries(Object.entries(facts).filter(([, value]) => isNumber(value))));
-/** "60 or over or disabled" means disabled for somebody whose stated age is under 60. */
-const tooIll = (facts: Facts) =>
-  facts.member_physically_or_mentally_unfit_for_employment === true || facts.member_receives_blindness_or_disability_benefits === true ||
-  (facts.snap_member_is_elderly_or_disabled === true && (ageOf(facts) ?? 60) < 60);
 /** Hours of work a week, as the general rule and the students' rule name them. */
 const WORK_HOURS = ["member_weekly_work_hours", "student_paid_employment_hours_per_week", "student_self_employment_hours_per_week"];
 const ABAWD_HOURS = ["member_abawd_weekly_work_hours", "member_abawd_monthly_work_hours"];
@@ -39,16 +32,33 @@ const ABAWD_HOURS = ["member_abawd_weekly_work_hours", "member_abawd_monthly_wor
  *  enough in both ways of counting: $217.50 x 4.3 is $935.25, and x 52 / 12 it's $942.50. A weekly wage
  *  or no hours of work stated beside it leave it unclear. */
 const EXEMPT_MONTHLY_EARNINGS = 943;
+const EARNINGS = ["snap_gross_monthly_earned_income", "snap_countable_earned_income"];
 const earnsEnough = (facts: Facts, household: Facts) => {
   const hours = [...WORK_HOURS, ...ABAWD_HOURS].map((name) => facts[name]).filter(isNumber);
-  return ["snap_gross_monthly_earned_income", "snap_countable_earned_income"].some((name) => isNumber(household[name]) && Number(household[name]) >= EXEMPT_MONTHLY_EARNINGS) &&
+  return EARNINGS.some((name) => isNumber(household[name]) && Number(household[name]) >= EXEMPT_MONTHLY_EARNINGS) &&
     !isNumber(facts.member_weekly_wages) && !(hours.length > 0 && hours.every((value) => Number(value) === 0));
 };
+
+const STUDENT_TANF = "student_receives_tanf";
+const CASH_ASSISTANCE = [
+  "member_subject_to_and_complying_with_title_iv_work_requirement", "member_receives_family_assistance_nonemergency_safety_net_or_ssi_benefits",
+  "member_paid_family_assistance_or_nonemergency_safety_net_benefits", "member_family_assistance_or_nonemergency_safety_net_grant_amount",
+];
+/** What the student rule wants to know about work-study and about training by an
+ *  employer (7 CFR 273.5(b)(6) and (b)(7)): it exempts nobody on one of them alone. */
+const STUDENT_PROGRAMS = [
+  ["student_participating_in_state_or_federally_financed_work_study", "work_study_approved_at_snap_application", "work_study_approved_for_school_term", "student_anticipates_working_in_work_study", "work_study_exemption_period_active"],
+  ["student_participating_in_on_the_job_training_program", "student_currently_being_trained_by_employer"],
+];
+/** The rest of a program of which a student states a part, and of which nothing is stated as not so. */
+const restOfProgram = (facts: Facts): Facts =>
+  Object.fromEntries(STUDENT_PROGRAMS.filter((names) => names.some((name) => facts[name] === true) && !names.some((name) => facts[name] === false))
+    .flatMap((names) => names.filter((name) => facts[name] !== true).map((name) => [name, true])));
 
 /** What a person's facts can say, and the facts that the rules would need beside
  *  them. If those change the answer, the answer is open. `work` marks the cases
  *  on the work rule. */
-const OPEN_CASES: ReadonlyArray<{ about: string; work?: true; when: (facts: Facts, household: Facts) => boolean; add: Facts }> = [
+const OPEN_CASES: ReadonlyArray<{ about: string; work?: true; when: (facts: Facts, household: Facts) => boolean; add: Facts | ((facts: Facts) => Facts) }> = [
   {
     // No five-year wait, also after the green card (8 U.S.C. 1612(a)(2)(A), 1613(b)(1);
     // 7 CFR 273.4(a)(6)(ii)(B)-(D) and (iv)). The rules ask for it in two facts of their own.
@@ -82,6 +92,28 @@ const OPEN_CASES: ReadonlyArray<{ about: string; work?: true; when: (facts: Fact
     work: true,
     when: (facts, household) => monthsUsed(facts) >= 3 && Number(facts[MONTHS_USED] ?? 0) <= 3 && !earnsEnough(facts, household),
     add: { [MONTHS_USED]: 4 },
+  },
+  {
+    // Twenty hours of paid work a week are enough (7 CFR 273.5(b)(5)). The student rule reads them only under
+    // names of its own, and earnings without any hours leave open how many they are.
+    about: "students who work 20 hours a week",
+    when: (facts, household) => {
+      const [general, ...own] = WORK_HOURS;
+      const earns = [...EARNINGS.map((name) => household[name]), facts.member_weekly_wages].some((value) => isNumber(value) && Number(value) > 0);
+      return inCollege(facts) && !own.some((name) => isNumber(facts[name])) && (isNumber(facts[general]) ? Number(facts[general]) >= 20 : earns);
+    },
+    add: { [WORK_HOURS[1]]: 20 },
+  },
+  {
+    // Cash assistance for families exempts (7 CFR 273.5(b)(3)). The general rules read it together with other benefits.
+    about: "students who get cash assistance or SSI",
+    when: (facts) => inCollege(facts) && facts[STUDENT_TANF] === undefined && CASH_ASSISTANCE.some((name) => facts[name] === true || Number(facts[name] ?? 0) > 0),
+    add: { [STUDENT_TANF]: true },
+  },
+  {
+    about: "students in work-study or in training by an employer",
+    when: (facts) => inCollege(facts) && Object.keys(restOfProgram(facts)).length > 0,
+    add: restOfProgram,
   },
 ];
 
@@ -117,13 +149,12 @@ async function openPerson(options: BuildOptions): Promise<UndeterminedSnap | nul
   const { program, facts, members } = options;
   if (program.program_id !== "snap" || householdSize(options) !== 1) return null;
   const [person] = memberFacts({ facts, members });
-  // A fact about the person under a name that the assistant isn't shown, such as a pregnancy, may
-  // settle a case on work: the rules' answer stays. It settles no question on immigration.
-  const hidden = new Set((program.inputs[program.member_entity ?? ""] ?? []).filter((slot) => slot.aux).map((slot) => slot.name));
-  const settled = Object.keys(person).some((name) => person[name] !== false && hidden.has(name));
+  // A fact that exempts from the time limit by itself, such as a pregnancy, settles a case on work:
+  // the rules' answer stays. It settles no question on immigration.
+  const settled = settlesTimeLimit(program, person);
   const cases = OPEN_CASES.filter(({ when, work }) => when(person, facts ?? {}) && !(work && settled));
   if (cases.length === 0) return null;
-  const added = Object.assign({}, ...cases.map(({ add }) => add)) as Facts;
+  const added = Object.assign({}, ...cases.map(({ add }) => (typeof add === "function" ? add(person) : add))) as Facts;
   const turned = { ...options, members: [{ ...members?.[0], facts: { ...members?.[0]?.facts, ...added } }] };
   // Not the amount: in a first month it can be missing for another reason.
   // A looked-up rule about the person is compared itself: citizenship stays settled whatever the months say.

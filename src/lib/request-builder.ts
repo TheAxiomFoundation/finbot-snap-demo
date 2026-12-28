@@ -640,6 +640,10 @@ const MEMBER_ASSUMPTIONS: MemberAssumption[] = [
   },
 ];
 
+/** New York's care costs that count, and whether the household pays for care itself. */
+export const CARE_COST = "snap_allowable_monthly_dependent_care_expenses";
+export const PAYS_FOR_CARE = "household_has_out_of_pocket_dependent_care_expenses";
+
 /** Member-scope slots whose top-level value is the unit's own return, and the
  *  member facts that put a member on that return. us-fiit records
  *  filing_status on Person too: the status of the return the individual
@@ -794,6 +798,14 @@ export function buildRequest(options: BuildOptions): BuiltRequest {
     derivedFacts[slot] = hasEarned;
     notes.push(`Derived ${slot}=${hasEarned} from ${earnedSlot}=${earned}; disclose this in Assumptions.`);
     disclosures.push(`New York: the household's earned-income input was set from the earnings given (${hasEarned ? "has" : "no"} earned income).`);
+    // The 200% path asks whether the household pays for care itself. A care cost that counts says so; no cost says
+    // nothing, and a stated answer stays.
+    if (Number(facts[CARE_COST] ?? 0) > 0 && facts[PAYS_FOR_CARE] === undefined) {
+      facts[PAYS_FOR_CARE] = true;
+      derivedFacts[PAYS_FOR_CARE] = true;
+      notes.push(`Derived ${PAYS_FOR_CARE}=true from ${CARE_COST}=${facts[CARE_COST]}; disclose this in Assumptions.`);
+      disclosures.push("New York: the household's input on care costs of its own was set from the care costs given (pays for care).");
+    }
   }
 
   // Facts landing on auxiliary slots (not reachable from any certified

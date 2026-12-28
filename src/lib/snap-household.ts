@@ -10,7 +10,7 @@
  */
 import type { CatalogProgram } from "./catalog";
 import { pausedStatesIn } from "./paused-programs";
-import type { Facts, MemberSpec } from "./request-builder";
+import { CARE_COST, PAYS_FOR_CARE, type Facts, type MemberSpec } from "./request-builder";
 
 /** The questions, word for word: a later turn finds them in the chat. */
 export const SNAP_QUESTION =
@@ -30,7 +30,7 @@ export interface Household {
 
 export type HouseholdQuestion = {
   error: string;
-  kind: "household_facts_missing" | "age_contradicts_answer";
+  kind: "household_facts_missing" | "age_contradicts_answer" | "care_costs_contradict_answer";
   program: string;
   hint: string;
 };
@@ -79,6 +79,18 @@ export function ageContradiction(program: CatalogProgram, household: Household):
     kind: "age_contradicts_answer",
     program: program.slug,
     hint: `Nothing was calculated. Set ${ELDERLY_SLOT} to true for each member who is 60 or over, and call again.`,
+  };
+}
+
+/** A care cost beside a "no" to paying for care: one of the two isn't so. */
+export function careContradiction(program: CatalogProgram, { facts }: Household): HouseholdQuestion | null {
+  const cost = Number(facts?.[CARE_COST] ?? 0);
+  if (program.slug !== "us-ny-snap" || !(cost > 0) || facts?.[PAYS_FOR_CARE] !== false) return null;
+  return {
+    error: `The care costs are $${cost.toLocaleString("en-US")} a month, but the household was given as paying for no care itself, so Axiom didn't calculate SNAP. Does your household pay for this care?`,
+    kind: "care_costs_contradict_answer",
+    program: program.slug,
+    hint: `Nothing was calculated. If the household pays, send ${CARE_COST} without ${PAYS_FOR_CARE}. If somebody else does, leave ${CARE_COST} out. Then call again.`,
   };
 }
 

@@ -18,7 +18,7 @@ import { answerStream, chatTurns, pausedComparison, withoutPausedResults, type T
 import { isSnapSlug, PAUSED_PROGRAMS, pausedReply } from "./paused-programs";
 import * as prefetch from "./prefetch";
 import * as prompts from "./prompts";
-import { MEMBER_CANNOT_GET_SNAP } from "./snap-members";
+import { CANNOT_TELL, MEMBER_CANNOT_GET_SNAP } from "./snap-members";
 import { CITY_QUESTION, SNAP_QUESTION, STATE_QUESTION, type ChatTurn } from "./snap-household";
 import { UNDETERMINED } from "./snap-undetermined";
 import { createTools } from "./tools";
@@ -122,8 +122,10 @@ describe("an answer with a SNAP result for California", () => {
   };
   const count = (answer: string) => answer.split(SMALLER_ALLOWANCE).length - 1;
 
-  it("ends once with the sentence on the smaller allowance, where no heating or cooling was counted", async () => {
-    const [without, no, heated] = [await calculated("us-ca-snap", {}), await calculated("us-ca-snap", { [HEATING]: false }, "snap_eligible"), await calculated("us-ca-snap", { [HEATING]: true })];
+  it("ends once with the sentence on the smaller allowance, where a figure behind the benefit counts no heating or cooling", async () => {
+    const [without, no, heated] = [
+      await calculated("us-ca-snap", {}, "snap_net_income"), await calculated("us-ca-snap", { [HEATING]: false }, "snap_excess_shelter_deduction"), await calculated("us-ca-snap", { [HEATING]: true }, "snap_net_income"),
+    ];
     const ny = await calculated("us-ny-snap", {});
     for (const parts of [without, no, [...without, ...no], [...heated, ...without, ...ny]]) {
       const answer = await shown([...parts, text("**Done.**"), ...END], ["CalFresh?"]);
@@ -132,6 +134,9 @@ describe("an answer with a SNAP result for California", () => {
     }
     // What the assistant wrote stays as it is, also the sentence itself.
     expect((await shown([...without, text(`**Done.** ${SMALLER_ALLOWANCE}`), ...END], ["CalFresh?"])).startsWith(`**Done.** ${SMALLER_ALLOWANCE}\n\nThis takes as given: `)).toBe(true);
+    // The benefit has sentences of its own (snap-cases.ts).
+    const [benefit, eligible] = [await calculated("us-ca-snap", {}), await calculated("us-ca-snap", {}, "snap_eligible")];
+    for (const parts of [benefit, eligible, [...without, ...benefit], [...eligible, ...without]]) expect(count(await shown([...parts, text("**Done.**"), ...END], ["CalFresh?"]))).toBe(0);
     for (const parts of [heated, ny, await calculated("us-co-snap", {})]) expect(count(await shown([...parts, text("**Done.**"), ...END], ["SNAP?"]))).toBe(0);
     // An answer without a word from the assistant gets nothing more than before.
     const credit = result("us-fiit", { error: "No.", kind: "result_withheld", reason: Object.keys(REASONS)[0] });
@@ -140,7 +145,7 @@ describe("an answer with a SNAP result for California", () => {
   });
 
   it("comes after every other text of the answer, before the closing event, and never alone", async () => {
-    const california = (more: object = {}) => [{}, { [HEATING]: true }].map((facts_applied) => result("us-ca-snap", { outputs: [], applied: { facts_applied }, taken_as_given: { result: "$298", facts: "A" }, ...more }));
+    const california = (more: object = {}) => [{}, { [HEATING]: true }].map((facts_applied) => result("us-ca-snap", { name: "snap_net_income", value: 0, applied: { facts_applied }, taken_as_given: { result: "$298", facts: "A" }, ...more }, "lookup_value"));
     const [cold, heated] = california();
     /** A sentence of the app's cut in two by a call, at every place. */
     const cut = async (words: string, parts: (first: object, second: object) => [object[], object[]]) => {
@@ -177,18 +182,20 @@ describe("an answer with a SNAP result for California", () => {
       const asked = `You asked: "${answer.replaceAll(".", "?")}"`;
       expect(await shown([...refused, text(asked), ...END], ["And that?"]), reason).toBe(`${asked}\n\n${answer}`);
       // Beside a result for California the sentence comes after the reply.
-      const cold = result("us-ca-snap", { outputs: [], applied: { facts_applied: {} } });
+      const cold = result("us-ca-snap", { name: "snap_net_income", value: 0, applied: { facts_applied: {} } }, "lookup_value");
       expect(await shown([...cold, ...refused, text(asked), ...END], ["And that?"]), reason).toBe(`${asked}\n\n${answer}\n\n${SMALLER_ALLOWANCE}`);
     }
   });
 
   const LOOKED_UP = [
-    "snap_benefit", "snap_monthly_allotment", "snap_regular_month_allotment", "snap_allotment_before_minimum", "snap_calculated_monthly_allotment_before_minimums",
-    "snap_eligible", "snap_standard_income_eligible", "snap_standard_net_income_eligible", "calfresh_income_and_resource_eligible", "calfresh_categorical_zero_benefit_denial_applies",
+    "snap_allotment_before_minimum", "snap_calculated_monthly_allotment_before_minimums",
+    "snap_standard_income_eligible", "snap_standard_net_income_eligible", "calfresh_income_and_resource_eligible", "calfresh_categorical_zero_benefit_denial_applies",
     "snap_household_food_contribution", "snap_net_income", "snap_net_income_for_allotment", "snap_net_monthly_income",
     "shelter_costs", "snap_total_allowable_shelter_expenses", "snap_excess_shelter_cost", "snap_excess_shelter_deduction", "snap_excess_shelter_deduction_for_net_income",
     "snap_standard_utility_allowance", "snap_standard_utility_allowance_eligible", "snap_utility_allowance_for_shelter_costs",
   ];
+  /** The benefit, and whether there is one: with sentences of their own (snap-cases.ts). */
+  const BENEFIT = ["snap_benefit", "snap_monthly_allotment", "snap_regular_month_allotment", "snap_eligible"];
   const ALLOWANCES = ["snap_standard_utility_allowance_state_option", "snap_limited_utility_allowance_state_option", "snap_individual_utility_allowance_state_option"];
 
   it("has it for each looked-up result that heating costs change, and for no other", async () => {
@@ -198,7 +205,7 @@ describe("an answer with a SNAP result for California", () => {
     for (const name of [...LOOKED_UP, ...ALLOWANCES]) expect([await has(looked(name, { [HEATING]: false })), await has(looked(name, { [HEATING]: true }))], name).toEqual([true, false]);
     expect(await has(result("us-ca-snap", { error: MEMBER_CANNOT_GET_SNAP, kind: "member_cannot_get_snap", program: "us-ca-snap" }))).toBe(false);
     // A first month without an amount.
-    expect(await has(result("us-ca-snap", { outputs: [], not_calculated: { outputs: ["snap_benefit"] }, applied: { facts_applied: {} } }))).toBe(true);
+    expect(await has(result("us-ca-snap", { outputs: [], not_calculated: { outputs: ["snap_benefit"] }, applied: { facts_applied: {} } }))).toBe(false);
   });
 
   const RULES = path.join(process.env.AXIOM_ARTIFACTS_DIR ?? path.resolve("engine/artifacts"), "us-ca-snap.compiled.json");
@@ -209,7 +216,7 @@ describe("an answer with a SNAP result for California", () => {
       before = resting.size;
       for (const { name, ...rule } of rules) if ([...resting].some((one) => JSON.stringify(rule).includes(`"name":"${one}"`))) resting.add(name);
     }
-    expect([...resting].sort()).toEqual([HEATING, ...LOOKED_UP, ALLOWANCES[0]].sort());
+    expect([...resting].sort()).toEqual([HEATING, ...BENEFIT, ...LOOKED_UP, ALLOWANCES[0]].sort());
   });
 });
 
@@ -256,6 +263,26 @@ describe("an answer in which a tool withheld SNAP's first month", () => {
     for (const parts of [[...member, ...alone], [...alone, ...member]]) {
       expect(await shown([...parts, text(MEMBER_CANNOT_GET_SNAP), ...END], ["I applied for SNAP in NYC. My husband can't get SNAP. What can I get on my own?"])).toBe(`${MEMBER_CANNOT_GET_SNAP}\n\n${line(plain)}`);
     }
+  });
+
+  it("keeps what is said of another result beside a refusal that leaves it, and nothing beside one that doesn't", async () => {
+    const refusal = { error: CANNOT_TELL, kind: "member_cannot_get_snap", program: "us-ca-snap" };
+    const [asked, words] = [["SNAP in California? Would I get faster service?"], "Faster service: yes."];
+    const answer = (value: object) => shown([...result("us-ca-snap", value), text(words), ...END], asked);
+    expect(await answer({ ...refusal, other_results: [{ name: "expedited_service_available", value: "holds" }] })).toBe(`${CANNOT_TELL}\n\n${words}`);
+    expect(await answer(refusal)).toBe(CANNOT_TELL);
+  });
+
+  it("drops a refusal that a later call of the answer corrected, and keeps one that none did", async () => {
+    const open = result("us-ca-snap", { error: CANNOT_TELL, kind: "member_cannot_get_snap", program: "us-ca-snap", until_corrected: true });
+    const [asked, words] = [["SNAP in California?"], "**$298** a month."];
+    const benefit = result("us-ca-snap", full);
+    expect(await shown([...open, ...benefit, text(words), ...END], asked)).toBe(`${words}\n\n${line(plain)}`);
+    expect(await shown([...open, text("I can't say."), ...END], asked)).toBe(CANNOT_TELL);
+    // A result on how the office handles the case corrects nothing, and neither does one for another State.
+    const other = result("us-ca-snap", { name: "expedited_service_available", value: "holds", program: "us-ca-snap" }, "lookup_value", { output: "expedited_service_available" });
+    expect(await shown([...open, ...other, text("Faster service: yes."), ...END], asked)).toContain(CANNOT_TELL);
+    expect(await shown([...benefit, ...open, text(words), ...END], asked)).toContain(CANNOT_TELL);
   });
 
   it("stays away from a first month that was calculated, in any State", async () => {
@@ -337,7 +364,7 @@ describe("the line under a SNAP amount", () => {
 
   it("a refusal beside a result: only a paused State's, a member's and the question are shown", async () => {
     const amount = result("us-ny-snap", given(571, "A"));
-    for (const kind of ["household_facts_missing", "members_missing", "student_facts_missing", "snap_not_determined", "age_contradicts_answer"]) {
+    for (const kind of ["household_facts_missing", "members_missing", "student_facts_missing", "snap_not_determined", "age_contradicts_answer", "care_costs_contradict_answer"]) {
       const refusal = result("us-ny-snap", { error: "Refused.", kind, program: "us-ny-snap" });
       const answer = `**$571**\n\n${LINE}`;
       const question = kind === "household_facts_missing";
@@ -653,8 +680,7 @@ describe("the routes", () => {
       ], question);
       // The app's own lines. The first says what the assistant left out here: that the amount is a full month's.
       const [words, office, one, other, ...rest] = text.split("\n\n");
-      const smaller = program === "us-ca-snap" ? [SMALLER_ALLOWANCE] : [];
-      expect([words, office, rest]).toEqual(["**$298**.", `${FIRST_MONTH_SENTENCE} The SNAP calculated here is for a full month.`, smaller]);
+      expect([words, office, rest]).toEqual(["**$298**.", `${FIRST_MONTH_SENTENCE} The SNAP calculated here is for a full month.`, []]);
       expect(one.startsWith(`The first month takes as given: you live in ${state}, 1 person, `), one).toBe(true);
       expect(other.startsWith(`$298 takes as given: you live in ${state}, 1 person, `), other).toBe(true);
       expect(results.first).toMatchObject({ outputs: expect.arrayContaining([expect.objectContaining({ name: "snap_benefit", value: null })]), not_calculated: { outputs: ["snap_benefit"] } });
@@ -663,7 +689,7 @@ describe("the routes", () => {
       expect(results.full).not.toHaveProperty("not_calculated");
       // Nothing comes from the app but its sentences and the line that it always writes.
       const cash = await both([call("first", "lookup_value", { program, output: "snap_benefit", facts: { ...facts, ...flag } }), say("**Tax: $559.**")], question);
-      expect(cash.text.split("\n\n"), program).toEqual(["**Tax: $559.**", expect.stringMatching(/^This takes as given: [^\n]* If one of these is wrong, tell me\.$/), ...smaller]);
+      expect(cash.text.split("\n\n"), program).toEqual(["**Tax: $559.**", expect.stringMatching(/^This takes as given: [^\n]* If one of these is wrong, tell me\.$/)]);
       expect((await both([call("a", "compute", { program, facts: { ...facts, ...flag } }), say("")], `First-month SNAP in ${state}?`)).results.a).toMatchObject({ kind: "household_facts_missing" });
     }
     // New York: a member who can't get SNAP, and a call that leaves the member out.
