@@ -763,11 +763,16 @@ describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real en
       }
       for (const own of [{ [PAY]: 145 }, { [PAY]: 100, enrolled_in_college_or_university_degree_program: false }, { [PAY]: 100, student_paid_employment_hours_per_week: 20 }, { [PAY]: 100, member_age: 17 }] as Facts[]) expect(await result(own, 2), `${school} ${JSON.stringify(own)}`).toBe("amount");
     }
-    // A stated federal wage stays for what else reads it, and the app sets none where the student rule doesn't need it.
+    // After a refusal in a chat, a call that brings the missing fact needn't repeat a stated federal wage.
+    const turns = [{ role: "user", text: "SNAP? I have no savings and I'm not disabled." }, { role: "assistant", text: `${SNAP_QUESTION} ${STATE_QUESTION} ${CITY_QUESTION}` }, { role: "user", text: "No." }] as const;
+    const waiting = { member_is_us_citizen: false, member_is_lawful_permanent_resident: true, member_qualifying_quarters: 40 };
+    for (const own of [{ [PAY]: 145 }, { [PAY]: 200 }]) {
+      const same = createTools(undefined, turns);
+      expect(await same.compute.execute!(alone({ ...waiting, ...own, federal_minimum_wage: 7.25 }), context), JSON.stringify(own)).toMatchObject(refusal(slug, "cannot_tell"));
+      expect(benefitOf(await same.compute.execute!(alone({ ...waiting, ...own, member_is_qualified_alien_with_forty_qualifying_quarters: true }), context)), JSON.stringify(own)).toBe(paid);
+    }
+    // A stated federal wage stays for what else reads it.
     if (slug === "us-co-snap") {
-      for (const own of [{ [PAY]: 300, member_age: 40, enrolled_in_college_or_university_degree_program: false }, { [PAY]: 100, member_age: 40, enrolled_in_college_or_university_degree_program: false }, { [PAY]: 145 }] as Facts[]) {
-        for (const output of ["weekly_earnings_below_federal_minimum_wage_thirty_hour_standard", "employment_unsuitable_due_to_insufficient_wages", "employment_offer_unsuitable"]) expect(await tools.lookup_value.execute!({ ...alone(own), output }, context), `${output} ${JSON.stringify(own)}`).toMatchObject({ value: "not_holds" });
-      }
       for (const [wage, value] of [[7.25, 5.8], [16.5, 0]]) expect(await tools.lookup_value.execute!({ ...alone({ enrolled_in_college_or_university_degree_program: false, federal_minimum_wage: wage }), output: "applicable_suitable_employment_hourly_wage" }, context), String(wage)).toMatchObject({ value });
     }
   }, 120_000);

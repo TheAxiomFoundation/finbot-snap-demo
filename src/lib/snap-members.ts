@@ -144,9 +144,9 @@ function settledBy(own: Facts): Facts {
 }
 
 /** A call with what each person's facts settle, and with a student's. The one
- *  minimum wage in it is the federal one: it's set for a student whose business
- *  pays less than 20 times that wage a week, because only there does the student
- *  rule need it. Colorado has further results that read it. */
+ *  minimum wage in it is the federal one: it's set for whoever's weekly pay from
+ *  a business of their own is stated, because a student is exempt from 20 times
+ *  that wage on (7 CFR 273.5(b)(5)). Without the pay nothing is set. */
 export function withSettledFacts(given: BuildOptions): BuildOptions {
   const { program } = given;
   const wage = federalWage(program);
@@ -155,7 +155,7 @@ export function withSettledFacts(given: BuildOptions): BuildOptions {
   const { facts, members } = options;
   // An input that no result reads settles nothing.
   const known = new Set((program.inputs[program.member_entity ?? ""] ?? []).filter(({ aux }) => !aux).map(({ name }) => name));
-  const added = memberFacts({ facts, members }).map((own) => (program.program_id === "snap" ? Object.fromEntries(Object.entries({ ...settledBy(own), ...(wage !== null && ownBusiness(own) && isNumber(own[OWN_PAY]) && Number(own[OWN_PAY]) < 20 * wage && { [FEDERAL_WAGE]: wage }) }).filter(([name]) => known.has(name))) : {}));
+  const added = memberFacts({ facts, members }).map((own) => (program.program_id === "snap" ? Object.fromEntries(Object.entries({ ...settledBy(own), ...(wage !== null && isNumber(own[OWN_PAY]) && { [FEDERAL_WAGE]: wage }) }).filter(([name]) => known.has(name))) : {}));
   if (added.every((one) => Object.keys(one).length === 0)) return withStudentFacts(options);
   return withStudentFacts(members?.length ? { ...options, members: members.map((member, i) => ({ ...member, facts: { ...member.facts, ...added[i] } })) } : { ...options, facts: { ...facts, ...added[0] } });
 }
