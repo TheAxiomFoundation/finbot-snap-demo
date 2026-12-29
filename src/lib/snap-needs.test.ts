@@ -165,6 +165,11 @@ describe.skipIf(!engineAvailable())("facts that count only together with another
         [1200, { ...quit, member_is_us_citizen: false }, 0], [1200, { ...quit, [GAVE_UP]: false }, 72],
       ] as Array<[number, Facts, number]>) expect(said(await compute(call(slug, month(slug, pay), own))), `${pay} ${JSON.stringify(own)}`).toBe(wanted);
       expect(said(await compute(call(slug, {}, quit)))).toBe(0);
+      // The question belongs to a job that was given up, and to no other duty.
+      const { [GAVE_UP]: _quit, ...person } = quit;
+      for (const duty of ["member_accepted_bona_fide_suitable_employment_offer_if_offered", "member_registered_for_work_or_registered_by_state", "member_participated_in_snap_et_if_assigned"]) {
+        expect(said(await compute(call(slug, month(slug, 1200), { ...person, [duty]: false }))), duty).toBe(0);
+      }
       // Beside a second person the app gives no amount.
       expect(said(await compute(call(slug, month(slug, 1200), quit, { member_age: 40, member_is_us_citizen: true })))).toBe("member_cannot_get_snap");
     });

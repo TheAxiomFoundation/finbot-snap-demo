@@ -249,7 +249,7 @@ describe.skipIf(!engineAvailable())("on the real engine", () => {
       const GAVE_UP = "member_voluntarily_quit_or_reduced_work_below_30_hours_without_good_cause";
       for (const [facts, person, wanted] of [
         [{ [earned]: 1200 }, {}, "snap_not_determined"], [{ [earned]: 943 }, {}, "snap_not_determined"], [{ [earned]: 935.25 }, {}, "snap_not_determined"], [{ [earned]: 1200 }, { [HOURS[0]]: 12 }, "snap_not_determined"], [{ [earned]: 935 }, {}, 0],
-        [{ [earned]: 1200 }, { member_weekly_wages: 150 }, 0], [{ [earned]: 1200 }, { [HOURS[0]]: 0 }, 0], [{ [earned]: 1200 }, { [GAVE_UP]: true }, 0], [{ [other]: 1200 }, {}, 0], [{ [earned]: 1200 }, { member_is_us_citizen: false }, 0],
+        [{ [earned]: 1200 }, { member_weekly_wages: 150 }, 0], [{ [earned]: 1200 }, { [HOURS[0]]: 0 }, 0], [{ [earned]: 1200 }, { [GAVE_UP]: true }, "fact_missing"], [{ [earned]: 900 }, { [GAVE_UP]: true }, 0], [{ [other]: 1200 }, {}, 0], [{ [earned]: 1200 }, { member_is_us_citizen: false }, 0],
         [{ [earned]: 1200 }, { member_weekly_wages: 277 }, await answer({ [earned]: 1200 }, { [MONTHS]: 0 })],
       ] as Array<[Facts, Facts, string | number]>) expect(await answer(facts, { ...person, [MONTHS]: 5 }), `${slug} ${JSON.stringify([facts, person])}`).toBe(wanted);
       expect((await compute(slug, { [earned]: 1200 }, [{ member_age: 40, [MONTHS]: 5 }])).error).toBe("Axiom can't tell yet whether this person can get SNAP: its rules on adults who earn $217.50 a week or more aren't complete. Your State's SNAP office can tell you. Say what this person earns in a week, and Axiom can tell more.");
