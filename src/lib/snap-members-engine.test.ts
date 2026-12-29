@@ -727,8 +727,8 @@ describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real en
     const both = (one: Facts, other: Facts) => ({ program: slug, period: SNAP_TEST_PERIOD, facts: facts(2), members: [one, other].map((own) => ({ facts: { ...student, ...own } })) });
     const paid = benefitOf(await tools.compute.execute!(alone({ [PAY]: 200 }), context));
     expect(paid).toBeGreaterThan(0);
-    // By hand: 20 x $7.25 is $145. Without a stated pay (null) it's open, and the app names the pay.
-    const OPEN = "Axiom can't tell yet whether this person can get SNAP: its rules on students with a business of their own aren't complete. Your State's SNAP office can tell you. Say what this person earns in a week from the business, and Axiom can tell more.";
+    // By hand: 20 x $7.25 is $145. Without a stated pay (null) the app asks for it.
+    const OPEN = "How much does this person earn in a week from the business? An average week is enough.";
     for (const [own, right] of [
       [{ [PAY]: 100 }, 0], [{ [PAY]: "100" }, 0], [{ [PAY]: 144.99 }, 0], [{ [PAY]: 0 }, 0], [{ [PAY]: 145 }, paid], [{}, null], [{ [PAY]: "" }, null], [{ federal_minimum_wage: 16.5 }, null],
       // Another exemption settles it, and so does what puts the person outside the rule.
@@ -741,7 +741,7 @@ describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real en
       // Of the one member, among the household's facts, and some here and some there.
       for (const call of [alone(own), { ...household, facts: { ...household.facts, ...student, ...own } }, ...(PAY in own ? [{ ...household, facts: { ...household.facts, ...student }, members: [{ facts: own }] }, { ...household, facts: { ...household.facts, ...own }, members: [{ facts: student }] }] : [])]) {
         const results = [await tools.compute.execute!(call, context), await tools.lookup_value.execute!({ ...call, output: "snap_benefit" }, context)];
-        if (right === null) for (const one of results) expect(one, JSON.stringify(own)).toMatchObject({ kind: "snap_not_determined", error: OPEN });
+        if (right === null) for (const one of results) expect(one, JSON.stringify(own)).toMatchObject({ kind: "fact_missing", error: OPEN });
         else expect([benefitOf(results[0]), (results[1] as { value?: unknown }).value], JSON.stringify(own)).toEqual([right, right]);
       }
     }
@@ -876,7 +876,7 @@ describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real en
     // Work that the student rule doesn't read leaves it open.
     for (const [more, facts, open] of [[{ member_weekly_work_hours: 25 }, {}, true], [{}, { [EARNED[slug]]: 900 }, true], [{ member_weekly_work_hours: 10 }, { [EARNED[slug]]: 900 }, false], [{ student_paid_employment_hours_per_week: 10 }, { [EARNED[slug]]: 900 }, false]] as Array<[Facts, Facts, boolean]>) {
       const result = await one(student(20, more), facts);
-      if (open) expect(result, JSON.stringify([more, facts])).toMatchObject({ kind: "snap_not_determined" });
+      if (open) expect(result, JSON.stringify([more, facts])).toMatchObject({ kind: "fact_missing" });
       else expect(benefitOf(result), JSON.stringify([more, facts])).toBe(0);
     }
     // Where it's said that the student rule is met, or that the term hasn't begun, there's nothing for it to decide: 7 CFR 273.5(a) and (c).
@@ -942,9 +942,9 @@ describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real en
     // from the time limit too, 7 CFR 273.24(c)(5). Nobody is by that who studies less than half time or before the term.
     const MONTHS = "snap_abawd_countable_months_in_three_year_period";
     for (const part of [{ [study[0]]: true }, { [trained[0]]: true }, { member_subject_to_and_complying_with_title_iv_work_requirement: true }, { member_weekly_work_hours: 25 }] as Facts[]) {
-      for (const months of [2, 3, 4]) expect(await one(student(20, { ...part, [MONTHS]: months })), JSON.stringify([part, months])).toMatchObject({ kind: "snap_not_determined" });
+      for (const months of [2, 3, 4]) expect(await one(student(20, { ...part, [MONTHS]: months })), JSON.stringify([part, months])).toMatchObject({ kind: "member_weekly_work_hours" in part && months !== 3 ? "fact_missing" : "snap_not_determined" });
     }
-    expect(await one(student(20, { [MONTHS]: 4 }), { [EARNED[slug]]: 900 })).toMatchObject({ kind: "snap_not_determined" });
+    expect(await one(student(20, { [MONTHS]: 4 }), { [EARNED[slug]]: 900 })).toMatchObject({ kind: "fact_missing" });
     for (const more of [{ enrolled_at_least_half_time: false }, { student_school_term_has_begun: false }, { [ELIGIBLE]: false }] as Facts[]) expect(benefitOf(await one(student(20, { [study[0]]: true, [MONTHS]: 4, ...more }))), JSON.stringify(more)).toBe(0);
     // Beside another reason for the $0, a part of an exemption takes only the others as given. Earnings without hours are one.
     const NO_NUMBER = { member_refused_or_failed_to_provide_or_apply_for_ssn: true };
@@ -964,7 +964,7 @@ describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real en
     const savings = Object.keys(answers(slug).facts).find((name) => /^(snap_countable_financial_resources|liquid_resource_current_redemption_rate)$/.test(name))!;
     for (const part of [{ [study[0]]: true }, { [trained[0]]: true }, { member_subject_to_and_complying_with_title_iv_work_requirement: true }, { member_weekly_work_hours: 25 }, ...[...otherwise, ...lifting("student_rule")].map((name) => ({ [name]: true }))] as Facts[]) {
       const call = (facts: Facts, more: Facts = {}) => (isPerson(part) ? one(student(20, { ...part, ...more }), facts) : one(student(20, more), { ...part, ...facts }));
-      for (const facts of [{ [savings]: 5000 }, ...(slug === "us-ny-snap" ? [] : [{ [EARNED[slug]]: 2000 }]), ...(slug === "us-ca-snap" ? [{ snap_total_monthly_unearned_income: 2000 }] : [])] as Facts[]) expect(["snap_not_determined", "member_cannot_get_snap"], JSON.stringify([part, facts])).toContain((await call(facts)).kind);
+      for (const facts of [{ [savings]: 5000 }, ...(slug === "us-ny-snap" ? [] : [{ [EARNED[slug]]: 2000 }]), ...(slug === "us-ca-snap" ? [{ snap_total_monthly_unearned_income: 2000 }] : [])] as Facts[]) expect(["snap_not_determined", "member_cannot_get_snap", ...("member_weekly_work_hours" in part ? ["fact_missing"] : [])], JSON.stringify([part, facts])).toContain((await call(facts)).kind);
       expect(benefitOf(await call({ [savings]: 5000 }, NO_NUMBER)), JSON.stringify(part)).toBe(0);
       // Income over every limit is $0 for anybody.
       if (slug !== "us-co-snap") expect(benefitOf(await call({ [EARNED[slug]]: 9000 })), JSON.stringify(part)).toBe(0);

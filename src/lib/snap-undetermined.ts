@@ -11,10 +11,11 @@
  */
 import { EngineError, readOutput, runCompiled } from "./engine";
 import { buildRequest, queryKey, resolveOutput, type BuildOptions, type Facts } from "./request-builder";
-import { memberFacts, statedAge } from "./snap-household";
+import { memberFacts, statedAge, type HouseholdQuestion } from "./snap-household";
 import { settlesTimeLimit } from "./snap-member-facts";
+import type { Need } from "./snap-needs";
 import {
-  ABAWD_HOURS, ageOf, CERTIFIED_UNFIT, everybodyPasses, householdSize, inCollege, isNumber, letIn, monthsUsed, MONTHS_USED, ownPayOpen, tooIll, UNDER_18, underStudentRule, WORK_HOURS,
+  ABAWD_HOURS, ageOf, CERTIFIED_UNFIT, everybodyPasses, householdSize, inCollege, isNumber, letIn, monthsUsed, MONTHS_USED, OWN_PAY, ownPayOpen, tooIll, UNDER_18, underStudentRule, WEEKLY_PAY, WORK_HOURS,
 } from "./snap-members";
 
 /** What the visitor reads in place of the result, by program. */
@@ -48,7 +49,7 @@ export const withWeeksPay = ({ members, ...call }: BuildOptions): BuildOptions =
 const maybeTwentyHours = (facts: Facts, household: Facts) => {
   const [all, ...each] = WORK_HOURS.map((name) => (isNumber(facts[name]) ? Number(facts[name]) : null));
   const told = each.reduce<number>((sum, hours) => sum + (hours ?? 0), 0);
-  const earns = [...EARNINGS.map((name) => household[name]), facts.member_weekly_wages].some((value) => isNumber(value) && Number(value) > 0);
+  const earns = [...EARNINGS.map((name) => household[name]), ...WEEKLY_PAY.map((name) => facts[name])].some((value) => isNumber(value) && Number(value) > 0);
   return each.includes(null) && (all === null ? earns && told === 0 : all >= 20 && all > told);
 };
 
@@ -76,12 +77,18 @@ const exempt = (facts: Facts, add: Facts): Facts => ({ ...add, ...(underStudentR
 /** With a no to each of these, "60 or over or disabled" is about the age. */
 const NOT_ILL = [CERTIFIED_UNFIT, "member_physically_or_mentally_unfit_for_employment", "member_receives_blindness_or_disability_benefits"];
 
+/** What decides beside a month's earnings: 30 times the federal minimum wage a week. */
+export const WEEKS_PAY = "How much does this person earn in a week, before taxes and payroll deductions? An average week is enough.";
+export const WEEKS_PAY_HINT = "After the user's next message call again with it as `member_weekly_wages` for this person.";
+const HOURS = "How many hours a week does this person work, and is that in a job or in a business of their own? An average week is enough.";
+const HOURS_HINT = `After the user's next message call again with all of them as \`${WORK_HOURS[0]}\`, and for a student those in a job as \`${WORK_HOURS[1]}\` and those in the business as \`${WORK_HOURS[2]}\`.`;
+
 /** What a person's facts can say, and the facts that the rules would need beside
  *  them. If those change the answer, the answer is open. `work` marks the cases
  *  on the work rule, `against` the one that can only take an answer away, and
- *  `student` those of which a student has stated a part. `helps` says what else
- *  settles one. */
-const OPEN_CASES: ReadonlyArray<{ about: string; work?: true; against?: true; student?: true; helps?: string; when: (facts: Facts, household: Facts) => boolean; add: Facts | ((facts: Facts) => Facts) }> = [
+ *  `student` those of which a student has stated a part. In a case with a
+ *  question the rules are complete, and only a fact is missing. */
+const OPEN_CASES: ReadonlyArray<{ about: string; work?: true; against?: true; student?: true; asks?: string; hint?: string; when: (facts: Facts, household: Facts) => boolean; add: Facts | ((facts: Facts) => Facts) }> = [
   {
     // No five-year wait, also after the green card (8 U.S.C. 1612(a)(2)(A), 1613(b)(1);
     // 7 CFR 273.4(a)(6)(ii)(B)-(D) and (iv)). The rules ask for it in two facts of their own.
@@ -118,7 +125,17 @@ const OPEN_CASES: ReadonlyArray<{ about: string; work?: true; against?: true; st
     work: true,
     when: (facts, household) => monthsUsed(facts) > 3 && facts[GAVE_UP_WORK] !== true && earnsEnough(facts, household, MAYBE_EXEMPT_MONTHLY_EARNINGS),
     add: { member_weekly_wages: 218 },
-    helps: "Say what this person earns in a week, and Axiom can tell more.",
+    asks: WEEKS_PAY,
+    hint: WEEKS_PAY_HINT,
+  },
+  {
+    // The same 20 hours, for somebody who states only what a business of their own earns.
+    about: "adults with a business of their own",
+    work: true,
+    when: (facts) => monthsUsed(facts) >= 3 && Number(facts[OWN_PAY] ?? 0) > 0 && ![...WORK_HOURS, ...ABAWD_HOURS].some((name) => isNumber(facts[name])),
+    add: { [ABAWD_HOURS[0]]: 20 },
+    asks: HOURS,
+    hint: HOURS_HINT,
   },
   {
     // Three months are the limit (7 CFR 273.24(b)). The rules refuse only more than three.
@@ -135,6 +152,8 @@ const OPEN_CASES: ReadonlyArray<{ about: string; work?: true; against?: true; st
     student: true,
     when: (facts, household) => inCollege(facts) && maybeTwentyHours(facts, household),
     add: (facts) => exempt(facts, { [WORK_HOURS[1]]: 20 }),
+    asks: HOURS,
+    hint: HOURS_HINT,
   },
   {
     about: "students with a business of their own",
@@ -142,7 +161,8 @@ const OPEN_CASES: ReadonlyArray<{ about: string; work?: true; against?: true; st
     student: true,
     when: ownPayOpen,
     add: { [WORK_HOURS[2]]: 0 },
-    helps: "Say what this person earns in a week from the business, and Axiom can tell more.",
+    asks: "How much does this person earn in a week from the business? An average week is enough.",
+    hint: `After the user's next message call again with it as \`${OWN_PAY}\` for this person.`,
   },
   {
     // Cash assistance for families exempts (7 CFR 273.5(b)(3)). The general rules read it together with other benefits.
@@ -180,8 +200,24 @@ function withCases(options: BuildOptions, cases: typeof OPEN_CASES): BuildOption
 export const partlyExempt = (facts: Facts, household: Facts) => OPEN_CASES.some(({ student, when }) => student && when(facts, household));
 
 /** With more than one of them it isn't said which one decides. */
-const openCase = ([{ about, helps }, ...more]: typeof OPEN_CASES) =>
-  `Axiom can't tell yet whether this person can get SNAP: its rules ${more.length > 0 ? "for this case" : `on ${about}`} aren't complete. Your State's SNAP office can tell you.${helps && more.length === 0 ? ` ${helps}` : ""}`;
+const openCase = ([{ about }, ...more]: typeof OPEN_CASES) =>
+  `Axiom can't tell yet whether this person can get SNAP: its rules ${more.length > 0 ? "for this case" : `on ${about}`} aren't complete. Your State's SNAP office can tell you.`;
+
+/** The questions for somebody who lives alone, where nothing but such facts is open, for the table of facts that need another one (snap-needs.ts). */
+export function personNeeds(options: BuildOptions): Need[] {
+  const cases = options.program.program_id === "snap" && householdSize(options) === 1 ? casesOf(options) : [];
+  if (!cases.every(({ asks }) => asks)) return [];
+  return cases.map((one) => ({ programs: [options.program.slug], open: () => true, other: (call) => withCases(call, [one]), answer: "ask", says: one.asks!, hint: one.hint }));
+}
+
+export const wordsOf = (needs: readonly Need[]) => [...new Set(needs.map(({ says }) => says))].join(" ");
+/** The questions of these needs, in one message. */
+export const askFor = (program: string, needs: readonly Need[]): HouseholdQuestion => ({
+  error: wordsOf(needs),
+  kind: (needs.length === 1 && needs[0].kind) || "fact_missing",
+  program,
+  hint: `No amount is given yet. The app puts this question to the user as your reply. Don't answer it yourself: ask and wait. ${[...new Set(needs.map(({ hint }) => hint))].join(" ")}`,
+});
 
 export type UndeterminedSnap = { error: string; kind: "snap_not_determined"; program: string; hint: string };
 
@@ -207,20 +243,21 @@ async function outcome(options: BuildOptions, personal?: string): Promise<{ elig
 /** Somebody who lives alone and whose answer is open, or null. The answer for a
  *  household of two or more is withheld already when a member fails a rule
  *  (snap-members.ts). */
-async function openPerson(options: BuildOptions): Promise<UndeterminedSnap | null> {
+async function openPerson(options: BuildOptions): Promise<UndeterminedSnap | HouseholdQuestion | null> {
   const { program } = options;
   if (program.program_id !== "snap" || householdSize(options) !== 1) return null;
   const cases = casesOf(options);
   if (cases.length === 0) return null;
-  // Without the one against the person too: all of them together could hide that another one changes the answer.
-  const others = cases.filter(({ against }) => !against);
-  const ways = others.length > 0 && others.length < cases.length ? [cases, others] : [cases];
+  // Without the one against the person too, and without the missing facts: all of them together could hide that another one changes the answer.
+  const ways = [cases, cases.filter(({ against }) => !against), cases.filter(({ asks }) => !asks)].filter((some, i) => some.length > 0 && (i === 0 || some.length < cases.length));
   // Not the amount: in a first month it can be missing for another reason.
   // A looked-up rule about the person is compared itself: citizenship stays settled whatever the months say.
   const asked = program.outputs.find((o) => o.name === options.outputsOverride?.[0] && o.entity === program.member_entity && o.semantics === "judgment")?.name;
   const [now, ...then] = await Promise.all([outcome(options, asked), ...ways.map((some) => outcome(withCases(options, some), asked))]);
   // Two calculations without an answer don't agree on one.
   if (now && then.every((one) => one?.eligible === now.eligible)) return null;
+  const questions = personNeeds(options);
+  if (questions.length > 0) return askFor(program.slug, questions);
   return {
     error: openCase(cases),
     kind: "snap_not_determined",
@@ -233,7 +270,7 @@ async function openPerson(options: BuildOptions): Promise<UndeterminedSnap | nul
  *  lives alone and fails a rule about the person (citizenship, Social Security
  *  number, student, work) gets the rules' answer, unless that is open: no income
  *  limit changes it. A rule about one person rests on no income limit either. */
-export async function undeterminedSnap(given: BuildOptions, personal = false): Promise<UndeterminedSnap | null> {
+export async function undeterminedSnap(given: BuildOptions, personal = false): Promise<UndeterminedSnap | HouseholdQuestion | null> {
   const { program } = given;
   const open = await openPerson(given);
   if (open || personal || !Object.hasOwn(UNDETERMINED, program.slug)) return open;

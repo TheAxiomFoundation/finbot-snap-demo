@@ -420,10 +420,12 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
   };
   /** The results of a call that turn on a fact nobody stated, or that the rules
    *  can't settle, and what stands in their place (snap-needs.ts), or null. */
-  const allowanceFor = async (options: BuildOptions, names: readonly string[]) => {
+  const allowanceFor = async (options: BuildOptions, names: readonly string[], question: HouseholdQuestion | null) => {
     const { program } = options;
     const benefit = [program.primary_output, ...program.certified_outputs];
-    const found = await openNeeds(options, names, benefit, chat);
+    const open = await openNeeds(options, names, benefit, chat);
+    // A question about the person leaves every result open. It's put together with what else is missing.
+    const found = question ? { answer: open && benefit.some((name) => open.differ.has(name)) ? open.answer : question, differ: new Set([...names, ...benefit]) } : open;
     if (!found) return null;
     const { answer, differ } = found;
     // A figure behind a benefit that is the same either way is left out by itself.
@@ -586,9 +588,9 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           const [full, barred] = await Promise.all([computeProgram(options), refusalFor(options)]);
           if (barred) return withOthers(barred);
           const undetermined = await open;
-          if (undetermined) return undetermined;
+          if (undetermined?.kind === "snap_not_determined") return undetermined;
           const { provenance, stamps, ...shaped } = withoutWithheld(program, full);
-          const allowance = await allowanceFor(options, shaped.outputs.map(({ name }) => name));
+          const allowance = await allowanceFor(options, shaped.outputs.map(({ name }) => name), undetermined);
           const differs = ({ name }: { name: string }) => allowance?.differ.has(name) ?? false;
           if (allowance && "kind" in allowance.instead) return allowance.instead;
           const lines = await linesFor(withoutUnaskedNo(options, chat));
@@ -649,9 +651,10 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           const open = tableValue ? Promise.resolve(null) : undeterminedSnap(options, personal);
           open.catch(() => {}); // As in compute.
           const [full, barred] = await Promise.all([computeProgram(options), tableValue ? null : refusalFor(options)]);
-          const withheld = barred ?? (await open);
-          if (withheld) return withheld;
-          const allowance = tableValue ? null : await allowanceFor(options, [meta.name]);
+          if (barred) return barred;
+          const undetermined = await open;
+          if (undetermined?.kind === "snap_not_determined") return undetermined;
+          const allowance = tableValue ? null : await allowanceFor(options, [meta.name], undetermined);
           if (allowance?.differ.has(meta.name)) return allowance.instead;
           const lines = tableValue ? [] : await linesFor(withoutUnaskedNo(options, chat));
           const shaped = withoutWithheld(program, full);

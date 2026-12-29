@@ -11,7 +11,7 @@ import type { BuildOptions, Facts } from "./request-builder";
 import { HEATING, withFacts, withoutUnaskedNo } from "./snap-allowance";
 import { memberFacts, type ChatTurn, type HouseholdQuestion } from "./snap-household";
 import { isNumber, readResults, WEEKLY_PAY, type MemberRefusal } from "./snap-members";
-import { weeksPayOpen, withWeeksPay } from "./snap-undetermined";
+import { askFor, personNeeds, WEEKS_PAY, WEEKS_PAY_HINT, weeksPayOpen, withWeeksPay, wordsOf } from "./snap-undetermined";
 
 /** A stated fact that needs a second one. */
 export interface Need {
@@ -90,7 +90,6 @@ const rentIsEarned: Need = {
     "The hours are one person's average, never those of two people together.",
 };
 
-export const WEEKS_PAY = "How much does this person earn in a week, before taxes and payroll deductions? An average week is enough.";
 /** Somebody who gave up a job is out, unless exempt from the work rules (7 CFR
  *  273.7(j)(4)): with $217.50 a week, for example (7 CFR 273.7(b)(1)(vii)). A
  *  month's earnings can mean them. For two or more the app gives no amount as
@@ -101,7 +100,7 @@ const gaveUpWork: Need = {
   other: withWeeksPay,
   answer: "ask",
   says: WEEKS_PAY,
-  hint: "After the user's next message call again with it as `member_weekly_wages` for this person.",
+  hint: WEEKS_PAY_HINT,
 };
 
 const NEEDS: readonly Need[] = [...HEATING, ...[CA, CO, NY].map(weeklyPay), rentIsEarned, gaveUpWork];
@@ -115,37 +114,37 @@ export async function openNeeds(given: BuildOptions, names: readonly string[], m
   // In a chat that hasn't come to energy assistance yet, a "no" on it isn't the visitor's, so the app asks all the same.
   const options = withoutUnaskedNo(given, chat);
   const asked = (question: string) => !chat || chat.some((turn) => turn.role === "assistant" && turn.text.includes(question));
-  const open = NEEDS.filter((need) => need.programs.includes(program.slug) && need.open(memberFacts(options), asked));
+  const open = [...NEEDS.filter((need) => need.programs.includes(program.slug) && need.open(memberFacts(options), asked)), ...personNeeds(options)];
   const personal = (name: string) => program.outputs.find((output) => output.name === name)?.entity === program.member_entity;
   const results = [...new Set([...names, ...main])].filter((name) => program.outputs.some((output) => output.name === name) && (!personal(name) || memberFacts(options).length === 1));
   if (open.length === 0 || results.length === 0) return null;
-  // Each by itself, and all of them: two can cancel each other out.
-  const ways = open.length > 1 ? [...open.map((need) => [need]), open] : [open];
   // One run reads results of the household or of the person.
   const kinds = [results.filter((name) => !personal(name)), results.filter(personal)].filter((some) => some.length > 0);
   const readAll = async (one: BuildOptions) => {
     const found = await Promise.all(kinds.map((some) => readResults(one, some)));
     return found.every((some) => some !== null) ? Object.assign({}, ...found.map((some) => some!.values)) as Record<string, unknown> : null;
   };
-  const read = (calls: readonly BuildOptions[]) => Promise.all(calls.map(readAll));
-  const [[now], others, between] = await Promise.all([read([options]), read(ways.map((way) => way.reduce((one, need) => need.other(one), options))), Promise.all(open.map((need) => read(need.between ? [need.between(options)] : [])))]);
-  // Two calculations without an answer don't agree on one.
-  const differ = others.map((one, i) => results.filter((name) => [one, ...(between[i] ?? [])].some((some) => !now || !some || now[name] !== some[name])));
-  if (differ.every((one) => one.length === 0)) return null;
+  const runs = new Map<string, ReturnType<typeof readAll>>();
+  const run = (some: readonly Need[]) => {
+    const key = some.map((need) => open.indexOf(need)).join();
+    if (!runs.has(key)) runs.set(key, readAll(some.reduce((one, need) => need.other(one), options)));
+    return runs.get(key)!;
+  };
+  // What each one changes by itself, and beside all the others: one can matter only once another is known.
+  const differ = await Promise.all(open.map(async (need) => {
+    const [now, alone, all, without, between] = await Promise.all([...[[], [need], open, open.filter((one) => one !== need)].map(run), need.between ? readAll(need.between(options)) : run([])]);
+    // Two calculations without an answer don't agree on one.
+    return results.filter((name) => [[now, alone], [all, without], [now, between]].some(([one, two]) => !one || !two || one[name] !== two[name]));
+  }));
   const turning = (on: readonly string[]) => open.filter((_, i) => differ[i].some((name) => on.includes(name)));
-  const [first, ...more] = [turning(main), turning(results), open].find((found) => found.length > 0)!.sort((one, two) => two.answer.localeCompare(one.answer));
+  const [first, ...more] = (turning(main).length > 0 ? turning(main) : turning(results)).sort((one, two) => two.answer.localeCompare(one.answer));
+  if (!first) return null;
   const same = [first, ...more.filter(({ answer }) => answer === first.answer)];
-  const text = [...new Set(same.map(({ says }) => says))].join(" ");
   return {
     differ: new Set(differ.flat()),
     answer:
       first.answer === "ask"
-        ? {
-            error: text,
-            kind: same.length === 1 && first.kind ? first.kind : "fact_missing",
-            program: program.slug,
-            hint: `No amount is given yet. The app puts this question to the user as your reply. Don't answer it yourself: ask and wait. ${same.map(({ hint }) => hint).join(" ")}`,
-          }
-        : { error: text, kind: "member_cannot_get_snap", program: program.slug, hint: "Reply with the sentences in `error`, word for word. Give no amount, and don't call again without the fact or with another one in its place." },
+        ? askFor(program.slug, same)
+        : { error: wordsOf(same), kind: "member_cannot_get_snap", program: program.slug, hint: "Reply with the sentences in `error`, word for word. Give no amount, and don't call again without the fact or with another one in its place." },
   };
 }
