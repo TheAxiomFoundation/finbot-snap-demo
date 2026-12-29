@@ -16,7 +16,7 @@
  */
 import type { CatalogOutput, CatalogProgram } from "./catalog";
 import { EngineError, readOutput, runCompiled, type ExecutionRequest } from "./engine";
-import { buildRequest, isMemberCountSlot, queryKey, type BuildOptions, type Facts, type MemberSpec } from "./request-builder";
+import { buildRequest, isMemberCountSlot, keepsDefault, queryKey, type BuildOptions, type Facts, type MemberSpec } from "./request-builder";
 import { statedInstead } from "./snap-added-facts";
 import { memberFacts, statedAge } from "./snap-household";
 import { hasUnlistedFact, isOtherResult, keepsZero, liftedBy, meets, readName, statedFacts, states, stoppedBy, zeroCauses, type Says } from "./snap-member-facts";
@@ -131,15 +131,20 @@ function settledBy(own: Facts): Facts {
   const hours = all ?? Math.max(...each.map((some) => some ?? 0));
   const unsaid = (name: string) => String(own[name] ?? "").trim() === "";
   return {
-    ...(own.member_is_us_citizen !== true && unsaid(UNDER_18) && (ageOf(own) ?? 18) < 18 && { [UNDER_18]: true }),
+    ...(own.member_is_us_citizen === false && unsaid(UNDER_18) && (ageOf(own) ?? 18) < 18 && { [UNDER_18]: true }),
     ...(monthsUsed(own) >= 3 && hours >= 20 && ABAWD_HOURS.every(unsaid) && { [ABAWD_HOURS[0]]: hours }),
   };
 }
 
-/** A call with what each person's facts settle, and with a student's. */
-export function withSettledFacts(options: BuildOptions): BuildOptions {
-  const { program, facts, members } = options;
-  const known = new Set((program.inputs[program.member_entity ?? ""] ?? []).map(({ name }) => name));
+/** A call with what each person's facts settle, and with a student's, and
+ *  without an input that keeps its default. */
+export function withSettledFacts(given: BuildOptions): BuildOptions {
+  const { program } = given;
+  const sent = (own?: Facts) => own && Object.fromEntries(Object.entries(own).filter(([name]) => !keepsDefault(program, name)));
+  const options = { ...given, facts: sent(given.facts), members: given.members?.map((member) => ({ ...member, facts: sent(member.facts) })) };
+  const { facts, members } = options;
+  // An input that no result reads settles nothing.
+  const known = new Set((program.inputs[program.member_entity ?? ""] ?? []).filter(({ aux }) => !aux).map(({ name }) => name));
   const added = memberFacts({ facts, members }).map((own) => (program.program_id === "snap" ? Object.fromEntries(Object.entries(settledBy(own)).filter(([name]) => known.has(name))) : {}));
   if (added.every((one) => Object.keys(one).length === 0)) return withStudentFacts(options);
   return withStudentFacts(members?.length ? { ...options, members: members.map((member, i) => ({ ...member, facts: { ...member.facts, ...added[i] } })) } : { ...options, facts: { ...facts, ...added[0] } });
@@ -175,13 +180,15 @@ const agesDiffer = (own: Facts) => inCollege(own) && isNumber(own[AGE]) && isNum
  *  each person in the same place. The app itself adds or leaves out the student
  *  rule's own age, but not one that differs from the usual one. The name that
  *  the calculation reads says the same, and so does the list for a number of
- *  people that isn't stated. */
+ *  people that isn't stated. What the earlier one's other facts settled by
+ *  themselves (settledBy) doesn't have to be said. */
 export function saysAll(options: BuildOptions, earlier: BuildOptions): boolean {
   const [now, before] = [memberFacts(options), memberFacts(earlier)];
   return now.length >= before.length && before.every((own, i) =>
     Object.keys(own).every((name) => {
       if (name === STUDENT_AGE && !agesDiffer(own)) return ageOf(now[i]) === ageOf(own);
       if (String(own[name] ?? "").trim() === "") return true;
+      if (settledBy({ ...own, [name]: "" })[name] === own[name] && String(now[i][name] ?? "").trim() === "") return true;
       if (isMemberCountSlot({ name, dtype: "integer" })) return householdSize(options) === householdSize(earlier) && Number(own[name]) === Number(now[i][name] ?? householdSize(options));
       return [name, readName(options.program, name, householdSize(earlier))].some((one) => states({ facts: now[i] }, one, null, [own[name]]));
     }));
@@ -251,7 +258,7 @@ function stoppedByFacts({ program, facts, members }: BuildOptions, alone: boolea
   const everyone = memberFacts({ facts, members });
   const says = everyone.flatMap((own) => stoppedBy(program, own, alone).map((one) => one.says));
   // A fact that no rule reads has a sentence of its own. Somebody who may be out for another reason goes before it.
-  if (says.length === 0) return statedInstead(program.slug, everyone).map(({ instead }) => instead).join(" ") || null;
+  if (says.length === 0) return statedInstead(program.slug, [facts ?? {}, ...everyone]).map(({ instead }) => instead).join(" ") || null;
   return SENTENCES[says.includes("cannot_tell") ? "cannot_tell" : says[0]];
 }
 
@@ -380,7 +387,7 @@ export async function memberRefusal(options: BuildOptions): Promise<MemberRefusa
   if (onSnap && !(stopped && size !== null && size > 1) && (everyone.some(agesDiffer) || statedFacts({ facts, members }).some((stated) => hasUnlistedFact(program, stated, size, outputsOverride?.length === 1 ? outputsOverride[0] : undefined)))) return open;
   if (size === 1) {
     // The refusal doesn't hang on this run: only a $0 that the rules give goes before it.
-    const canRaise = statedInstead(program.slug, everyone).some(({ can_raise }) => can_raise);
+    const canRaise = statedInstead(program.slug, [facts ?? {}, ...everyone]).some(({ can_raise }) => can_raise);
     if (stopped && (canRaise || (await fullMonth(options).catch(() => null))?.benefit !== 0)) {
       return {
         error: stopped,

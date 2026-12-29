@@ -14,8 +14,8 @@ const WIN = "substantial_lottery_or_gambling_winnings_received";
 const ENDED = "calworks_ended_within_last_five_months";
 const CUT = "calworks_reduced_as_penalty";
 const INSTEAD: Record<string, string> = {
-  [STRIKE]: "With somebody on strike, SNAP depends on the household's income from before the strike, which this calculation doesn't have. The local SNAP office can work it out.",
-  [WIN]: "After a large cash lottery or gambling win, a household can't get SNAP until it meets the income and resource limits again. The local SNAP office can say whether it does.",
+  [STRIKE]: "With somebody on strike, SNAP can depend on the household's income from before the strike, which this calculation doesn't have. The local SNAP office can work it out.",
+  [WIN]: "After a large cash lottery or gambling win while getting SNAP, a household can't get SNAP until it meets the income and resource limits again. The local SNAP office can say whether it does.",
   [ENDED]: "After CalWORKs ends, the county may continue the last CalFresh amount for up to five months, adjusted for the cash aid that ended. This calculation doesn't include that. The county can say which amount applies.",
   [CUT]: "CalFresh doesn't go up when CalWORKs is cut as a penalty. This calculation doesn't have the cash aid from before the cut. The county can say which amount applies.",
 };
@@ -43,6 +43,11 @@ describe("facts that the app takes and no rule reads", () => {
       expect(strike.inputs[program.primary_entity].slots).toContain(`${STRIKE}:bool`);
       expect(Object.keys(strike.input_hints)).toEqual([STRIKE]);
     }
+    // Whom the law doesn't count, the assistant leaves out: 7 CFR 273.1(e), 273.11(r) and 273.11(j).
+    const means = Object.fromEntries(addedFacts(CA).map((one) => [one.name, one.means]));
+    for (const words of ["a lockout", "can't work because of one", "60 or over", "unfit for work", "a child under 6", "at least half time", "unemployment benefits", "Having a job isn't such a reason"]) expect(means[STRIKE]).toContain(words);
+    for (const words of ["while the household was getting SNAP", "hasn't been approved again since", "wasn't getting SNAP when it won"]) expect(means[WIN]).toContain(words);
+    for (const words of ["still open", "already getting CalFresh when the penalty began"]) expect(means[CUT]).toContain(words);
     expect(addedFacts(CO)).toEqual([]);
     expect(addedFacts("constructor")).toEqual([]);
   });
@@ -83,7 +88,7 @@ describe.skipIf(!engineAvailable())("a strike, a large win, and CalWORKs that en
   const EARNED = "snap_gross_monthly_earned_income";
 
   it.each(STOPS)("%s: a yes to %s stands in place of the amount, said of the household or of somebody in it", async (program, fact) => {
-    const households: Array<[Facts, ...Facts[]]> = [[{ [fact]: true }, adult], [{ [fact]: true }, adult, adult], [{}, adult, { ...adult, [fact]: true }]];
+    const households: Array<[Facts, ...Facts[]]> = [[{ [fact]: true }, adult], [{ [fact]: true }, adult, adult], [{}, adult, { ...adult, [fact]: true }], [{ [fact]: true }, { ...adult, [fact]: false }]];
     for (const [facts, ...people] of households) {
       expect(await compute(program, facts, ...people)).toMatchObject(refused(INSTEAD[fact]));
       for (const output of ["snap_benefit", "snap_eligible", "snap_net_income"]) expect(await lookup(output, program, facts, ...people), output).toMatchObject(refused(INSTEAD[fact]));

@@ -28,11 +28,8 @@ const CA_HEATING = "household_has_heating_and_cooling_costs_separate_from_rent_o
 const NY_HEATING = "household_incurred_or_anticipated_heating_or_cooling_costs_separate_from_rent_or_mortgage";
 const NY_EXCESS = "household_in_central_meter_housing_charged_only_for_excess_heating_or_cooling";
 
-const AID_WORDS = [
-  /\bliheap\b/i, /\bHEAP\b/,
-  /\b(energy|utility|heating|fuel) (assistance|aid|help|subsidy|payments?|programs?)\b/i,
-  /\b(assistance|aid|help(s|ed)?) (with|for|on|paying|to pay)( for)?( (my|our|the|his|her|their))? (energy|utility|utilities|heat|heating|fuel|gas|electric\w*)\b/i,
-];
+/** The names of such a program. Help from the family is none, and neither is a payment that the visitor makes. */
+const AID_WORDS = [/\bliheap\b/i, /\bHEAP\b/, /\b(energy|utility|heating|fuel) (assistance|aid|subsidy)\b/i];
 /** Whether the app has asked for the energy assistance, or the visitor has spoken of one. */
 const spokenOfAid = (chat: readonly ChatTurn[]) =>
   chat.some(({ role, text }) => (role === "assistant" ? text.includes(ENERGY_AID_QUESTION) : AID_WORDS.some((words) => words.test(text))));
@@ -77,6 +74,9 @@ function withoutNoToAid(options: BuildOptions): BuildOptions {
   return { ...options, facts: own(options.facts), members: options.members?.map((member) => ({ ...member, facts: own(member.facts) })) };
 }
 
+/** A call without a "no" that isn't the visitor's: in a chat that hasn't come to energy assistance yet. */
+export const withoutUnaskedNo = (options: BuildOptions, chat?: readonly ChatTurn[]) => (chat && !spokenOfAid(chat) ? withoutNoToAid(options) : options);
+
 /** The same household with the allowance. */
 function withAllowance(options: BuildOptions, counted: Facts): BuildOptions {
   const { program, facts, members } = options;
@@ -91,7 +91,7 @@ function withAllowance(options: BuildOptions, counted: Facts): BuildOptions {
  *  isn't the visitor's, so the app asks all the same. */
 export async function openAllowance(given: BuildOptions, names: readonly string[], chat?: readonly ChatTurn[]): Promise<{ answer: HouseholdQuestion | MemberRefusal; differ: ReadonlySet<string> } | null> {
   const { program } = given;
-  const options = chat && !spokenOfAid(chat) ? withoutNoToAid(given) : given;
+  const options = withoutUnaskedNo(given, chat);
   const allowance = Object.hasOwn(ALLOWANCES, program.slug) ? ALLOWANCES[program.slug] : undefined;
   const open = allowance?.open(memberFacts(options));
   if (!allowance || !open) return null;

@@ -86,8 +86,8 @@ export function ageContradiction(program: CatalogProgram, household: Household):
       kind: "age_contradicts_answer",
       program: program.slug,
       hint:
-        `Nothing was calculated. ${ELDERLY_SLOT} is true for the benefits that the question names, with Medicaid because of a disability, and also for interim aid before SSI or a State's general assistance that uses SSI's disability test. It's false for somebody who gets only a lower VA rating, a State's short-term disability insurance, workers' compensation or an employer's insurance. ` +
-        "If the user has already said in the chat which one it is, call again at once with true or false; if the user has said that they don't know, with false. Otherwise the app puts the question to the user: don't answer it yourself, and wait.",
+        `Nothing was calculated. ${ELDERLY_SLOT} is true for the benefits that the question names, with Medicaid because of a disability, and also for interim aid before SSI or a State's general assistance that uses SSI's disability test, and for a veteran's surviving spouse or child with a permanent disability who gets VA benefits because of the death. A railroad annuity counts only if Social Security would count the disability too, for example with Medicare. It's false for somebody who gets only a lower VA rating, a State's short-term disability insurance, workers' compensation or an employer's insurance. ` +
+        `If the user has already said in the chat which one it is, call again at once with true or false; if the user has said that they don't know, with false, and keep ${DISABILITY_BENEFITS} true. Otherwise the app puts the question to the user: don't answer it yourself, and wait.`,
     };
   }
   if (over60.length === 0) return null;

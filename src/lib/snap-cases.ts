@@ -92,6 +92,10 @@ export const medicalCounts = (sent: (slot: string) => unknown[]): boolean => {
 const belowMaximum = ({ benefit, maximum }: Household) => benefit < maximum;
 const isPaid = ({ benefit }: Household) => benefit > 0;
 const HOMELESS = "all_household_members_experiencing_homelessness";
+/** A homeless household with shelter costs, under the State's own fact or as an amount. The rules may count neither
+ *  those nor the fixed deduction, which isn't for a household with free shelter all month. */
+const homelessWithCosts = (one: Household, stated: string) =>
+  one.yes(HOMELESS) && (one.yes(stated) || (one.number("household_shelter_costs_incurred") > 0 && !one.yes("homeless_household_free_shelter_all_month"))) && belowMaximum(one);
 const SUPPORT = ["average_monthly_child_support_paid", "estimated_monthly_child_support_paid"];
 /** Medical costs over $35 a month that the calculation doesn't count (7 U.S.C. 2014(e)(5)(A); 7 CFR 273.9(d)(3)). */
 const uncounted = (one: Household) => !one.medical_counted && one.medical > 35 && belowMaximum(one);
@@ -125,13 +129,13 @@ const LINES: Record<string, readonly Line[]> = {
     {
       // 7 CFR 273.1(e), 273.11(j) and (r); MPP 63-402.82, 63-503.71 and 63-504.13.
       when: () => true,
-      given: "nobody is on strike, nobody had a large cash lottery or gambling win, and CalWORKs wasn't cut or ended",
+      given: "no strike, no large cash lottery or gambling win, and no end or cut of CalWORKs that counts for CalFresh",
     },
   ],
   "us-co-snap": [
     {
       // The fixed deduction or the actual costs: 7 CFR 273.9(d)(6)(i); 10 CCR 2506-1, 4.407.3(C).
-      when: (one) => one.yes(HOMELESS) && one.yes("verified_higher_homeless_shelter_costs") && belowMaximum(one),
+      when: (one) => homelessWithCosts(one, "verified_higher_homeless_shelter_costs"),
       about: [HOMELESS],
       under: "Ask your county to compare the fixed deduction for homeless households with your actual shelter costs. This calculation may leave out both.",
     },
@@ -168,14 +172,14 @@ const LINES: Record<string, readonly Line[]> = {
   "us-ny-snap": [
     {
       // The fixed deduction or the actual costs: 7 CFR 273.9(d)(6)(i).
-      when: (one) => one.yes(HOMELESS) && one.yes("homeless_household_has_shelter_costs") && belowMaximum(one),
-      under: "Ask your local SNAP office whether the fixed deduction for homeless households or your actual shelter costs would give you more SNAP. This calculation doesn't include the fixed deduction.",
+      when: (one) => homelessWithCosts(one, "homeless_household_has_shelter_costs"),
+      under: "Ask your local SNAP office to compare the fixed deduction for homeless households with your actual shelter costs. This calculation may leave out both.",
     },
     { when: uncounted, under: medicalCosts("local SNAP office") },
     {
       // 7 CFR 273.1(e) and 273.11(r); 18 NYCRR 387.16(j).
       when: () => true,
-      given: "nobody is on strike, nobody had a large cash lottery or gambling win",
+      given: "no strike and no large cash lottery or gambling win that counts for SNAP",
     },
   ],
 };

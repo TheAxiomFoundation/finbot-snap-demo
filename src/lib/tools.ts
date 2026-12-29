@@ -40,7 +40,7 @@ import {
   type Stamps,
 } from "./request-builder";
 import { FIRST_MONTH, resultOf, takenAsGiven, type Given } from "./snap-given";
-import { openAllowance } from "./snap-allowance";
+import { openAllowance, withoutUnaskedNo } from "./snap-allowance";
 import { linesFor, sentencesUnder, withLines, type Line } from "./snap-cases";
 import { ageContradiction, careContradiction, questionBefore, SNAP_TABLE_VALUES, type ChatTurn, type HouseholdQuestion } from "./snap-household";
 import { isNamed, isOtherResult, misnamedFacts, states, underReadNames, type Misnamed } from "./snap-member-facts";
@@ -590,7 +590,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           const allowance = await allowanceFor(options, shaped.outputs.map(({ name }) => name));
           const differs = ({ name }: { name: string }) => allowance?.differ.has(name) ?? false;
           if (allowance && "kind" in allowance.instead) return allowance.instead;
-          const lines = await linesFor(options);
+          const lines = await linesFor(withoutUnaskedNo(options, chat));
           const above = (one: { name: string; value: unknown }) => besideNothing(options, one.name, one.value);
           const rest = { ...shaped, outputs: shaped.outputs.filter((one) => !above(one) && !differs(one)) };
           for (const { name } of shaped.outputs.filter(differs)) extraErrors.push({ name, ...allowance!.instead });
@@ -652,7 +652,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           if (withheld) return withheld;
           const allowance = tableValue ? null : await allowanceFor(options, [meta.name]);
           if (allowance?.differ.has(meta.name)) return allowance.instead;
-          const lines = tableValue ? [] : await linesFor(options);
+          const lines = tableValue ? [] : await linesFor(withoutUnaskedNo(options, chat));
           const shaped = withoutWithheld(program, full);
           const income = questionInstead(program.slug, shaped);
           if (income) return income;

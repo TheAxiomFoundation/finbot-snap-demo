@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { answers, engineAvailable, numericOutput, SNAP_TEST_PERIOD } from "../../scripts/snap-scenarios";
 import { getProgram } from "./catalog";
+import { describeProgramPayload } from "./describe";
 import { computeProgram, type Facts, type ShapedResult } from "./request-builder";
 import { CITY_QUESTION, SNAP_QUESTION, STATE_QUESTION } from "./snap-household";
 import { hasUnlistedFact, MEMBER_FACTS, statedFacts, stoppedBy, unusedInputs } from "./snap-member-facts";
@@ -650,6 +651,21 @@ describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real en
       expect(await shared.compute.execute!(both, context)).toMatchObject(refusal(slug, "cannot_tell"));
       expect(benefitOf(await createTools(undefined, turns).compute.execute!(both, context))).toBe(546);
     }
+    // What the app settled in a refused call by itself doesn't have to be said, but what it settled that from does.
+    const [CHILD, WORKER]: Facts[] = [{ member_age: 10, member_is_us_citizen: false, member_is_lawful_permanent_resident: true }, { ...first, member_age: 40, snap_abawd_countable_months_in_three_year_period: 4, member_weekly_work_hours: 25 }];
+    const family = (parent: Facts, child: Facts) => ({ ...two({}), members: [{ facts: { ...person, ...parent } }, { facts: child }] });
+    for (const [before, after, right] of [
+      [family(first, CHILD), family({ ...first, ...YES }, { ...CHILD, member_is_under_age_eighteen: "" }), 546], [family(first, CHILD), family({ ...first, ...YES }, { ...CHILD, member_age: 19 }), null],
+      [family(first, CHILD), family({ ...first, ...YES }, { ...CHILD, member_is_under_age_eighteen: false }), null],
+      [alone(WORKER), alone({ ...WORKER, ...YES, member_abawd_monthly_work_hours: 100 }), 298], [alone(WORKER), alone({ ...WORKER, ...YES, member_weekly_work_hours: "", member_abawd_monthly_work_hours: 100 }), null],
+      [alone(WORKER), alone({ ...WORKER, ...YES, member_abawd_weekly_work_hours: 10 }), null],
+    ] as Array<[ReturnType<typeof two>, ReturnType<typeof two>, number | null]>) {
+      const settled = createTools(undefined, turns);
+      expect(await settled.compute.execute!(before, context), JSON.stringify(before.members)).toMatchObject(refusal(slug, "cannot_tell"));
+      const now = await settled.compute.execute!(after, context);
+      if (right === null) expect(now, JSON.stringify(after.members)).toMatchObject(refusal(slug, "cannot_tell"));
+      else expect(benefitOf(now), JSON.stringify(after.members)).toBe(right);
+    }
     // Where one member can't get SNAP, an exemption added in the same answer changes nothing. With the visitor's next message it does.
     const [young, exempt] = [{ ...student, member_age: 20 }, { ...student, member_age: 20, student_paid_employment_hours_per_week: 20 }];
     const answer = createTools(undefined, turns);
@@ -681,6 +697,23 @@ describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real en
     // Not from 18 on, nor against what is stated, nor below 20 hours.
     for (const own of [{ ...CHILD, member_age: 18 }, { ...CHILD, member_age: 10, member_is_under_age_eighteen: false }, { ...ADULT, ...MONTHS, member_weekly_work_hours: 19 }, { ...ADULT, ...MONTHS, member_weekly_work_hours: 25, member_abawd_weekly_work_hours: 10 }] as Facts[]) {
       expect(await tools.compute.execute!(beside(own), context), JSON.stringify(own)).toMatchObject({ kind: "member_cannot_get_snap", program: slug });
+    }
+  });
+
+  it.each(slugs)("%s: a State's minimum wage changes nothing, and the assistant doesn't see the inputs for one", async (slug) => {
+    const WAGES = ["federal_minimum_wage", "federal_or_state_minimum_wage"];
+    const shown = [undefined, "minimum_wage"].flatMap((search) => Object.values(describeProgramPayload(getProgram(slug)!, search).inputs).flatMap(({ slots }) => slots));
+    for (const name of WAGES) expect(shown.filter((slot) => slot.split(/[:=]/)[0] === name)).toEqual([]);
+    // $300 a week is over 30 times the federal wage, and under 30 times $16.50.
+    const worker: Facts = { member_age: 40, member_is_us_citizen: true, snap_abawd_countable_months_in_three_year_period: 4, member_weekly_wages: 300 };
+    const call = (facts: Facts, own: Facts) => ({ program: slug, period: SNAP_TEST_PERIOD, facts: { ...answers(slug).facts, household_size: 1, [EARNED[slug]]: 1300, ...facts }, members: [{ facts: { ...worker, ...own } }] });
+    const plain = await tools.compute.execute!(call({}, {}), context);
+    expect(benefitOf(plain)).toBeGreaterThan(0);
+    for (const [facts, own] of WAGES.flatMap((name) => [16.5, "16.50"].flatMap((wage) => [[{ [name]: wage }, {}], [{}, { [name]: wage }]])) as Array<[Facts, Facts]>) {
+      const { _ms: _now, ...now } = (await tools.compute.execute!(call(facts, own), context)) as Record<string, unknown>;
+      const { _ms: _then, ...then } = plain as Record<string, unknown>;
+      expect(now, JSON.stringify([facts, own])).toEqual(then);
+      expect(((await tools.lookup_value.execute!({ ...call(facts, own), output: "snap_benefit" }, context)) as { value?: unknown }).value).toBe(benefitOf(plain));
     }
   });
 

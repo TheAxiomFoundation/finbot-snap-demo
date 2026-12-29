@@ -142,6 +142,12 @@ export const ASSISTANT_UNSETTABLE_INPUTS: Record<string, Record<string, { state:
   },
 };
 
+/** Whether an input keeps its default whatever a call says, so that the assistant doesn't see it: for these rules on
+ *  work and students only the federal minimum wage counts, not a State's own (7 U.S.C. 2015(o)(3)(D); 7 CFR
+ *  273.5(b)(5) and 273.7(b)(1)(vii)). */
+export const keepsDefault = ({ slug }: Pick<CatalogProgram, "slug">, name: string): boolean =>
+  ["us-ca-snap", "us-co-snap", "us-ny-snap"].includes(slug) && ["federal_minimum_wage", "federal_or_state_minimum_wage"].includes(name);
+
 export class NotSettableInputError extends Error {
   readonly kind = "not_settable_input";
   constructor(readonly slot: string, readonly path: string, state: string, reason?: string) {

@@ -121,11 +121,22 @@ describe.skipIf(!engineAvailable())("results that turn on a heating allowance, o
   it("in a chat a no counts once the app has asked, or the visitor has spoken of such help", async () => {
     const no = call(CA, { ...RENT, [ENERGY_AID]: false }, old);
     const words = (text: string): ChatTurn[] => [{ role: "user", text: `I'm older than 60 and have no savings. ${text}` }];
-    for (const chat of [ASKED, words("I never got LIHEAP."), words("No energy assistance."), words("Nobody helps with my heating bills."), words("I get no help with utilities."), words("My son helped to pay for the gas.")]) {
+    for (const chat of [ASKED, words("I never got LIHEAP."), words("No energy assistance."), words("I don't get HEAP."), words("I get no utility assistance.")]) {
       expect(benefit(await compute(no, createTools(undefined, chat))), chat.at(-1)!.text).toBe(92);
     }
-    for (const chat of [SAID, words("Heat is in the rent."), words("I need help with my food bills."), words("Can you help? I pay for utilities."), words("I've got a heap of bills."), words("I pay $800 rent and get $1,200."), [...words("OK?"), { role: "assistant" as const, text: "Heating assistance may help." }]]) {
+    for (const chat of [SAID, words("Heat is in the rent."), words("My son helped to pay for the gas."), words("Nobody helps with my heating bills."), words("My utility payments are in the rent."), words("I need help with my food bills."), words("Can you help? I pay for utilities."), words("I've got a heap of bills."), words("I pay $800 rent and get $1,200."), [...words("OK?"), { role: "assistant" as const, text: "Heating assistance may help." }]]) {
       expect((await compute(no, createTools(undefined, chat))).kind, chat.at(-1)!.text).toBe(ASK);
+    }
+  }, 60_000);
+
+  it("in a chat the line under an amount names a no only if it's the visitor's", async () => {
+    const no = call(CA, { [ENERGY_AID]: false, snap_total_monthly_unearned_income: 3300 }, old, old);
+    for (const [chat, named] of [[SAID, false], [ASKED, true], [undefined, true]] as const) {
+      for (const result of [await compute(no, createTools(undefined, chat)), await lookup("snap_benefit", no, createTools(undefined, chat))]) {
+        // The least that two people get, with and without the allowance.
+        expect(result.value ?? benefit(result)).toBe(24);
+        expect(result.taken_as_given!.not_asked!.includes("no energy assistance")).toBe(named);
+      }
     }
   }, 60_000);
 

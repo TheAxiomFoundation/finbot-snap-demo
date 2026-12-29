@@ -128,7 +128,7 @@ describe("an age of 60 or over without \"60 or over or disabled\"", () => {
         "Do they get Social Security disability, SSI, Medicaid because of a disability, a railroad disability annuity, a government pension for a permanent disability, or a VA benefit that is rated or paid as total (100%) or is for aid and attendance or being housebound?";
       const BENEFITS = { member_age: 35, member_receives_blindness_or_disability_benefits: true };
       for (const result of await both(undefined, slug, { facts: { household_size: 1, ...BENEFITS } })) {
-        expect(result).toMatchObject({ kind: "age_contradicts_answer", error: BENEFITS_QUESTION, hint: expect.stringMatching(/also for interim aid before SSI or .* false for somebody who gets only a lower VA rating, .* or an employer's insurance.* already said in the chat which one it is, call again at once with true or false; if the user has said that they don't know, with false\./) });
+        expect(result).toMatchObject({ kind: "age_contradicts_answer", error: BENEFITS_QUESTION, hint: expect.stringMatching(/also for interim aid before SSI or .* surviving spouse or child .* A railroad annuity counts only if .* false for somebody who gets only a lower VA rating, .* or an employer's insurance.* already said in the chat which one it is, call again at once with true or false; if the user has said that they don't know, with false, and keep member_receives_blindness_or_disability_benefits true\./) });
       }
       // Each person who gets them is named, and an age of 60 or over comes first.
       const [two] = await both(undefined, slug, { facts: { household_size: 2 }, members: [{ facts: BENEFITS }, { facts: BENEFITS }] });

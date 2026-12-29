@@ -6,7 +6,7 @@ import { getCatalog, getProgram } from "./catalog";
 import { EngineError, runCompiled } from "./engine";
 import type { Facts } from "./request-builder";
 import { MEMBER_FACTS } from "./snap-member-facts";
-import { householdSize, isAllotment, leftOpen, MEMBER_CANNOT_GET_SNAP, memberRefusal, memberRules, readStrictly } from "./snap-members";
+import { householdSize, isAllotment, leftOpen, MEMBER_CANNOT_GET_SNAP, memberRefusal, memberRules, readStrictly, withSettledFacts } from "./snap-members";
 import { createTools } from "./tools";
 
 vi.mock("./engine", async (importOriginal) => ({
@@ -237,6 +237,18 @@ describe("how a member's facts are read for the check", () => {
     expect(readStrictly({ member_age: 8 })).toEqual({ student_age: 8 });
     expect(readStrictly({ person_age: 40 })).toEqual({ member_age: 40, student_age: 40 });
     expect(readStrictly({ member_is_under_age_eighteen: true })).toEqual({ member_age: 0, student_age: 0 });
+  });
+
+  it("an age under 18 settles the wait only for somebody who is said to be no citizen, and where the rules read it", () => {
+    const [CHILD, HOURS] = [{ member_age: 10, member_is_us_citizen: false }, { member_age: 40, member_weekly_work_hours: 25, [MONTHS]: 4 }];
+    const settled = (slug: string, own: Facts) => withSettledFacts({ program: getProgram(slug)!, period: "2026-01", facts: { household_size: 2 }, members: [{ facts: own }, { facts: {} }] }).members![0].facts;
+    for (const slug of slugs) {
+      expect(settled(slug, CHILD)).toEqual({ ...CHILD, member_is_under_age_eighteen: true });
+      for (const own of [{ member_age: 10 }, { member_age: 10, member_is_us_citizen: true }] as Facts[]) expect(settled(slug, own)).toEqual(own);
+      expect(settled(slug, HOURS)).toEqual({ ...HOURS, member_abawd_weekly_work_hours: 25 });
+    }
+    // Arizona's rules here have both inputs, and no result reads them.
+    for (const own of [CHILD, HOURS] as Facts[]) expect(settled("us-az-snap", own)).toEqual(own);
   });
 
   it("in college counts as at least half time unless said otherwise", () => {

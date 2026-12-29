@@ -89,8 +89,8 @@ const LINES: Record<string, string> = {
   medical: "If someone is 60 or older or has a disability, ask your county about medical costs you pay yourself. Verified costs over $35 a month may increase your CalFresh.",
 };
 const NOT_ASKED: Record<string, string> = {
-  [CA]: "nobody is on strike, nobody had a large cash lottery or gambling win, and CalWORKs wasn't cut or ended",
-  [NY]: "nobody is on strike, nobody had a large cash lottery or gambling win",
+  [CA]: "no strike, no large cash lottery or gambling win, and no end or cut of CalWORKs that counts for CalFresh",
+  [NY]: "no strike and no large cash lottery or gambling win that counts for SNAP",
 };
 /** What is taken as given after a no to energy assistance, in the cases that turn on it. */
 const NO_AID = `no energy assistance of more than $20 this month or in the 12 months before, ${NOT_ASKED[CA]}`;
@@ -156,7 +156,7 @@ describe.skipIf(!engineAvailable())("what goes with a benefit in California and 
 
   const CLOSING = "Rent for a home that your household has left for good isn't a shelter cost. A strike may also affect your SNAP.";
   const SAYS: Record<string, string> = {
-    deduction: "Ask your local SNAP office whether the fixed deduction for homeless households or your actual shelter costs would give you more SNAP. This calculation doesn't include the fixed deduction.",
+    deduction: "Ask your local SNAP office to compare the fixed deduction for homeless households with your actual shelter costs. This calculation may leave out both.",
     compare: "Ask your county to compare the fixed deduction for homeless households with your actual shelter costs. This calculation may leave out both.",
     care: "If you owe an outside provider for dependent care billed or due this month, ask your county to count it even before you pay.",
     support: "If your child support order has changed, ask your county which amount counts from now on.",
@@ -167,13 +167,16 @@ describe.skipIf(!engineAvailable())("what goes with a benefit in California and 
   };
   const WAGES = { [NY]: { snap_gross_monthly_earned_income: 900 }, [CO]: { snap_countable_earned_income: 1000 } };
   const HOMELESS = { all_household_members_experiencing_homelessness: true, household_shelter_costs_incurred: 300 };
+  const FREE = { homeless_household_free_shelter_all_month: true };
   const HEATER = { household_incurred_or_anticipated_heating_or_cooling_costs_separate_from_rent_or_mortgage: true, household_pays_electricity_utility_cost: true };
   const CARE = { dependent_care_expense_necessary_for_work_or_training: true };
   const SUPPORT = { average_monthly_child_support_paid: 200, estimated_monthly_child_support_paid: 350 };
   it.each([
-    [NY, WAGES[NY], { ...HOMELESS, homeless_household_has_shelter_costs: true }, ["deduction"]], [NY, WAGES[NY], HOMELESS, []], [NY, WAGES[NY], { homeless_household_has_shelter_costs: true }, []],
+    [NY, WAGES[NY], { ...HOMELESS, homeless_household_has_shelter_costs: true }, ["deduction"]], [NY, WAGES[NY], HOMELESS, ["deduction"]], [NY, WAGES[NY], { ...HOMELESS, ...FREE }, []], [NY, WAGES[NY], { household_shelter_costs_incurred: 300 }, []],
+    [NY, WAGES[NY], { all_household_members_experiencing_homelessness: true }, []], [NY, WAGES[NY], { homeless_household_has_shelter_costs: true }, []],
     [NY, {}, { ...HOMELESS, homeless_household_has_shelter_costs: true }, []],
-    [CO, WAGES[CO], { ...HOMELESS, verified_higher_homeless_shelter_costs: true }, ["compare"]], [CO, WAGES[CO], { verified_higher_homeless_shelter_costs: true }, []], [CO, WAGES[CO], HOMELESS, []],
+    [CO, WAGES[CO], { ...HOMELESS, verified_higher_homeless_shelter_costs: true }, ["compare"]], [CO, WAGES[CO], { verified_higher_homeless_shelter_costs: true }, []], [CO, WAGES[CO], HOMELESS, ["compare"]],
+    [CO, WAGES[CO], { all_household_members_experiencing_homelessness: true }, []], [CO, WAGES[CO], { household_shelter_costs_incurred: 300 }, []],
     [CO, {}, { ...HOMELESS, verified_higher_homeless_shelter_costs: true }, []],
     [CO, WAGES[CO], CARE, ["care"]], [CO, WAGES[CO], { ...CARE, dependent_care_expenses_paid: 50 }, []], [CO, WAGES[CO], { dependent_care_expenses_paid: 0 }, []], [CO, {}, CARE, []],
     [CO, WAGES[CO], SUPPORT, ["support"]], [CO, {}, SUPPORT, ["support"]], [CO, WAGES[CO], { ...SUPPORT, estimated_monthly_child_support_paid: 0 }, ["support"]],
