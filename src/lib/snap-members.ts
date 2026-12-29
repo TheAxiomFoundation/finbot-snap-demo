@@ -208,8 +208,7 @@ export function saysAll(options: BuildOptions, earlier: BuildOptions): boolean {
  *  An unstated age is 0, which exempts from the student and work rules; "in
  *  college" without "at least half time" passes the student rule; and the work
  *  rule refuses only more than three months, so somebody whose three months
- *  are used up passes it. Without a stated pay any business of a student's own
- *  exempts them. */
+ *  are used up passes it. */
 export function readStrictly(facts: Facts): Facts {
   const added: Facts = {};
   const age = statedAge(facts) ?? (facts.member_is_under_age_eighteen === true ? 0 : 18);
@@ -220,7 +219,6 @@ export function readStrictly(facts: Facts): Facts {
     if (facts[COLLEGE] === undefined && facts[TRADE_SCHOOL] !== true) added[COLLEGE] = true;
     if (facts[HALF_TIME] === undefined) added[HALF_TIME] = true;
   }
-  if (ownPayOpen(facts)) added[WORK_HOURS[2]] = 0;
   const months = monthsUsed(facts);
   if (months >= 3) added[MONTHS_USED] = Math.max(months, 4);
   return added;
@@ -237,11 +235,17 @@ export async function everybodyPasses(options: BuildOptions, size: number | null
   // A household given only by its size shares its facts: one check covers it.
   const listed: MemberSpec[] = options.members?.length ? options.members : Array.from({ length: Math.min(size ?? 1, 20) }, () => ({}));
   const everyone = memberFacts({ facts: options.facts, members: listed });
+  const wage = federalWage(program);
+  // Whoever is read as a student needs the wage too. Beside it a pay that isn't stated is 0.
+  const strict = (own: Facts): Facts => {
+    const read = readStrictly(own);
+    return wage !== null && ownBusiness({ ...own, ...read }) ? { ...read, [FEDERAL_WAGE]: wage } : read;
+  };
   const members = listed.map((member, i) => ({
     ...member,
     facts: {
       ...member.facts,
-      ...(strictly && Object.fromEntries(Object.entries(readStrictly(everyone[i])).filter(([name]) => known.has(name)))),
+      ...(strictly && Object.fromEntries(Object.entries(strict(everyone[i])).filter(([name]) => known.has(name)))),
     },
   }));
   const built = buildRequest({ ...options, members, extraOutputs: undefined, outputsOverride: [], memberChecks: rules.map((r) => r.name), mode: "fast" });

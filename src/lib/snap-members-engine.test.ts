@@ -748,6 +748,21 @@ describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real en
     // Each of two for themselves.
     for (const [one, other] of [[100, 200], [200, 100], [100, 100], [200, ""]]) expect(await tools.compute.execute!(both({ [PAY]: one }, { [PAY]: other }), context), `${one} ${other}`).toMatchObject({ kind: "member_cannot_get_snap", program: slug });
     expect(benefitOf(await tools.compute.execute!(both({ [PAY]: 200 }, { [PAY]: 145 }), context))).toBeGreaterThan(paid);
+    // Also for somebody of whom a call says only that they study full time or at least half time, for two people and where nobody says how many they are.
+    for (const school of ["member_is_full_time_student", "enrolled_at_least_half_time"]) {
+      const result = async (own: Facts, size?: number) => {
+        const { household_size: _size, ...rest } = facts(2);
+        const person = { member_age: 20, member_is_us_citizen: true, [school]: true, student_self_employment_hours_per_week: 25, ...own };
+        const call = size ? { facts: facts(size), members: [{ facts: { member_age: 45, member_is_us_citizen: true } }, { facts: person }] } : { facts: { ...rest, ...person } };
+        const given = (await tools.compute.execute!({ program: slug, period: SNAP_TEST_PERIOD, ...call }, context)) as { kind?: string };
+        return given.kind ?? (benefitOf(given) > 0 ? "amount" : 0);
+      };
+      for (const own of [{ [PAY]: 100 }, {}] as Facts[]) {
+        expect(await result(own, 2), `${school} ${JSON.stringify(own)}`).toBe("member_cannot_get_snap");
+        expect(await result(own), `${school} ${JSON.stringify(own)}`).toBe(school === "member_is_full_time_student" ? "member_cannot_get_snap" : "members_missing");
+      }
+      for (const own of [{ [PAY]: 145 }, { [PAY]: 100, enrolled_in_college_or_university_degree_program: false }, { [PAY]: 100, student_paid_employment_hours_per_week: 20 }, { [PAY]: 100, member_age: 17 }] as Facts[]) expect(await result(own, 2), `${school} ${JSON.stringify(own)}`).toBe("amount");
+    }
     // A stated federal wage stays for what else reads it, and the app sets none where the student rule doesn't need it.
     if (slug === "us-co-snap") {
       for (const own of [{ [PAY]: 300, member_age: 40, enrolled_in_college_or_university_degree_program: false }, { [PAY]: 100, member_age: 40, enrolled_in_college_or_university_degree_program: false }, { [PAY]: 145 }] as Facts[]) {
