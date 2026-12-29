@@ -11,6 +11,7 @@ import type { BuildOptions, Facts } from "./request-builder";
 import { HEATING, withFacts, withoutUnaskedNo } from "./snap-allowance";
 import { memberFacts, type ChatTurn, type HouseholdQuestion } from "./snap-household";
 import { isNumber, readResults, WEEKLY_PAY, type MemberRefusal } from "./snap-members";
+import { earnsEnough, GAVE_UP_WORK, MAYBE_EXEMPT_MONTHLY_EARNINGS } from "./snap-undetermined";
 
 /** A stated fact that needs a second one. */
 export interface Need {
@@ -48,7 +49,21 @@ const weeklyPay = (slug: string): Need => ({
   hint: `After the user's next message call again with the month's earnings in \`${earned(slug)}\`, for the household. The pay of a pupil under 18 who lives with a parent doesn't count: it's 0 if nobody else earns anything.`,
 });
 
-const NEEDS: readonly Need[] = [...HEATING, ...[CA, CO, NY].map(weeklyPay)];
+export const WEEKS_PAY = "How much does this person earn in a week, before taxes and payroll deductions?";
+/** Somebody who gave up a job is out, unless exempt from the work rules (7 CFR
+ *  273.7(j)(4)): with $217.50 a week, for example (7 CFR 273.7(b)(1)(vii)). A
+ *  month's earnings can mean them. For two or more the app gives no amount as
+ *  long as one of them fails a rule (snap-members.ts). */
+const gaveUpWork: Need = {
+  programs: [CA, CO, NY],
+  open: (everyone) => everyone.length === 1 && everyone[0][GAVE_UP_WORK] === true && earnsEnough(everyone[0], everyone[0], MAYBE_EXEMPT_MONTHLY_EARNINGS),
+  other: ({ members, ...call }) => ({ ...call, members: [{ ...members?.[0], facts: { ...members?.[0]?.facts, member_weekly_wages: 218 } }] }),
+  answer: "ask",
+  says: WEEKS_PAY,
+  hint: "After the user's next message call again with it as `member_weekly_wages` for this person.",
+};
+
+const NEEDS: readonly Need[] = [...HEATING, ...[CA, CO, NY].map(weeklyPay), gaveUpWork];
 
 /** What stands in place of the results that turn on a second fact, and their
  *  names; null where none of these does. A result about one person reads no

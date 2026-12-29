@@ -13,6 +13,8 @@ const [RENT, COSTS, MANAGING] = ["rental_property_gross_income", "rental_propert
 const EARNED = "snap_countable_earned_income";
 const ASKED: ChatTurn[] = [{ role: "user", text: "SNAP? I have no savings and I'm not disabled." }, { role: "assistant", text: `${SNAP_QUESTION} ${STATE_QUESTION}` }, { role: "user", text: "No." }];
 const MONTHS_EARNINGS = "How much does your household earn in a month in all: from jobs before taxes and payroll deductions, and from a business after its costs?";
+const WEEKS_PAY = "How much does this person earn in a week, before taxes and payroll deductions?";
+const GAVE_UP = "member_voluntarily_quit_or_reduced_work_below_30_hours_without_good_cause";
 const RENT_IS_EARNED =
   "In Colorado, rent counts as earnings if your household manages the property 20 hours a week or more. Axiom hasn't calculated SNAP with it yet. Your county can tell you the amount.";
 
@@ -132,6 +134,39 @@ describe.skipIf(!engineAvailable())("facts that count only together with another
     it("counts a student's own business", async () => {
       const student = { ...adult, enrolled_in_college_or_university_degree_program: true, enrolled_at_least_half_time: true, student_self_employment_hours_per_week: 25, student_self_employment_weekly_earnings: 300 };
       for (const slug of [CA, CO, NY]) expect(await compute(call(slug, {}, student))).toMatchObject({ error: MONTHS_EARNINGS });
+    });
+  });
+
+  describe("somebody who gave up a job", () => {
+    const quit: Facts = { member_age: 40, member_is_us_citizen: true, [GAVE_UP]: true };
+    const month = (slug: string, pay: number): Facts => ({ [slug === CO ? EARNED : "snap_gross_monthly_earned_income"]: pay });
+    const MONTHS = "snap_abawd_countable_months_in_three_year_period";
+
+    it.each([CA, CO, NY])("is asked for a week's pay in %s from $935.25 a month on", async (slug) => {
+      for (const pay of [1200, 935.25]) for (const own of [quit, { ...quit, member_weekly_wages: "" }, { ...quit, [MONTHS]: 5 }, { ...quit, member_weekly_work_hours: 25 }] as Facts[]) {
+        const tools = createTools(undefined, ASKED);
+        const args = call(slug, month(slug, pay), own);
+        const asked = await compute(args, tools);
+        expect(asked, `${pay} ${JSON.stringify(own)}`).toMatchObject({ kind: "fact_missing", error: WEEKS_PAY });
+        expect(await lookup("snap_benefit", args)).toMatchObject({ error: WEEKS_PAY });
+        expect(await read([{ args, result: asked }], "You'd get $0.")).toBe(WEEKS_PAY);
+      }
+      // Of the one person, among the household's facts.
+      const { members: _members, ...alone } = call(slug, { ...month(slug, 1200), ...quit });
+      expect(said(await compute({ ...alone, facts: { ...alone.facts, household_size: 1 } } as never))).toBe("fact_missing");
+      // By hand: $1,200 less 20% and $209 is $751, and 30% of it is $225.30: $298 less $226.
+      expect(said(await compute(call(slug, month(slug, 1200), { ...quit, member_weekly_wages: 277 })))).toBe(72);
+      expect(said(await compute(call(slug, month(slug, 1200), { ...quit, member_weekly_wages: 200 })))).toBe(0);
+    });
+
+    it.each([CA, CO, NY])("gets the rules' answer in %s where a week's pay changes nothing", async (slug) => {
+      for (const [pay, own, wanted] of [
+        [935, quit, 0], [0, quit, 0], [1200, { ...quit, member_weekly_work_hours: 0 }, 0], [1200, { ...quit, member_weekly_work_hours: 30 }, 72], [1200, { ...quit, member_responsible_for_dependent_child_under_six_or_incapacitated_person: true }, 72],
+        [1200, { ...quit, member_is_us_citizen: false }, 0], [1200, { ...quit, [GAVE_UP]: false }, 72],
+      ] as Array<[number, Facts, number]>) expect(said(await compute(call(slug, month(slug, pay), own))), `${pay} ${JSON.stringify(own)}`).toBe(wanted);
+      expect(said(await compute(call(slug, {}, quit)))).toBe(0);
+      // Beside a second person the app gives no amount.
+      expect(said(await compute(call(slug, month(slug, 1200), quit, { member_age: 40, member_is_us_citizen: true })))).toBe("member_cannot_get_snap");
     });
   });
 });

@@ -30,10 +30,10 @@ const NO_WAIT = ["member_is_refugee", "member_is_asylee", "member_has_deportatio
  *  enough in both ways of counting: $217.50 x 4.3 is $935.25, and x 52 / 12 it's $942.50. A weekly wage
  *  or no hours of work stated beside it leave it unclear. To doubt a $0 the lowest way of counting is enough. */
 const EXEMPT_MONTHLY_EARNINGS = 943;
-const MAYBE_EXEMPT_MONTHLY_EARNINGS = 935.25;
-const GAVE_UP_WORK = "member_voluntarily_quit_or_reduced_work_below_30_hours_without_good_cause";
+export const MAYBE_EXEMPT_MONTHLY_EARNINGS = 935.25;
+export const GAVE_UP_WORK = "member_voluntarily_quit_or_reduced_work_below_30_hours_without_good_cause";
 const EARNINGS = ["snap_gross_monthly_earned_income", "snap_countable_earned_income"];
-const earnsEnough = (facts: Facts, household: Facts, least = EXEMPT_MONTHLY_EARNINGS) => {
+export const earnsEnough = (facts: Facts, household: Facts, least = EXEMPT_MONTHLY_EARNINGS) => {
   const hours = [...WORK_HOURS, ...ABAWD_HOURS].map((name) => facts[name]).filter(isNumber);
   return EARNINGS.some((name) => isNumber(household[name]) && Number(household[name]) >= least) &&
     !isNumber(facts.member_weekly_wages) && !(hours.length > 0 && hours.every((value) => Number(value) === 0));
