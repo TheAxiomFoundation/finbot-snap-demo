@@ -155,7 +155,7 @@ describe("the tools", () => {
 
 describe.skipIf(!hasEngine)("tax questions and amounts", () => {
   const senior = "senior_deduction";
-  const intro = "The senior deduction is up to $6,000 for each person who's 65 or older by the end of 2026. It gets smaller above $75,000 of income, or $150,000 on a joint return.";
+  const intro = "The senior deduction is up to $6,000 for you if you're 65 or older by the end of 2026, and up to $6,000 for your spouse on a joint return if they are. Married people who file separately don't get it. It gets smaller above $75,000 of income, or $150,000 on a joint return.";
   const age = "How old will you be at the end of 2026?";
   const status = "How do you file: single, jointly, separately, as head of household or as a surviving spouse?";
   const income = "What's your adjusted gross income for 2026? That's your income before the standard or itemized deductions.";
@@ -214,6 +214,50 @@ describe.skipIf(!hasEngine)("tax questions and amounts", () => {
       expect(values(await compute({ ...joint, age: 70 }, members, [senior]))).toEqual([[senior, 12000]]);
   });
 
+  it("reads the taxpayer's mark among the shared facts, and both marks at both spouses", async () => {
+    const [filer, wife] = [{ is_taxpayer: true }, { is_spouse_of_taxpayer: true }], both = { ...filer, ...wife };
+    const alone = { filing_status: 0, adjusted_gross_income: 100000 };
+    const deduction = async (facts: Facts, members: (Facts | undefined)[]) => {
+      const { error, value } = await call(tools.lookup_value, { program: slug, period: "2026", output: senior, facts, members: members.map((one) => ({ facts: one })) });
+      return error ?? value;
+    };
+    for (const [facts, members, expected] of [
+      [{ ...alone, ...filer }, [{ age: 70 }], 4500], [{ ...alone, ...filer, age: 70 }, [{ age: 70 }], 4500],
+      [{ ...alone, ...filer }, [{ age: 10 }, { age: 70 }], 4500], [{ ...alone, ...filer, age: 70 }, [child(10).facts], 4500],
+      [{ ...alone, ...filer, age: 40 }, [{ age: 80 }], 0], [{ ...alone, ...filer, age: 70 }, [{ age: 70 }, { age: 80 }], 4500],
+      [{ ...alone, ...filer }, [{ age: 70 }, { age: 80 }], `${intro} ${age}`],
+      [{ ...alone, ...filer }, [child(20).facts, { age: 70 }], 4500], [alone, [{ ...both, age: 70 }], 4500], [{ ...alone, age: 70 }, [{ ...both, age: 70 }], 4500],
+      [{ ...joint, ...filer }, [{ age: 70 }, { ...wife, age: 68 }], 12000], [{ ...joint, ...filer }, [{ age: 70 }, { age: 68 }], 12000],
+      [{ ...joint, ...filer, age: 70 }, [{ age: 70 }, { age: 60 }, { age: 68 }], `${intro} How old will your spouse be at the end of 2026?`],
+      [{ ...joint, ...filer }, [{ ...filer, age: 70 }, { age: 60 }, { age: 68 }], `${intro} How old will your spouse be at the end of 2026?`],
+      [{ ...joint, ...filer, age: 70 }, [filer, { age: 60 }], `${intro} How old will your spouse be at the end of 2026?`], [{ ...joint, ...filer, age: 70 }, [{}, { age: 60 }], `${intro} How old will your spouse be at the end of 2026?`],
+      [{ ...joint, ...filer, age: 70 }, [{ age: 70 }, { ...wife, age: 68 }], 12000], [{ ...joint, ...filer, age: 70 }, [{ ...wife, age: 68 }], 12000],
+      [joint, [{ ...both, age: 70 }, { ...both, age: 68 }], 12000], [{ ...joint, age: 70 }, [{ ...both, age: 70 }, { ...both, age: 68 }], 12000],
+      [{ ...joint, age: 70 }, [{ ...both, age: 70 }], `${intro} How old will your spouse be at the end of 2026?`],
+      [{ ...joint, age: 70 }, [{ ...both, age: 68 }, both], 12000], [{ ...joint, age: 70 }, [{ ...filer, age: 68 }, filer], 12000],
+      [{ ...joint, ...both }, [{ age: 70 }, { age: 68 }, { age: 10 }], 12000], [{ ...joint, ...both, age: 70 }, [{ age: 70 }, { age: 68 }, { is_taxpayer: false, age: 80 }], 12000],
+      [{ ...joint, ...filer }, [{ age: 70 }, { age: 68 }, { age: 80 }], `${intro} How old will you and your spouse be at the end of 2026?`],
+      [{ adjusted_gross_income: 100000, ...filer, age: 60 }, [{ age: 80 }], `${intro} How old will your spouse be at the end of 2026? ${status}`],
+    ] as [Facts, (Facts | undefined)[], number | string][]) expect(await deduction(facts, members), JSON.stringify([facts, members])).toBe(expected);
+    const open = await compute({ ...alone, ...filer }, [{ facts: { age: 70 } }, { facts: { age: 80 } }], [senior]);
+    expect(open).toHaveProperty("hint", expect.stringContaining("Put is_taxpayer into the taxpayer's own facts instead of the shared ones."));
+  });
+
+  it("asks how a couple files when only the spouse is 65, and asks nothing where the income leaves $0", async () => {
+    const couple = (facts: Facts) => compute({ adjusted_gross_income: 100000 }, [{ facts: { is_taxpayer: true, age: 60 } }, { facts: { is_spouse_of_taxpayer: true, ...facts } }], [senior]);
+    expect((await couple({ age: 68 })).error).toBe(`${intro} ${status}`);
+    expect((await couple({})).error).toBe(`${intro} How old will your spouse be at the end of 2026? ${status}`);
+    expect(values(await couple({ age: 60 }))).toEqual([[senior, 0]]);
+    const two = [60, 68].map((years) => ({ facts: { is_taxpayer: true, age: years } }));
+    expect((await compute({ adjusted_gross_income: 100000 }, two, [senior])).error).toBe(`${intro} ${status}`);
+    for (const [adjusted_gross_income, filing_status] of [[175000, 0], [250000, 1], [250000, undefined]] as const) {
+      const facts = (income: number): Facts => ({ adjusted_gross_income: income, ...(filing_status !== undefined && { filing_status }) });
+      expect((await look(senior, facts(adjusted_gross_income))).value).toBe(0);
+      expect((await look(senior, facts(adjusted_gross_income - 1))).error).toContain(intro);
+      expect((await look("senior_deduction_eligible", facts(adjusted_gross_income))).error).toContain(intro);
+    }
+  });
+
   it("counts a second taxpayer on a joint return and asks about unmarked ages", async () => {
     const filer = (age: number) => ({ facts: { is_taxpayer: true, age } });
     expect(values(await compute(joint, [filer(70), filer(68)], [senior]))).toEqual([[senior, 12000]]);
@@ -251,6 +295,17 @@ describe.skipIf(!hasEngine)("tax questions and amounts", () => {
     expect((await look(tax, { taxable_income: 150000, short_term_capital_gains: 10000 })).value).toBe(0);
   });
 
+  it("says beside dividends alone that no gains are counted, unless some are stated", async () => {
+    const facts = { taxable_income: 150000, qualified_dividend_income: 10000 };
+    for (const [extra, expected] of [
+      [{}, ["It counts no gains on things you'd owned for more than a year."]], [{ long_term_capital_gains: 0 }, []], [{ long_term_capital_gains: -5000 }, []],
+    ] as [Facts, string[]][]) {
+      const result = await look(tax, { ...facts, ...extra });
+      expect(result.value).toBe(1500);
+      expect(lines(slug, result)).toEqual(expected);
+    }
+  });
+
   it("doesn't describe a short-term gain as wages beside a long-term loss", async () => {
     const result = await look(tax, { ...stock, short_term_capital_gains: 4000, long_term_capital_gains: -10000 });
     expect(result.value).toBe(0);
@@ -262,10 +317,14 @@ describe.skipIf(!hasEngine)("tax questions and amounts", () => {
     const facts = { ny_pit_pilot_state_taxable_income: 60000 };
     const alone = await call(tools.compute, { program: ny, facts });
     expect(Math.round(Number(alone.outputs![0].value))).toBe(3075);
-    expect(lines(ny, alone)).toEqual(["This is for a New York taxable income of $60,000, filing as single."]);
+    expect(lines(ny, alone)).toEqual(["This is for a New York taxable income of $60,000, filing as single or married filing separately."]);
     const couple = await call(tools.lookup_value, { program: ny, output: "ny_pit_pilot_main_income_tax", facts: { ...facts, ny_pit_pilot_filing_status_joint_or_surviving_spouse: true } });
     expect(Math.round(Number(couple.value))).toBe(2907);
     expect(lines(ny, couple)[0]).toContain("jointly");
+    expect(taxLines([{ toolName: "compute", args: { program: ny }, result: alone }, { toolName: "lookup_value", args: { program: ny }, result: couple }])).toEqual([
+      "$3,075 is for a New York taxable income of $60,000, filing as single or married filing separately.",
+      "$2,907 is for a New York taxable income of $60,000, filing jointly or as a surviving spouse.",
+    ]);
     for (const tool of [tools.compute, tools.lookup_value]) {
       const args = { program, output: "oasdi_wage_tax" };
       expect((await call(tool, args)).error).toBe("What are your wages for 2026, before taxes and retirement savings are taken out?");
@@ -705,7 +764,7 @@ describe("the answer", () => {
     const asked = result(program, { error: NEW_YORK, kind: "taxable_income_missing", program });
     const given = result(program, { outputs: [{ name: "ny_pit_pilot_main_income_tax", value: 2500 }], applied: { notes: [], facts_applied: { ny_pit_pilot_state_taxable_income: 50000 } } });
     expect(await shown([...asked, text("**$0**"), ...END], "My New York income tax?")).toBe(NEW_YORK);
-    for (const parts of [[...asked, ...given], [...given, ...asked]]) expect(await shown([...parts, text("**$2,500**"), ...END], "My New York income tax?")).toBe("**$2,500**\n\nThis is for a New York taxable income of $50,000, filing as single.");
+    for (const parts of [[...asked, ...given], [...given, ...asked]]) expect(await shown([...parts, text("**$2,500**"), ...END], "My New York income tax?")).toBe("**$2,500**\n\nThis is for a New York taxable income of $50,000, filing as single or married filing separately.");
     // Each tax waits for its own.
     const federal = result(slug, { error: QUESTION, kind: "taxable_income_missing", program: slug });
     expect(await shown([...federal, ...asked, text("**$0**"), ...END], "My income taxes in New York?")).toBe(`${NEW_YORK}\n\n${QUESTION}`);

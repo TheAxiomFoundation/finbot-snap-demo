@@ -88,17 +88,20 @@ function taxGap(options: BuildOptions, { outputs, period }: ShapedResult): Gap |
   if (taxes.length && amount(facts[tax.input]) === null) ask(taxes, [tax.input], `What's your ${tax.name} for ${year}? That's ${tax.means}.`);
   const seniors = names.filter((name) => name.startsWith("senior_deduction") && name !== "senior_deduction_phaseout_threshold");
   const status = amount(facts.filing_status);
-  if (seniors.length && status !== 2 && year >= "2025" && year <= "2028") {
+  const amounts = seniors.filter((name) => !["senior_deduction_eligible", "senior_deduction_qualified_individual"].includes(name));
+  const income = amount(facts.adjusted_gross_income);
+  // 26 USC 151(d)(5)(C)(iii): from these incomes on it's $0 at any age.
+  const none = amounts.length === seniors.length && income !== null && income >= (status === null || status === 1 ? 250_000 : 175_000);
+  if (seniors.length && status !== 2 && !none && year >= "2025" && year <= "2028") {
     const filers = seniorFilers(options);
-    const age = amount(filers.age), spouse = status === 1 ? amount(filers.spouse) : 0;
+    const age = amount(filers.age), spouse = status === 1 || (status === null && filers.spouseAge !== undefined) ? amount(filers.spouseAge) : 0;
     if (age === null || spouse === null || Math.max(age, spouse) >= 65) {
       const start = questions.length;
       const who = age === null ? (spouse === null ? "you and your spouse" : "you") : "your spouse";
       if (age === null || spouse === null) ask(seniors, ["age"], `How old will ${who} be at the end of ${year}?`);
       if (status === null) ask(seniors, ["filing_status"], "How do you file: single, jointly, separately, as head of household or as a surviving spouse?");
-      const amounts = seniors.filter((name) => !["senior_deduction_eligible", "senior_deduction_qualified_individual"].includes(name));
-      if (amounts.length && amount(facts.adjusted_gross_income) === null) ask(amounts, ["adjusted_gross_income"], `What's your adjusted gross income for ${year}? That's your income before the standard or itemized deductions.`);
-      if (questions.length > start) questions[start] = `The senior deduction is up to $6,000 for each person who's 65 or older by the end of ${year}. It gets smaller above $75,000 of income, or $150,000 on a joint return. ${questions[start]}`;
+      if (amounts.length && income === null) ask(amounts, ["adjusted_gross_income"], `What's your adjusted gross income for ${year}? That's your income before the standard or itemized deductions.`);
+      if (questions.length > start) questions[start] = `The senior deduction is up to $6,000 for you if you're 65 or older by the end of ${year}, and up to $6,000 for your spouse on a joint return if they are. Married people who file separately don't get it. It gets smaller above $75,000 of income, or $150,000 on a joint return. ${questions[start]}`;
     }
   }
   const gains = names.filter((name) => GAINS_TAXES.includes(name));
@@ -116,6 +119,7 @@ function taxGap(options: BuildOptions, { outputs, period }: ShapedResult): Gap |
   const stated = tax && inputs.includes(tax.input) ? ` or ${tax.stated}` : "";
   let hint = `Give no amount or verdict for these results. If the user has stated the missing facts (a zero counts)${stated}, call again with them. Otherwise the app asks the question. If this answer already has another calculation of this tax, put the question yourself.`;
   if (inputs.includes("age") && options.members?.length) hint += " An age in members counts for the return only on a person marked is_taxpayer or is_spouse_of_taxpayer.";
+  if (inputs.includes("age") && options.members?.length && facts.is_taxpayer === true) hint += " Put is_taxpayer into the taxpayer's own facts instead of the shared ones.";
   if (overLimit) hint += ` With one employer, call again with wages of ${OASDI_LIMIT_2026}. With several employers, call once for each employer with that employer's wages up to ${OASDI_LIMIT_2026}. Give the amounts by employer without adding them.`;
   return { outputs: [...missing], inputs, question: questions.join(" "), hint };
 }

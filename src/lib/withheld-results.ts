@@ -188,15 +188,16 @@ function wageLine({ wages }: Facts, period: string) {
 
 /** What each calculation counts, once per answer. */
 export function taxLines(outcomes: readonly Outcome[]): string[] {
-  const lines = new Set<string>();
-  for (const { result } of outcomes.filter(gave)) {
+  const lines = new Set<string>(), given = outcomes.filter(gave);
+  for (const { result } of given) {
     const one = (result ?? {}) as Partial<ShapedResult> & { name?: string; value?: unknown };
     const has = (name: string) => (one.outputs ?? [one]).some((o) => o.name === name && typeof o.value === "number");
     const f: Facts = one.applied?.facts_applied ?? {};
     if (has("oasdi_wage_tax")) lines.add(wageLine(f, one.applied?.period ?? "2026"));
     if (has("ny_pit_pilot_main_income_tax") && f.ny_pit_pilot_state_taxable_income !== undefined) {
-      const status = f.ny_pit_pilot_filing_status_joint_or_surviving_spouse ? "jointly or as a surviving spouse" : f.ny_pit_pilot_filing_status_head_of_household ? FILING[3] : FILING[0];
-      lines.add(`This is for a New York taxable income of ${dollars(Number(f.ny_pit_pilot_state_taxable_income))}, filing ${status}.`);
+      const status = f.ny_pit_pilot_filing_status_joint_or_surviving_spouse ? "jointly or as a surviving spouse" : f.ny_pit_pilot_filing_status_head_of_household ? FILING[3] : "as single or married filing separately";
+      const tax = Number((one.outputs ?? [one]).find((o) => o.name === "ny_pit_pilot_main_income_tax")!.value);
+      lines.add(`${given.length > 1 ? `${dollars(tax)} is` : "This is"} for a New York taxable income of ${dollars(Number(f.ny_pit_pilot_state_taxable_income))}, filing ${status}.`);
     }
     if (!has("capital_gains_tax")) continue;
     if (Number(f.short_term_capital_gains) > 0 && Number(f.long_term_capital_gains ?? 0) >= 0 && !GAINS.some((key) => Number(f[key]) > 0))
@@ -205,7 +206,8 @@ export function taxLines(outcomes: readonly Outcome[]): string[] {
     const other = [f.capital_gains_28_percent_rate_gain === undefined && "from collectibles", f.unrecaptured_section_1250_gain === undefined && "from depreciation on a building"].filter(Boolean).join(" or ");
     const assumptions = [missing, other && `nothing ${other}`].filter(Boolean).join(", and ");
     if (Number(f.long_term_capital_gains) > 0) lines.add(`It counts the ${dollars(Number(f.long_term_capital_gains))} as a gain on things you'd owned for more than a year${assumptions ? ", with " + assumptions : ""}.`);
-    else if (Number(f.qualified_dividend_income) > 0 && assumptions) lines.add(`It counts ${assumptions}.`);
+    else if (Number(f.qualified_dividend_income) > 0 && GAINS.every((key) => key === "qualified_dividend_income" || f[key] === undefined))
+      lines.add("It counts no gains on things you'd owned for more than a year.");
   }
   return [...lines];
 }
