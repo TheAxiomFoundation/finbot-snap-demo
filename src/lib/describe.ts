@@ -9,7 +9,7 @@ import { annualUpdateNoticesAt, periodStartDate } from "./annual-updates";
 import { slotDefaultAt, type CatalogProgram } from "./catalog";
 import { CATALOG_OVERLAY, programDisclosures } from "./catalog-overlay";
 import { addedFacts } from "./snap-added-facts";
-import { defaultPeriodFor, keepsDefault, memberCountSlotNames, synthesizesMembers } from "./request-builder";
+import { defaultPeriodFor, FEDERAL_WAGE, federalWage, GENERAL_WAGE, memberCountSlotNames, synthesizesMembers } from "./request-builder";
 import { shownProgram, withheldReplies } from "./withheld-results";
 
 /** Compact one-token slot description:
@@ -54,7 +54,9 @@ export function describeProgramPayload(encoded: CatalogProgram, inputsSearch?: s
   const periodStart = periodStartDate(defaultPeriodFor(program));
   const hints: Record<string, string> = {};
   for (const [entity, slots] of Object.entries(program.inputs)) {
-    const matching = slots.filter((s) => (!filter || s.name.toLowerCase().includes(filter)) && !keepsDefault(program, s.name));
+    // The app sets the minimum wage. In Colorado, results on quitting a job and on suitable work read the federal one too.
+    const set = federalWage(program) === null ? [] : program.slug === "us-co-snap" ? [GENERAL_WAGE] : [FEDERAL_WAGE, GENERAL_WAGE];
+    const matching = slots.filter((s) => (!filter || s.name.toLowerCase().includes(filter)) && !set.includes(s.name));
     // Without a search filter, show only slots on the published-output
     // path — the auxiliary majority can't move the headline and would
     // drown the ones that do (and bloat every later model step).

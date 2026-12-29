@@ -16,7 +16,7 @@
  */
 import type { CatalogOutput, CatalogProgram } from "./catalog";
 import { EngineError, readOutput, runCompiled, type ExecutionRequest } from "./engine";
-import { buildRequest, isMemberCountSlot, keepsDefault, queryKey, type BuildOptions, type Facts, type MemberSpec } from "./request-builder";
+import { buildRequest, FEDERAL_WAGE, federalWage, GENERAL_WAGE, isMemberCountSlot, queryKey, type BuildOptions, type Facts, type MemberSpec } from "./request-builder";
 import { statedInstead } from "./snap-added-facts";
 import { memberFacts, statedAge } from "./snap-household";
 import { hasUnlistedFact, isOtherResult, keepsZero, liftedBy, meets, readName, statedFacts, states, stoppedBy, zeroCauses, type Says } from "./snap-member-facts";
@@ -136,16 +136,19 @@ function settledBy(own: Facts): Facts {
   };
 }
 
-/** A call with what each person's facts settle, and with a student's, and
- *  without an input that keeps its default. */
+/** A call with what each person's facts settle, and with a student's. The one
+ *  minimum wage in it is the federal one: it's set for whoever's weekly pay from
+ *  a business of their own is stated, because a student is exempt from 20 times
+ *  that wage on (7 CFR 273.5(b)(5)). Without the pay nothing is set. */
 export function withSettledFacts(given: BuildOptions): BuildOptions {
   const { program } = given;
-  const sent = (own?: Facts) => own && Object.fromEntries(Object.entries(own).filter(([name]) => !keepsDefault(program, name)));
+  const wage = federalWage(program);
+  const sent = (own?: Facts) => own && Object.fromEntries(Object.entries(own).filter(([name, value]) => wage === null || ![FEDERAL_WAGE, GENERAL_WAGE].includes(name) || Number(value) === wage));
   const options = { ...given, facts: sent(given.facts), members: given.members?.map((member) => ({ ...member, facts: sent(member.facts) })) };
   const { facts, members } = options;
   // An input that no result reads settles nothing.
   const known = new Set((program.inputs[program.member_entity ?? ""] ?? []).filter(({ aux }) => !aux).map(({ name }) => name));
-  const added = memberFacts({ facts, members }).map((own) => (program.program_id === "snap" ? Object.fromEntries(Object.entries(settledBy(own)).filter(([name]) => known.has(name))) : {}));
+  const added = memberFacts({ facts, members }).map((own) => (program.program_id === "snap" ? Object.fromEntries(Object.entries({ ...settledBy(own), ...(wage !== null && isNumber(own.student_self_employment_weekly_earnings) && { [FEDERAL_WAGE]: wage }) }).filter(([name]) => known.has(name))) : {}));
   if (added.every((one) => Object.keys(one).length === 0)) return withStudentFacts(options);
   return withStudentFacts(members?.length ? { ...options, members: members.map((member, i) => ({ ...member, facts: { ...member.facts, ...added[i] } })) } : { ...options, facts: { ...facts, ...added[0] } });
 }
