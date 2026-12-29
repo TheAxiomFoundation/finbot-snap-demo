@@ -295,6 +295,22 @@ describe.skipIf(!hasEngine)("tax questions and amounts", () => {
     }
   });
 
+  it("gives the line on the wage limit above each year's own limit, and always before 2024", async () => {
+    const program = "us-oasdi-wage-tax", output = "oasdi_wage_tax";
+    for (const [period, wages, line] of [
+      ["2023", 50000, WAGE_LIMIT_LINE],
+      ["2024", 168600, EMPLOYEE_LINE], ["2024", 168600.01, WAGE_LIMIT_LINE],
+      ["2025", 176100, EMPLOYEE_LINE], ["2025", 176100.01, WAGE_LIMIT_LINE], ["2025", 184500, WAGE_LIMIT_LINE],
+      ["2027", 184500, EMPLOYEE_LINE], ["2027", 184500.01, WAGE_LIMIT_LINE],
+    ] as const) {
+      for (const tool of [tools.compute, tools.lookup_value]) {
+        const paid = await call(tool, { program, output, period, facts: { wages } });
+        expect(paid.value ?? paid.outputs![0].value, `${period} ${wages}`).toBeCloseTo(wages * 0.062, 6);
+        expect(lines(program, paid), `${period} ${wages}`).toEqual([line]);
+      }
+    }
+  });
+
   it("asks for the missing details of goods on the schedule", async () => {
     const args = { program: "us-us-tariff-duty", output: "us_tariff_duty", period: "2026-08" };
     const facts = { hts_number: "9506.62.40.40" };

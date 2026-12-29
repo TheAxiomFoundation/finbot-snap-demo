@@ -175,7 +175,16 @@ const dollars = (value: number) => `${value < 0 ? "-" : ""}$${Math.abs(Math.roun
 
 export const EMPLOYEE_LINE = "This is what comes out of an employee's pay. If you work for yourself, you pay the employer's part too.";
 /** For a year other than 2026, where the app doesn't ask about employers. */
-export const WAGE_LIMIT_LINE = "This doesn't apply the yearly limit on wages for Social Security tax, so it may be too high.";
+export const WAGE_LIMIT_LINE = "This doesn't apply the yearly limit on wages for Social Security tax, so for an employee it may be too high. If you work for yourself, you pay the employer's part too.";
+/** SSA's limits before 2026: 2024 from ssa.gov/OACT/COLA/cbb.html, 2025 from 90 FR 49047. */
+const EARLIER_LIMITS: Record<string, number> = { "2024": 168_600, "2025": 176_100 };
+
+/** The limits before 2024 aren't stored, so the line on the limit always comes
+ *  there. After 2026 the limit is at least 2026's (42 USC 430(b)). */
+function wageLine({ wages }: Facts, period: string) {
+  const year = period.slice(0, 4);
+  return year < "2024" || Number(wages) > (EARLIER_LIMITS[year] ?? OASDI_LIMIT_2026) ? WAGE_LIMIT_LINE : EMPLOYEE_LINE;
+}
 
 /** What each calculation counts, once per answer. */
 export function taxLines(outcomes: readonly Outcome[]): string[] {
@@ -184,7 +193,7 @@ export function taxLines(outcomes: readonly Outcome[]): string[] {
     const one = (result ?? {}) as Partial<ShapedResult> & { name?: string; value?: unknown };
     const has = (name: string) => (one.outputs ?? [one]).some((o) => o.name === name && typeof o.value === "number");
     const f: Facts = one.applied?.facts_applied ?? {};
-    if (has("oasdi_wage_tax")) lines.add(Number(f.wages) > OASDI_LIMIT_2026 ? WAGE_LIMIT_LINE : EMPLOYEE_LINE);
+    if (has("oasdi_wage_tax")) lines.add(wageLine(f, one.applied?.period ?? "2026"));
     if (has("ny_pit_pilot_main_income_tax") && f.ny_pit_pilot_state_taxable_income !== undefined) {
       const status = f.ny_pit_pilot_filing_status_joint_or_surviving_spouse ? "jointly or as a surviving spouse" : f.ny_pit_pilot_filing_status_head_of_household ? FILING[3] : FILING[0];
       lines.add(`This is for a New York taxable income of ${dollars(Number(f.ny_pit_pilot_state_taxable_income))}, filing ${status}.`);
