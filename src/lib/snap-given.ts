@@ -21,7 +21,7 @@ const listed = (items: string[], last: string) => (items.length < 2 ? items.join
  *  takes child support as an average or an estimate, and other income by kind:
  *  each kind that isn't 0 is named on its own. */
 const AMOUNTS: Array<{ slots: string[]; less?: string; or?: string; kinds?: string[]; some: (amount: string) => string; none: string }> = [
-  { slots: ["snap_gross_monthly_earned_income", "snap_countable_earned_income"], some: (a) => `${a} a month in earnings`, none: "earnings" },
+  { slots: ["snap_gross_monthly_earned_income", "snap_countable_earned_income"], some: (a) => `${a} a month in earnings, before personal taxes and payroll deductions`, none: "earnings" },
   {
     slots: ["snap_total_monthly_unearned_income"],
     kinds: [
@@ -89,7 +89,8 @@ const PEOPLE: Array<{ when: (is: (slot: string) => boolean) => boolean; one: str
 ];
 
 /** The facts a SNAP calculation used, as they were sent: "you live in Colorado,
- *  3 people, $1,800 a month in earnings, ...". */
+ *  3 people, $1,800 a month in earnings, before personal taxes and payroll
+ *  deductions, ...". */
 export function takenAsGiven(options: BuildOptions): string {
   const { program } = options;
   const sent = new Map<string, Map<string, Value>>();
@@ -200,6 +201,8 @@ export interface Given {
   /** The result in a word, to tell two of them apart: "$571". */
   result: string;
   facts: string;
+  /** Sentences that belong to this result (snap-cases.ts). */
+  printed_notes?: string[];
 }
 
 /** The result of a first month whose amount is withheld. */
@@ -209,10 +212,13 @@ export const FIRST_MONTH = "The first month";
 export function givenLines(given: readonly Given[]): string {
   const byFacts = new Map<string, string[]>();
   for (const { result, facts } of given) byFacts.set(facts, [...new Set([...(byFacts.get(facts) ?? []), result])]);
+  const notesOn = (facts: string) => [...new Set(given.flatMap((one) => (one.facts === facts ? one.printed_notes ?? [] : [])))].join(" ");
   const lines = byFacts.size === 1
     ? [...byFacts.keys()].map((facts) => `This takes as given: ${facts}.`)
-    : [...byFacts].map(([facts, results]) => `${listed(results, "and")} takes as given: ${facts}.`);
-  return lines.length > 0 ? `${lines.join("\n\n")} If one of these is wrong, tell me.` : "";
+    : [...byFacts].map(([facts, results]) => `${listed(results, "and")} takes as given: ${facts}.${notesOn(facts) && ` ${notesOn(facts)}`}`);
+  // With one line its sentences come last, with several each beside its line.
+  const last = byFacts.size === 1 ? notesOn(given[0].facts) : "";
+  return lines.length > 0 ? `${lines.join("\n\n")} If one of these is wrong, tell me.${last && `\n\n${last}`}` : "";
 }
 
 export const resultOf = (name: string, value: unknown): string => {

@@ -7,7 +7,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
-import { getCatalog } from "./catalog";
+import { getCatalog, getProgram } from "./catalog";
+import { programDisclosures } from "./catalog-overlay";
 import * as coverage from "./coverage";
 import { programCoverageStatuses, summarizeCoverage } from "./coverage";
 import { legalIdToUrl } from "./legal-links";
@@ -33,14 +34,15 @@ function loadComponent<T>(filename: string, modules: Record<string, unknown>): T
 
 describe("catalog coverage in tool cards", () => {
   const statuses = programCoverageStatuses(getCatalog().programs);
-  const { ToolCallCard } = loadComponent<{ ToolCallCard: (props: { invocation: ToolInvocation; programCoverage: typeof statuses }) => React.ReactElement }>("ToolCallCard.tsx", {
+  const cards = loadComponent<{ ToolCallCard: (props: { invocation: ToolInvocation; programCoverage: typeof statuses }) => React.ReactElement }>("ToolCallCard.tsx", {
     "react/jsx-runtime": jsxRuntime,
     "@/lib/legal-links": { legalIdToUrl }, "@/lib/money": { formatValue },
   });
+  const { ToolCallCard } = cards;
   const { AssistantTurn } = loadComponent<{ AssistantTurn: (props: { toolInvocations: ToolInvocation[]; programCoverage: typeof statuses }) => React.ReactElement }>("AssistantTurn.tsx", {
     "react/jsx-runtime": jsxRuntime,
     "react": { useState: () => [true, () => undefined] },
-    "./ActivityTrail": {}, "./MarkdownText": {}, "./RunningPill": {}, "./ToolCallCard": { ToolCallCard },
+    "./ActivityTrail": {}, "./MarkdownText": {}, "./RunningPill": {}, "./ToolCallCard": cards,
   });
 
   it("shows program status in compute, describe and lookup cards", () => {
@@ -136,6 +138,30 @@ describe("catalog coverage in tool cards", () => {
     expect(html.split(note)).toHaveLength(2);
     expect(html).toContain("Earned income assumption 1");
     expect(html).toContain("Earned income assumption 2");
+  });
+
+  it("names both limits of the Illinois deferral amount, each in a note of its own", () => {
+    const [income, freeze, ...others] = programDisclosures(getProgram("us-il-scretd")!);
+    expect(income).toContain("gives the deferral amount without applying Illinois's household income limit");
+    expect(freeze).toContain("When calculating the deferral amount, Axiom takes eligibility for the senior assessment freeze as proof");
+    expect(freeze).toContain("you'll be 65 by June 1");
+    expect(freeze).toContain("you've owned and lived in an Illinois home for the last three years");
+    expect(others).toEqual([]);
+  });
+
+  it.each([["us-oasdi-wage-tax", "1989"], ["us-il-scretd", "2011"]])("shows the notes of %s on the first result after a call that failed (%s)", (slug, year) => {
+    const notes = programDisclosures(getProgram(slug)!);
+    expect(notes).toHaveLength(2);
+    const error = `Axiom has no rule in force for ${year}.`;
+    const call = (id: string, result: unknown): ToolInvocation => ({ state: "result", toolCallId: id, toolName: "compute", args: { program: slug }, result });
+    const failed = call("failed", { error, kind: "no_formula_version", applied: { disclosures: [...notes, error] } });
+    const good = (id: string) => call(id, { applied: { disclosures: notes }, period: "2026", outputs: [] });
+    const html = renderToStaticMarkup(AssistantTurn({ toolInvocations: [failed, good("first"), good("second")], programCoverage: statuses }));
+    const [before, first, second] = html.split('class="tool-card"').slice(1);
+    expect(before).toContain(error);
+    for (const note of notes.map((text) => renderToStaticMarkup(jsxRuntime.jsx("i", { children: text })).slice(3, -4))) {
+      expect([before, first, second].map((card) => card.split(note).length - 1)).toEqual([0, 1, 0]);
+    }
   });
 
   it("shows the amended statute a compute's failed check applied, in the card and in Sources", () => {
