@@ -315,23 +315,21 @@ describe.skipIf(!engineAvailable())("on the real engine", () => {
     }
   }, 60_000);
 
-  it("keeps the rules' answer beside a fact that exempts from the three months by itself, and beside no other", async () => {
-    for (const slug of ["us-ca-snap", "us-ny-snap", COLORADO]) {
-      const { harmless } = MEMBER_FACTS.programs[slug];
-      const own = getProgram(slug)!.inputs.Person.map(({ name }) => name);
-      const answer = async (fact: string) => {
-        const [person, shared] = own.includes(fact) ? [{ [fact]: true }, {}] : [{}, { [fact]: true }];
-        const result = await compute(slug, shared, [{ member_age: 40, member_is_us_citizen: true, [MONTHS]: 3, ...person }]);
-        return result.kind ?? numericOutput(result as unknown as ShapedResult, "snap_benefit");
-      };
-      const alone = harmless.filter(({ only_if }) => !only_if);
-      const [settling, others] = [alone.filter((one) => one.settles_time_limit), alone.filter((one) => !one.settles_time_limit)];
-      expect(settling.length).toBeGreaterThan(0);
-      expect(others.map(({ fact }) => fact)).toContain("spouse_is_deceased");
-      for (const { fact } of settling) expect(await answer(fact), `${slug} ${fact}`).toBe(298);
-      // A fact on college brings the question about it first.
-      for (const { fact } of others) expect(["snap_not_determined", "student_facts_missing"], `${slug} ${fact}`).toContain(await answer(fact));
-    }
+  it.each(["us-ca-snap", "us-ny-snap", COLORADO])("keeps the rules' answer beside a fact that exempts from the three months by itself, and beside no other, in %s", async (slug) => {
+    const { harmless } = MEMBER_FACTS.programs[slug];
+    const own = getProgram(slug)!.inputs.Person.map(({ name }) => name);
+    const answer = async (fact: string) => {
+      const [person, shared] = own.includes(fact) ? [{ [fact]: true }, {}] : [{}, { [fact]: true }];
+      const result = await compute(slug, shared, [{ member_age: 40, member_is_us_citizen: true, [MONTHS]: 3, ...person }]);
+      return result.kind ?? numericOutput(result as unknown as ShapedResult, "snap_benefit");
+    };
+    const alone = harmless.filter(({ only_if }) => !only_if);
+    const [settling, others] = [alone.filter((one) => one.settles_time_limit), alone.filter((one) => !one.settles_time_limit)];
+    expect(settling.length).toBeGreaterThan(0);
+    expect(others.map(({ fact }) => fact)).toContain("spouse_is_deceased");
+    for (const { fact } of settling) expect(await answer(fact), `${slug} ${fact}`).toBe(298);
+    // A fact on college brings the question about it first.
+    for (const { fact } of others) expect(["snap_not_determined", "student_facts_missing"], `${slug} ${fact}`).toContain(await answer(fact));
   }, 60_000);
 
   it("keeps the rules' answer beside an age that isn't a number, and a looked-up rule that is settled", async () => {
