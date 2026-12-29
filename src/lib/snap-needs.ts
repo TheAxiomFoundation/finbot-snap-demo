@@ -20,6 +20,8 @@ export interface Need {
   open: (everyone: readonly Facts[], asked: (question: string) => boolean) => boolean;
   /** The same call with the second one at its other end. */
   other: (options: BuildOptions) => BuildOptions;
+  /** And with it in between, where the result can differ there alone. */
+  between?: (options: BuildOptions) => BuildOptions;
   /** The visitor is asked for it, or no result is given that turns on it. */
   answer: "ask" | "withhold";
   kind?: HouseholdQuestion["kind"];
@@ -67,6 +69,8 @@ const weeklyPay = (slug: string): Need => ({
   programs: [slug],
   open: (everyone) => sum(everyone, WEEKLY_PAY) > 0 && !stated(everyone, earned(slug)) && !(slug === CO && managedRent(everyone) > 0),
   other: withEarnings(slug),
+  // Earnings of any size bring New York's higher income limit (18 NYCRR 387.14(a)(5)), and more of them can pass it.
+  ...(slug === NY && { between: (options: BuildOptions) => withFacts(options, { [earned(slug)]: 1 }) }),
   answer: "ask",
   says: MONTHS_EARNINGS,
   hint: SEND_EARNINGS(slug),
@@ -101,8 +105,8 @@ const gaveUpWork: Need = {
 const NEEDS: readonly Need[] = [...HEATING, ...[CA, CO, NY].map(weeklyPay), rentIsEarned, gaveUpWork];
 
 /** What stands in place of the results that turn on a second fact, and their
- *  names; null where none of these does. A result about one person reads no
- *  household costs. `main` are the program's own results: what decides on them
+ *  names; null where none of these does. A rule about one person is compared for
+ *  somebody who lives alone. `main` are the program's own results: what decides on them
  *  goes first. */
 export async function openNeeds(given: BuildOptions, names: readonly string[], main: readonly string[], chat?: readonly ChatTurn[]): Promise<{ answer: HouseholdQuestion | MemberRefusal; differ: ReadonlySet<string> } | null> {
   const { program } = given;
@@ -110,13 +114,21 @@ export async function openNeeds(given: BuildOptions, names: readonly string[], m
   const options = withoutUnaskedNo(given, chat);
   const asked = (question: string) => !chat || chat.some((turn) => turn.role === "assistant" && turn.text.includes(question));
   const open = NEEDS.filter((need) => need.programs.includes(program.slug) && need.open(memberFacts(options), asked));
-  const results = [...new Set([...names, ...main])].filter((name) => program.outputs.some((output) => output.name === name && output.entity !== program.member_entity));
+  const personal = (name: string) => program.outputs.find((output) => output.name === name)?.entity === program.member_entity;
+  const results = [...new Set([...names, ...main])].filter((name) => program.outputs.some((output) => output.name === name) && (!personal(name) || memberFacts(options).length === 1));
   if (open.length === 0 || results.length === 0) return null;
   // Each by itself, and all of them: two can cancel each other out.
   const ways = open.length > 1 ? [...open.map((need) => [need]), open] : [open];
-  const [now, ...others] = await Promise.all([options, ...ways.map((way) => way.reduce((one, need) => need.other(one), options))].map((one) => readResults(one, results)));
+  // One run reads results of the household or of the person.
+  const kinds = [results.filter((name) => !personal(name)), results.filter(personal)].filter((some) => some.length > 0);
+  const readAll = async (one: BuildOptions) => {
+    const found = await Promise.all(kinds.map((some) => readResults(one, some)));
+    return found.every((some) => some !== null) ? Object.assign({}, ...found.map((some) => some!.values)) as Record<string, unknown> : null;
+  };
+  const read = (calls: readonly BuildOptions[]) => Promise.all(calls.map(readAll));
+  const [[now], others, between] = await Promise.all([read([options]), read(ways.map((way) => way.reduce((one, need) => need.other(one), options))), Promise.all(open.map((need) => read(need.between ? [need.between(options)] : [])))]);
   // Two calculations without an answer don't agree on one.
-  const differ = others.map((one) => results.filter((name) => !now || !one || now.values[name] !== one.values[name]));
+  const differ = others.map((one, i) => results.filter((name) => [one, ...(between[i] ?? [])].some((some) => !now || !some || now[name] !== some[name])));
   if (differ.every((one) => one.length === 0)) return null;
   const turning = (on: readonly string[]) => open.filter((_, i) => differ[i].some((name) => on.includes(name)));
   const [first, ...more] = [turning(main), turning(results), open].find((found) => found.length > 0)!.sort((one, two) => two.answer.localeCompare(one.answer));
