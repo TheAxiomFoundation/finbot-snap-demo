@@ -16,6 +16,8 @@ export interface AddedFact {
   instead?: string;
   /** The amount can be higher than the rules' result, so their $0 doesn't stand either. */
   can_raise?: true;
+  /** What the assistant is told besides. */
+  hint?: string;
 }
 
 /** California's energy assistance (snap-allowance.ts). */
@@ -77,7 +79,19 @@ export function apart(slug: string, facts: Facts = {}): { rules: Facts; added: F
   return { rules: pick(false), added: pick(true) };
 }
 
-/** The added facts to which somebody's or the household's facts say yes and
- *  that stand in place of an amount by themselves. */
-export const statedInstead = (slug: string, everyone: readonly Facts[]): AddedFact[] =>
-  addedFacts(slug).filter(({ name, instead }) => instead && everyone.some((own) => own[name] === true));
+export const [RENT, RENT_COSTS, RENT_MANAGING] = ["rental_property_gross_income", "rental_property_business_costs", "average_rental_property_management_hours_per_week"];
+/** In Colorado rent is earned income if one member manages the property for 20 hours a week or more (10 CCR 2506-1,
+ *  4.403 and 4.404(D)). The rules here leave it out of the other income then and don't add it to the earnings. */
+const MANAGED_RENT = {
+  instead:
+    "In Colorado, rent from a property that somebody in the household manages for 20 hours a week or more counts as earnings, after its costs, and this calculation doesn't include that. The county can work out the amount.",
+  can_raise: true,
+  hint: " Don't ask for a total that includes the rent, and don't offer another way to calculate it.",
+} as const;
+
+/** What stands in place of an amount by itself: the added facts to which somebody's or the household's facts say
+ *  yes, and that rent. */
+export const statedInstead = (slug: string, everyone: readonly Facts[]): Array<Pick<AddedFact, "instead" | "can_raise" | "hint">> => [
+  ...addedFacts(slug).filter(({ name, instead }) => instead && everyone.some((own) => own[name] === true)),
+  ...(slug === "us-co-snap" && everyone.some((own) => Number(own[RENT]) > 0) && everyone.some((own) => Number(own[RENT_MANAGING]) >= 20) ? [MANAGED_RENT] : []),
+];

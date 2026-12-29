@@ -17,7 +17,7 @@
 import type { CatalogOutput, CatalogProgram } from "./catalog";
 import { EngineError, readOutput, runCompiled, type ExecutionRequest } from "./engine";
 import { buildRequest, FEDERAL_WAGE, federalWage, GENERAL_WAGE, isMemberCountSlot, queryKey, type BuildOptions, type Facts, type MemberSpec } from "./request-builder";
-import { statedInstead } from "./snap-added-facts";
+import { RENT_MANAGING, statedInstead } from "./snap-added-facts";
 import { memberFacts, statedAge } from "./snap-household";
 import { hasUnlistedFact, isOtherResult, keepsZero, liftedBy, meets, readName, statedFacts, states, stoppedBy, zeroCauses, type Says } from "./snap-member-facts";
 
@@ -145,10 +145,8 @@ function settledBy(own: Facts): Facts {
   };
 }
 
-/** Hours of managing a rented-out property. The engine takes whole ones, to the nearest: 19.5 would meet the 20 hours. */
-const MANAGING = "average_rental_property_management_hours_per_week";
-
-/** A call with what each person's facts settle, and with a student's. The one
+/** A call with what each person's facts settle, and with a student's. The engine takes whole hours of managing a
+ *  rented-out property, to the nearest: 19.5 would be 20. The one
  *  minimum wage in it is the federal one: it's set for whoever's weekly pay from
  *  a business of their own is stated, because a student is exempt from 20 times
  *  that wage on (7 CFR 273.5(b)(5)). Without the pay nothing is set. */
@@ -156,7 +154,7 @@ export function withSettledFacts(given: BuildOptions): BuildOptions {
   const { program } = given;
   const wage = federalWage(program);
   const sent = (own?: Facts) =>
-    own && Object.fromEntries(Object.entries(own).filter(([name, value]) => wage === null || ![FEDERAL_WAGE, GENERAL_WAGE].includes(name) || Number(value) === wage).map(([name, value]) => [name, name === MANAGING && isNumber(value) ? Math.floor(Number(value)) : value]));
+    own && Object.fromEntries(Object.entries(own).filter(([name, value]) => wage === null || ![FEDERAL_WAGE, GENERAL_WAGE].includes(name) || Number(value) === wage).map(([name, value]) => [name, name === RENT_MANAGING && isNumber(value) ? Math.floor(Number(value)) : value]));
   const options = { ...given, facts: sent(given.facts), members: given.members?.map((member) => ({ ...member, facts: sent(member.facts) })) };
   const { facts, members } = options;
   // An input that no result reads settles nothing.
@@ -402,6 +400,8 @@ export async function memberRefusal(options: BuildOptions): Promise<MemberRefusa
   const size = householdSize(options);
   const everyone = memberFacts({ facts, members });
   const stopped = stoppedByFacts(options, size === 1);
+  const instead = statedInstead(program.slug, [facts ?? {}, ...everyone]);
+  const besides = instead.map(({ hint = "" }) => hint).join("");
   // The facts that the calculation doesn't use leave a result on how the office handles a case.
   const onSnap = !outputsOverride?.length || outputsOverride.some((name) => !isOtherResult(program, name));
   const open = leftOpen(program);
@@ -409,13 +409,13 @@ export async function memberRefusal(options: BuildOptions): Promise<MemberRefusa
   if (onSnap && !(stopped && size !== null && size > 1) && (everyone.some(agesDiffer) || statedFacts({ facts, members }).some((stated) => hasUnlistedFact(program, stated, size, outputsOverride?.length === 1 ? outputsOverride[0] : undefined)))) return open;
   if (size === 1) {
     // The refusal doesn't hang on this run: only a $0 that the rules give goes before it.
-    const canRaise = statedInstead(program.slug, [facts ?? {}, ...everyone]).some(({ can_raise }) => can_raise);
+    const canRaise = instead.some(({ can_raise }) => can_raise);
     if (stopped && (canRaise || (await fullMonth(options).catch(() => null))?.benefit !== 0)) {
       return {
         error: stopped,
         kind: "member_cannot_get_snap",
         program: program.slug,
-        hint: "Reply with the sentences in `error`, word for word. Give no amount, and don't say whether this person can get it. Don't call again without the fact.",
+        hint: `Reply with the sentences in \`error\`, word for word. Give no amount, and don't say whether this person can get it. Don't call again without the fact.${besides}`,
       };
     }
     if (onSnap && (await zeroMayBeLifted(options, size))) return open;
@@ -461,6 +461,6 @@ export async function memberRefusal(options: BuildOptions): Promise<MemberRefusa
     kind: "member_cannot_get_snap",
     program: program.slug,
     hint:
-      "Reply with the sentences in `error`, word for word. Give no amount, not for part of the household either, and don't say who can or can't get it. Don't call again without that member or without the fact.",
+      `Reply with the sentences in \`error\`, word for word. Give no amount, not for part of the household either, and don't say who can or can't get it. Don't call again without that member or without the fact.${besides}`,
   };
 }

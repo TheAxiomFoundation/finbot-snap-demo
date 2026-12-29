@@ -73,8 +73,8 @@ beforeEach(() => {
   onProvenance.mockClear();
 });
 
-const WEEKLY_PAY = "How much does this person earn in a week, before taxes and payroll deductions? An average week is enough.";
-const HOURS_OF_WORK = "How many hours a week does this person work, and is that in a job or in a business of their own? An average week is enough.";
+const WEEKLY_PAY = "How much does this person earn in a week, before taxes and payroll deductions? If it varies, an average week is enough.";
+const HOURS_OF_WORK = "How many hours a week does this person work, and is that in a job or in a business of their own? If it varies, an average week is enough.";
 
 describe("Colorado SNAP without a $0 or \"not eligible\"", () => {
   it("withholds the result, and every looked-up one, unless the household qualifies", async () => {
@@ -248,11 +248,11 @@ describe.skipIf(!engineAvailable())("on the real engine", () => {
           expect(now, `${slug} ${JSON.stringify([facts, person])}`).toBe(await answer(facts, { ...person, [MONTHS]: 2 }));
         }
       }
-      // With more months a $0 is open from $935.25 on, 4.3 weeks of $217.50, unless something else beside it settles it.
+      // With more months a $0 is open from $870 on, four paydays of $217.50, unless something else beside it settles it.
       const GAVE_UP = "member_voluntarily_quit_or_reduced_work_below_30_hours_without_good_cause";
       for (const [facts, person, wanted] of [
-        [{ [earned]: 1200 }, {}, "fact_missing"], [{ [earned]: 943 }, {}, "fact_missing"], [{ [earned]: 935.25 }, {}, "fact_missing"], [{ [earned]: 1200 }, { [HOURS[0]]: 12 }, "fact_missing"], [{ [earned]: 935 }, {}, 0],
-        [{ [earned]: 1200 }, { member_weekly_wages: 150 }, 0], [{ [earned]: 1200 }, { [HOURS[0]]: 0 }, 0], [{ [earned]: 1200 }, { [GAVE_UP]: true }, "fact_missing"], [{ [earned]: 900 }, { [GAVE_UP]: true }, 0], [{ [other]: 1200 }, {}, 0], [{ [earned]: 1200 }, { member_is_us_citizen: false }, 0],
+        [{ [earned]: 1200 }, {}, "fact_missing"], [{ [earned]: 943 }, {}, "fact_missing"], [{ [earned]: 870 }, {}, "fact_missing"], [{ [earned]: 1200 }, { [HOURS[0]]: 12 }, "fact_missing"], [{ [earned]: 869.99 }, {}, 0],
+        [{ [earned]: 1200 }, { member_weekly_wages: 150 }, 0], [{ [earned]: 1200 }, { [HOURS[0]]: 0 }, 0], [{ [earned]: 1200 }, { [GAVE_UP]: true }, "fact_missing"], [{ [earned]: 869.99 }, { [GAVE_UP]: true }, 0], [{ [other]: 1200 }, {}, 0], [{ [earned]: 1200 }, { member_is_us_citizen: false }, 0],
         [{ [earned]: 1200 }, { member_weekly_wages: 277 }, await answer({ [earned]: 1200 }, { [MONTHS]: 0 })],
       ] as Array<[Facts, Facts, string | number]>) expect(await answer(facts, { ...person, [MONTHS]: 5 }), `${slug} ${JSON.stringify([facts, person])}`).toBe(wanted);
       expect((await compute(slug, { [earned]: 1200 }, [{ member_age: 40, [MONTHS]: 5 }])).error).toBe(WEEKLY_PAY);

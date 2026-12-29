@@ -29,9 +29,10 @@ const NO_WAIT = ["member_is_refugee", "member_is_asylee", "member_has_deportatio
 /** Earnings of 30 times the federal minimum wage a week, $217.50, exempt somebody from the time limit
  *  (7 U.S.C. 2015(d)(2)(E), (o)(3)(D)). The rules read that from the weekly wages only. $943 a month is
  *  enough in both ways of counting: $217.50 x 4.3 is $935.25, and x 52 / 12 it's $942.50. A weekly wage
- *  or no hours of work stated beside it leave it unclear. To doubt a $0 the lowest way of counting is enough. */
+ *  or no hours of work stated beside it leave it unclear. To doubt a $0 it's enough what the fewest paydays
+ *  of a month bring: four of $217.50 are $870, and two of $435 are the same. */
 const EXEMPT_MONTHLY_EARNINGS = 943;
-const MAYBE_EXEMPT_MONTHLY_EARNINGS = 935.25;
+const MAYBE_EXEMPT_MONTHLY_EARNINGS = 870;
 const GAVE_UP_WORK = "member_voluntarily_quit_or_reduced_work_below_30_hours_without_good_cause";
 const EARNINGS = ["snap_gross_monthly_earned_income", "snap_countable_earned_income"];
 const earnsEnough = (facts: Facts, household: Facts, least = EXEMPT_MONTHLY_EARNINGS) => {
@@ -78,9 +79,9 @@ const exempt = (facts: Facts, add: Facts): Facts => ({ ...add, ...(underStudentR
 const NOT_ILL = [CERTIFIED_UNFIT, "member_physically_or_mentally_unfit_for_employment", "member_receives_blindness_or_disability_benefits"];
 
 /** What decides beside a month's earnings: 30 times the federal minimum wage a week. */
-export const WEEKS_PAY = "How much does this person earn in a week, before taxes and payroll deductions? An average week is enough.";
+export const WEEKS_PAY = "How much does this person earn in a week, before taxes and payroll deductions? If it varies, an average week is enough.";
 export const WEEKS_PAY_HINT = "After the user's next message call again with it as `member_weekly_wages` for this person.";
-const HOURS = "How many hours a week does this person work, and is that in a job or in a business of their own? An average week is enough.";
+const HOURS = "How many hours a week does this person work, and is that in a job or in a business of their own? If it varies, an average week is enough.";
 const HOURS_HINT = `After the user's next message call again with all of them as \`${WORK_HOURS[0]}\`, and for a student those in a job as \`${WORK_HOURS[1]}\` and those in the business as \`${WORK_HOURS[2]}\`.`;
 
 /** What a person's facts can say, and the facts that the rules would need beside
@@ -161,7 +162,7 @@ const OPEN_CASES: ReadonlyArray<{ about: string; work?: true; against?: true; st
     student: true,
     when: ownPayOpen,
     add: { [WORK_HOURS[2]]: 0 },
-    asks: "How much does this person earn in a week from the business? An average week is enough.",
+    asks: "How much does this person earn in a week from the business? If it varies, an average week is enough.",
     hint: `After the user's next message call again with it as \`${OWN_PAY}\` for this person.`,
   },
   {

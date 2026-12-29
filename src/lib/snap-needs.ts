@@ -8,6 +8,7 @@
  * figure of that calculation is given.
  */
 import type { BuildOptions, Facts } from "./request-builder";
+import { RENT, RENT_COSTS, RENT_MANAGING } from "./snap-added-facts";
 import { HEATING, withFacts, withoutUnaskedNo } from "./snap-allowance";
 import { memberFacts, type ChatTurn, type HouseholdQuestion } from "./snap-household";
 import { isNumber, readResults, WEEKLY_PAY, type MemberRefusal } from "./snap-members";
@@ -16,8 +17,8 @@ import { askFor, personNeeds, WEEKS_PAY, WEEKS_PAY_HINT, weeksPayOpen, withWeeks
 /** A stated fact that needs a second one. */
 export interface Need {
   programs: readonly string[];
-  /** Whether the first one is stated and the second isn't. `asked`: whether the app has put a question in this chat. */
-  open: (everyone: readonly Facts[], asked: (question: string) => boolean) => boolean;
+  /** Whether the first one is stated and the second isn't. */
+  open: (everyone: readonly Facts[]) => boolean;
   /** The same call with the second one at its other end. */
   other: (options: BuildOptions) => BuildOptions;
   /** And with it in between, where the result can differ there alone. */
@@ -31,45 +32,33 @@ export interface Need {
   hint?: string;
 }
 
-export const MONTHS_EARNINGS = "How much does your household earn in a month in all: from jobs before taxes and payroll deductions, and from a business after its costs (0 if it makes a loss)? An average month is enough.";
-export const MONTHS_EARNINGS_AND_RENT =
-  "How much does your household earn in a month in all: from jobs before taxes and payroll deductions, from a business after its costs (0 if it makes a loss), and, if one of you manages a rented-out property 20 hours a week or more on average, from the rent after its costs? An average month is enough.";
+export const MONTHS_EARNINGS = "How much does your household earn in a month in all: from jobs before taxes and payroll deductions, and from a business after its costs (0 if it makes a loss)? If it varies, an average month is enough. If a job begins or ends in that month, give what you expect for it.";
+export const RENT_HOURS = "How many hours a week does one of you spend managing the rented-out property? If it varies, an average week is enough.";
 const [CA, CO, NY] = ["us-ca-snap", "us-co-snap", "us-ny-snap"];
 /** A household's earnings for the month. */
 const earned = (slug: string) => (slug === CO ? "snap_countable_earned_income" : "snap_gross_monthly_earned_income");
 const stated = (everyone: readonly Facts[], name: string) => everyone.some((own) => isNumber(own[name]));
-/** What everybody earns in a week. A pay among the household's facts is one person's. */
-const weekly = ({ facts, members }: Pick<BuildOptions, "facts" | "members">) =>
-  [facts, ...(members ?? []).map((member) => member.facts)].flatMap((own) => WEEKLY_PAY.map((name) => Number(own?.[name]) || 0)).reduce((one, two) => one + two, 0);
-
-const RENTAL = ["rental_property_gross_income", "rental_property_business_costs", "average_rental_property_management_hours_per_week"];
-/** What a Colorado household earns by managing a property, or 0. From 20 hours
- *  a week of one member on, rent after costs is earned income (10 CCR 2506-1,
- *  4.403 and 4.404(D)): the rules leave it out of the other income then, and
- *  the month's earnings are an input of their own. */
-const managedRent = (everyone: readonly Facts[]) => {
-  const [rent, costs, hours] = RENTAL.map((name) => Math.max(0, ...everyone.map((own) => Number(own[name]) || 0)));
-  return hours >= 20 ? Math.max(0, rent - costs) : 0;
-};
-
-/** The same household with the earnings that its facts name: those stated for
- *  the month, or else the weekly pay, and that rent. A month has 4.3 weeks or
- *  the State's own number (7 CFR 273.10(c)(2)(i)); 13 / 3 is the largest of them. */
-const withEarnings = (slug: string) => (options: BuildOptions) => {
+/** What the household earns in a month: what is stated for it, or else the weekly pay of everybody. A month has
+ *  4.3 weeks or the State's own number (7 CFR 273.10(c)(2)(i)); 13 / 3 is the largest of them. A pay among the
+ *  household's facts is what each of them earns (prompts.ts). */
+const weekly = (everyone: readonly Facts[]) => everyone.flatMap((own) => WEEKLY_PAY.map((name) => Number(own[name]) || 0)).reduce((one, two) => one + two, 0);
+const most = (everyone: readonly Facts[], name: string) => Math.max(0, ...everyone.map((own) => Number(own[name]) || 0));
+const withEarnings = (slug: string, more = 0) => (options: BuildOptions) => {
   const everyone = memberFacts(options);
-  const month = stated(everyone, earned(slug)) ? Math.max(0, ...everyone.map((own) => Number(own[earned(slug)]) || 0)) : (weekly(options) * 13) / 3;
-  return withFacts(options, { [earned(slug)]: Math.round((month + managedRent(everyone)) * 100) / 100 });
+  const month = stated(everyone, earned(slug)) ? most(everyone, earned(slug)) : (weekly(everyone) * 13) / 3;
+  return withFacts(options, { [earned(slug)]: Math.round((month + more) * 100) / 100 });
 };
 const SEND_EARNINGS = (slug: string) =>
   `After the user's next message call again with the month's earnings in \`${earned(slug)}\`, for the household. The pay of a pupil under 18 who lives with a parent doesn't count: it's 0 if nobody else earns anything. ` +
-  "No loss of a business comes off wages (7 CFR 273.11(a)(2)(ii)). If the user speaks of a farm that makes a loss, say that this calculation doesn't have that and that the local SNAP office can work it out.";
+  // Only the loss of a farm with $1,000 or more in receipts a year comes off other earnings (7 CFR 273.11(a)(2)(ii)).
+  "What a business earns is 0 if it makes a loss, except for a farm: then say that this calculation doesn't have that and that the local SNAP office can work it out.";
 
 /** Somebody's weekly pay counts for the work rules only: the income test and
  *  the deductions read the household's earnings for the month. A stated 0 stands,
  *  as for a pupil under 18 (7 CFR 273.9(c)(7)). */
 const weeklyPay = (slug: string): Need => ({
   programs: [slug],
-  open: (everyone) => everyone.some((own) => WEEKLY_PAY.some((name) => Number(own[name]) > 0)) && !stated(everyone, earned(slug)) && !(slug === CO && managedRent(everyone) > 0),
+  open: (everyone) => weekly(everyone) > 0 && !stated(everyone, earned(slug)),
   other: withEarnings(slug),
   // Earnings of any size bring New York's higher income limit (18 NYCRR 387.14(a)(5)), and more of them can pass it.
   ...(slug === NY && { between: (options: BuildOptions) => withFacts(options, { [earned(slug)]: 1 }) }),
@@ -78,16 +67,19 @@ const weeklyPay = (slug: string): Need => ({
   hint: SEND_EARNINGS(slug),
 });
 
-/** Whether stated earnings hold that rent already, only the visitor can say, so the app asks once in a chat. */
-const rentIsEarned: Need = {
+/** Rent that somebody earns by managing the property stops the calculation (snap-added-facts.ts), and without the hours
+ *  nobody has said whether it does. With earnings somebody who lives alone can meet the rules about work too. */
+const rentHours: Need = {
   programs: [CO],
-  open: (everyone, asked) => managedRent(everyone) > 0 && (!stated(everyone, earned(CO)) || !asked(MONTHS_EARNINGS_AND_RENT)),
-  other: withEarnings(CO),
+  open: (everyone) => most(everyone, RENT) > 0 && !stated(everyone, RENT_MANAGING),
+  other: (options) => {
+    const [rent, costs] = [RENT, RENT_COSTS].map((name) => most(memberFacts(options), name));
+    return withFacts(withEarnings(CO, Math.max(0, rent - costs))(options), { [RENT_MANAGING]: 20 });
+  },
+  between: (options) => (memberFacts(options).length === 1 ? withWeeksPay(options) : options),
   answer: "ask",
-  says: MONTHS_EARNINGS_AND_RENT,
-  hint:
-    `${SEND_EARNINGS(CO)} Leave ${RENTAL.map((name) => `\`${name}\``).join(", ")} in the call as they are: from 20 hours on the rent counts nowhere else. ` +
-    "The hours are one person's average, never those of two people together.",
+  says: RENT_HOURS,
+  hint: `After the user's next message call again with the hours in \`${RENT_MANAGING}\`, 0 if somebody outside the household does it. They are one person's average, never those of two people together.`,
 };
 
 /** Somebody who gave up a job is out, unless exempt from the work rules (7 CFR
@@ -103,7 +95,7 @@ const gaveUpWork: Need = {
   hint: WEEKS_PAY_HINT,
 };
 
-const NEEDS: readonly Need[] = [...HEATING, ...[CA, CO, NY].map(weeklyPay), rentIsEarned, gaveUpWork];
+const NEEDS: readonly Need[] = [...HEATING, ...[CA, CO, NY].map(weeklyPay), rentHours, gaveUpWork];
 
 /** What stands in place of the results that turn on a second fact, and their
  *  names; null where none of these does. A rule about one person is compared for
@@ -113,8 +105,7 @@ export async function openNeeds(given: BuildOptions, names: readonly string[], m
   const { program } = given;
   // In a chat that hasn't come to energy assistance yet, a "no" on it isn't the visitor's, so the app asks all the same.
   const options = withoutUnaskedNo(given, chat);
-  const asked = (question: string) => !chat || chat.some((turn) => turn.role === "assistant" && turn.text.includes(question));
-  const open = [...NEEDS.filter((need) => need.programs.includes(program.slug) && need.open(memberFacts(options), asked)), ...personNeeds(options)];
+  const open = [...NEEDS.filter((need) => need.programs.includes(program.slug) && need.open(memberFacts(options))), ...personNeeds(options)];
   const personal = (name: string) => program.outputs.find((output) => output.name === name)?.entity === program.member_entity;
   const results = [...new Set([...names, ...main])].filter((name) => program.outputs.some((output) => output.name === name) && (!personal(name) || memberFacts(options).length === 1));
   if (open.length === 0 || results.length === 0) return null;

@@ -728,7 +728,7 @@ describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real en
     const paid = benefitOf(await tools.compute.execute!(alone({ [PAY]: 200 }), context));
     expect(paid).toBeGreaterThan(0);
     // By hand: 20 x $7.25 is $145. Without a stated pay (null) the app asks for it.
-    const OPEN = "How much does this person earn in a week from the business? An average week is enough.";
+    const OPEN = "How much does this person earn in a week from the business? If it varies, an average week is enough.";
     for (const [own, right] of [
       [{ [PAY]: 100 }, 0], [{ [PAY]: "100" }, 0], [{ [PAY]: 144.99 }, 0], [{ [PAY]: 0 }, 0], [{ [PAY]: 145 }, paid], [{}, null], [{ [PAY]: "" }, null], [{ federal_minimum_wage: 16.5 }, null],
       // Another exemption settles it, and so does what puts the person outside the rule.
