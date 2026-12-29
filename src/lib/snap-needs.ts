@@ -29,7 +29,7 @@ export interface Need {
   hint?: string;
 }
 
-export const MONTHS_EARNINGS = "How much does your household earn in a month in all: from jobs before taxes and payroll deductions, and from a business after its costs?";
+export const MONTHS_EARNINGS = "How much does your household earn in a month in all: from jobs before taxes and payroll deductions, and from a business after its costs (0 if it makes a loss)?";
 const [CA, CO, NY] = ["us-ca-snap", "us-co-snap", "us-ny-snap"];
 /** A household's earnings for the month. */
 const earned = (slug: string) => (slug === CO ? "snap_countable_earned_income" : "snap_gross_monthly_earned_income");
@@ -46,7 +46,7 @@ const weeklyPay = (slug: string): Need => ({
   other: (options) => withFacts(options, { [earned(slug)]: Math.ceil((sum(memberFacts(options), WEEKLY_PAY) * 13) / 3) }),
   answer: "ask",
   says: MONTHS_EARNINGS,
-  hint: `After the user's next message call again with the month's earnings in \`${earned(slug)}\`, for the household. The pay of a pupil under 18 who lives with a parent doesn't count: it's 0 if nobody else earns anything.`,
+  hint: `After the user's next message call again with the month's earnings in \`${earned(slug)}\`, for the household. The pay of a pupil under 18 who lives with a parent doesn't count: it's 0 if nobody else earns anything. No loss of a business comes off wages (7 CFR 273.11(a)(2)(ii)). If the user speaks of a farm that makes a loss, say that this calculation doesn't have that and that the local SNAP office can work it out.`,
 });
 
 export const WEEKS_PAY = "How much does this person earn in a week, before taxes and payroll deductions?";

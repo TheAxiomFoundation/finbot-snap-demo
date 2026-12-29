@@ -12,7 +12,7 @@ const [CA, CO, NY] = ["us-ca-snap", "us-co-snap", "us-ny-snap"];
 const [RENT, COSTS, MANAGING] = ["rental_property_gross_income", "rental_property_business_costs", "average_rental_property_management_hours_per_week"];
 const EARNED = "snap_countable_earned_income";
 const ASKED: ChatTurn[] = [{ role: "user", text: "SNAP? I have no savings and I'm not disabled." }, { role: "assistant", text: `${SNAP_QUESTION} ${STATE_QUESTION}` }, { role: "user", text: "No." }];
-const MONTHS_EARNINGS = "How much does your household earn in a month in all: from jobs before taxes and payroll deductions, and from a business after its costs?";
+const MONTHS_EARNINGS = "How much does your household earn in a month in all: from jobs before taxes and payroll deductions, and from a business after its costs (0 if it makes a loss)?";
 const WEEKS_PAY = "How much does this person earn in a week, before taxes and payroll deductions?";
 const GAVE_UP = "member_voluntarily_quit_or_reduced_work_below_30_hours_without_good_cause";
 const RENT_IS_EARNED =
@@ -89,6 +89,7 @@ describe.skipIf(!engineAvailable())("facts that count only together with another
         const asked = await compute(call(slug, {}, ...people), tools);
         expect(asked).toMatchObject({ kind: "fact_missing", error: MONTHS_EARNINGS });
         expect(asked.hint).toContain(earned(slug));
+        expect(asked.hint).toContain("a farm that makes a loss");
         // It stands until the visitor answers.
         expect(said(await compute(call(slug, { [earned(slug)]: 1204 }, ...people), tools))).toBe("fact_missing");
         expect(await read([{ args: call(slug, {}, ...people), result: asked }], "You'd get $298.")).toBe(MONTHS_EARNINGS);
