@@ -30,14 +30,18 @@ const NO_WAIT = ["member_is_refugee", "member_is_asylee", "member_has_deportatio
  *  enough in both ways of counting: $217.50 x 4.3 is $935.25, and x 52 / 12 it's $942.50. A weekly wage
  *  or no hours of work stated beside it leave it unclear. To doubt a $0 the lowest way of counting is enough. */
 const EXEMPT_MONTHLY_EARNINGS = 943;
-export const MAYBE_EXEMPT_MONTHLY_EARNINGS = 935.25;
-export const GAVE_UP_WORK = "member_voluntarily_quit_or_reduced_work_below_30_hours_without_good_cause";
+const MAYBE_EXEMPT_MONTHLY_EARNINGS = 935.25;
+const GAVE_UP_WORK = "member_voluntarily_quit_or_reduced_work_below_30_hours_without_good_cause";
 const EARNINGS = ["snap_gross_monthly_earned_income", "snap_countable_earned_income"];
-export const earnsEnough = (facts: Facts, household: Facts, least = EXEMPT_MONTHLY_EARNINGS) => {
+const earnsEnough = (facts: Facts, household: Facts, least = EXEMPT_MONTHLY_EARNINGS) => {
   const hours = [...WORK_HOURS, ...ABAWD_HOURS].map((name) => facts[name]).filter(isNumber);
   return EARNINGS.some((name) => isNumber(household[name]) && Number(household[name]) >= least) &&
     !isNumber(facts.member_weekly_wages) && !(hours.length > 0 && hours.every((value) => Number(value) === 0));
 };
+
+/** Whether somebody who lives alone gave up a job and could earn that much: a week's pay exempts them from the work rules (7 CFR 273.7(j)(4)). */
+export const weeksPayOpen = (everyone: readonly Facts[]) => everyone.length === 1 && everyone[0][GAVE_UP_WORK] === true && earnsEnough(everyone[0], everyone[0], MAYBE_EXEMPT_MONTHLY_EARNINGS);
+export const withWeeksPay = ({ members, ...call }: BuildOptions): BuildOptions => ({ ...call, members: [{ ...members?.[0], facts: { ...members?.[0]?.facts, member_weekly_wages: 218 } }] });
 
 /** Whether the hours of work that somebody states leave open that 20 of them are paid: the student rule reads paid
  *  hours and those in a business of one's own by themselves, and no hours of one say nothing about the other. */
@@ -229,10 +233,12 @@ async function openPerson(options: BuildOptions): Promise<UndeterminedSnap | nul
  *  lives alone and fails a rule about the person (citizenship, Social Security
  *  number, student, work) gets the rules' answer, unless that is open: no income
  *  limit changes it. A rule about one person rests on no income limit either. */
-export async function undeterminedSnap(options: BuildOptions, personal = false): Promise<UndeterminedSnap | null> {
-  const { program } = options;
-  const open = await openPerson(options);
+export async function undeterminedSnap(given: BuildOptions, personal = false): Promise<UndeterminedSnap | null> {
+  const { program } = given;
+  const open = await openPerson(given);
   if (open || personal || !Object.hasOwn(UNDETERMINED, program.slug)) return open;
+  // Somebody whose week's pay is asked for (snap-needs.ts): the income decides here, not the job that was given up.
+  const options = weeksPayOpen(memberFacts(given)) ? withWeeksPay(given) : given;
   const found = await outcome(options);
   if (found?.eligible && found.benefit) return null;
   // A rule about the person that an open case or a stated fact could lift doesn't settle the answer.

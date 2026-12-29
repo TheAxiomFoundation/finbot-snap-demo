@@ -11,7 +11,7 @@ import type { BuildOptions, Facts } from "./request-builder";
 import { HEATING, withFacts, withoutUnaskedNo } from "./snap-allowance";
 import { memberFacts, type ChatTurn, type HouseholdQuestion } from "./snap-household";
 import { isNumber, readResults, WEEKLY_PAY, type MemberRefusal } from "./snap-members";
-import { earnsEnough, GAVE_UP_WORK, MAYBE_EXEMPT_MONTHLY_EARNINGS } from "./snap-undetermined";
+import { weeksPayOpen, withWeeksPay } from "./snap-undetermined";
 
 /** A stated fact that needs a second one. */
 export interface Need {
@@ -95,8 +95,8 @@ export const WEEKS_PAY = "How much does this person earn in a week, before taxes
  *  long as one of them fails a rule (snap-members.ts). */
 const gaveUpWork: Need = {
   programs: [CA, CO, NY],
-  open: (everyone) => everyone.length === 1 && everyone[0][GAVE_UP_WORK] === true && earnsEnough(everyone[0], everyone[0], MAYBE_EXEMPT_MONTHLY_EARNINGS),
-  other: ({ members, ...call }) => ({ ...call, members: [{ ...members?.[0], facts: { ...members?.[0]?.facts, member_weekly_wages: 218 } }] }),
+  open: weeksPayOpen,
+  other: withWeeksPay,
   answer: "ask",
   says: WEEKS_PAY,
   hint: "After the user's next message call again with it as `member_weekly_wages` for this person.",

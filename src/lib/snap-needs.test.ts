@@ -192,6 +192,17 @@ describe.skipIf(!engineAvailable())("facts that count only together with another
       expect(said(await compute(call(slug, month(slug, 1200), { ...quit, member_weekly_wages: 200 })))).toBe(0);
     });
 
+    it("stays open in Colorado over the limits that the program holds, as for anybody else", async () => {
+      // $1,696 is 130% of the poverty line for one person.
+      const over = /Colorado has a higher income limit/;
+      for (const facts of [month(CO, 1700), month(CO, 2600), { ...month(CO, 1200), liquid_resource_current_redemption_rate: 5000 }] as Facts[]) {
+        for (const own of [quit, { ...quit, member_weekly_wages: 392 }]) expect(await compute(call(CO, facts, own)), JSON.stringify([facts, own])).toMatchObject({ kind: "snap_not_determined", error: expect.stringMatching(over) });
+        expect(said(await compute(call(CO, facts, { ...quit, member_weekly_wages: 200 })))).toBe(0);
+      }
+      expect(said(await compute(call(CO, month(CO, 1696), quit)))).toBe("fact_missing");
+      for (const slug of [CA, NY]) expect(said(await compute(call(slug, month(slug, 1700), quit))), slug).toBe("fact_missing");
+    });
+
     it.each([CA, CO, NY])("gets the rules' answer in %s where a week's pay changes nothing", async (slug) => {
       for (const [pay, own, wanted] of [
         [935, quit, 0], [0, quit, 0], [1200, { ...quit, member_weekly_work_hours: 0 }, 0], [1200, { ...quit, member_weekly_work_hours: 30 }, 72], [1200, { ...quit, member_responsible_for_dependent_child_under_six_or_incapacitated_person: true }, 72],
