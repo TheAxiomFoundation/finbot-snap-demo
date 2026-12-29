@@ -66,24 +66,36 @@ const DISABILITY_BENEFITS = "member_receives_blindness_or_disability_benefits";
 /** An age of 60 or over sent for a member who isn't sent as 60 or over or
  *  disabled, or disability benefits with no word on that: the rules don't
  *  derive one from the other. For the model to correct; null when nothing
- *  contradicts. */
+ *  contradicts. Which benefits count as a disability: 7 U.S.C. 2012(j)(2) to
+ *  (4). One such member is enough for the household's limits. */
 export function ageContradiction(program: CatalogProgram, household: Household): HouseholdQuestion | null {
   const slots = program.program_id === "snap" ? program.inputs[program.member_entity ?? ""] ?? [] : [];
   if (!slots.some((s) => s.name === ELDERLY_SLOT && !s.aux)) return null;
   const everyone = memberFacts(household);
-  const open = everyone.flatMap((facts, i) => {
+  const who = (i: number) => (everyone.length > 1 ? `Person ${i + 1}` : "The person");
+  const over60 = everyone.flatMap((facts, i) => {
     const age = statedAge(facts);
-    const says = age !== null && age >= 60 && facts[ELDERLY_SLOT] !== true ? `is ${age}` : facts[DISABILITY_BENEFITS] === true && typeof facts[ELDERLY_SLOT] !== "boolean" ? "gets disability benefits" : null;
-    return says ? [`${everyone.length > 1 ? `Person ${i + 1}` : "The person"} ${says}`] : [];
+    return age !== null && age >= 60 && facts[ELDERLY_SLOT] !== true ? [`${who(i)} is ${age}`] : [];
   });
-  if (open.length === 0) return null;
+  const benefits = everyone.flatMap((facts, i) => (facts[DISABILITY_BENEFITS] === true && typeof facts[ELDERLY_SLOT] !== "boolean" ? [who(i)] : []));
+  if (over60.length === 0 && benefits.length > 0 && !everyone.some((facts) => facts[ELDERLY_SLOT] === true)) {
+    return {
+      error:
+        `${benefits.join(" and ")} ${benefits.length > 1 ? "get" : "gets"} disability benefits, and SNAP counts only some of them as a disability. ` +
+        "Is it Social Security disability, SSI, a government pension for a permanent disability, or a VA benefit that is rated or paid as total or is for aid and attendance or being housebound?",
+      kind: "age_contradicts_answer",
+      program: program.slug,
+      hint:
+        `Nothing was calculated. ${ELDERLY_SLOT} is true for the benefits that the question names. It's false for a lower VA rating, a State's short-term disability insurance, workers' compensation and an employer's insurance. ` +
+        "If the user has already said in the chat which one it is, call again at once with true or false. Otherwise the app puts the question to the user: don't answer it yourself, and wait.",
+    };
+  }
+  if (over60.length === 0) return null;
   return {
-    error: `${open.join(" and ")}, but wasn't given as 60 or over or disabled, so Axiom didn't calculate SNAP. Is anybody in your household 60 or over, or disabled?`,
+    error: `${over60.join(" and ")}, but wasn't given as 60 or over or disabled, so Axiom didn't calculate SNAP. Is anybody in your household 60 or over, or disabled?`,
     kind: "age_contradicts_answer",
     program: program.slug,
-    hint:
-      `Nothing was calculated. Set ${ELDERLY_SLOT} to true for each member who is 60 or over or gets disability benefits from Social Security, SSI or the VA, and call again. ` +
-      `For other disability benefits the app puts the question to the user: wait for the answer, and send true or false.`,
+    hint: `Nothing was calculated. Set ${ELDERLY_SLOT} to true for each member who is 60 or over, and call again.`,
   };
 }
 

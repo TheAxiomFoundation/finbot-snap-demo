@@ -18,7 +18,7 @@ import type { CatalogOutput, CatalogProgram } from "./catalog";
 import { EngineError, readOutput, runCompiled, type ExecutionRequest } from "./engine";
 import { buildRequest, isMemberCountSlot, queryKey, type BuildOptions, type Facts, type MemberSpec } from "./request-builder";
 import { memberFacts, statedAge } from "./snap-household";
-import { hasUnlistedFact, isOtherResult, keepsZero, liftedBy, meets, statedFacts, states, stoppedBy, zeroCauses, type Says } from "./snap-member-facts";
+import { hasUnlistedFact, isOtherResult, keepsZero, liftedBy, meets, readName, statedFacts, states, stoppedBy, zeroCauses, type Says } from "./snap-member-facts";
 
 const HIGHER_LIMIT = "calfresh_mce_member_household_exclusion_applies";
 /** The member rules, as California, Colorado and New York name them, and the
@@ -143,11 +143,17 @@ const agesDiffer = (own: Facts) => inCollege(own) && isNumber(own[AGE]) && isNum
 
 /** Whether a call says all that an earlier one said, of the household and of
  *  each person in the same place. The app itself adds or leaves out the student
- *  rule's own age, but not one that differs from the usual one. */
+ *  rule's own age, but not one that differs from the usual one. The name that
+ *  the calculation reads says the same, and so does the list for the number of
+ *  people. */
 export function saysAll(options: BuildOptions, earlier: BuildOptions): boolean {
   const [now, before] = [memberFacts(options), memberFacts(earlier)];
   return now.length >= before.length && before.every((own, i) =>
-    Object.keys(own).every((name) => (name === STUDENT_AGE && !agesDiffer(own) ? ageOf(now[i]) === ageOf(own) : states({ facts: now[i] }, name, null, [own[name]]) || String(own[name] ?? "").trim() === "")));
+    Object.keys(own).every((name) => {
+      if (name === STUDENT_AGE && !agesDiffer(own)) return ageOf(now[i]) === ageOf(own);
+      if (isMemberCountSlot({ name, dtype: "integer" })) return householdSize(options) === householdSize(earlier);
+      return String(own[name] ?? "").trim() === "" || [name, readName(options.program, name)].some((one) => states({ facts: now[i] }, one, null, [own[name]]));
+    }));
 }
 
 /** What a member's facts leave open that would hide a rule the person fails.

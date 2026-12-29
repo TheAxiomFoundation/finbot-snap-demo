@@ -265,6 +265,8 @@ const SNAP_REFUSALS = new Set([
   "household_facts_missing", "age_contradicts_answer", "care_costs_contradict_answer", "student_facts_missing", "members_missing", "snap_not_determined",
 ]);
 const MEMBER_REFUSAL = "member_cannot_get_snap";
+/** The question on an age or a disability, for the assistant to correct or for the visitor to answer. */
+const AGE = "age_contradicts_answer";
 /** New York's question on care costs: no amount of that program stands beside it in its answer. */
 const WHO_PAYS = "care_costs_contradict_answer";
 
@@ -311,7 +313,7 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
       if (question) refusals.set(tax, String(question));
       else if ([{ name }, ...list(outputs)].some((one) => restsOnTaxableIncome(tax, String(one.name)))) calculated.add(tax);
       // The tools wait for this question, so it's shown after a result too.
-      if (kind === "household_facts_missing" || kind === WHO_PAYS) calculated.delete(String(program));
+      if (kind === "household_facts_missing" || kind === AGE || kind === WHO_PAYS) calculated.delete(String(program));
       if (kind === WHO_PAYS) {
         asked.add(String(program));
         given.splice(0, given.length, ...given.filter((one) => one.program !== program));

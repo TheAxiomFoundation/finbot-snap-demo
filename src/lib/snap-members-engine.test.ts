@@ -602,6 +602,19 @@ describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real en
     const inChat = createTools(undefined, turns);
     for (const own of [{ ...student, student_age: 20 }, student] as Facts[]) expect(await inChat.compute.execute!(two(own), context), JSON.stringify(own)).toMatchObject(refusal(slug, "cannot_tell"));
     expect(benefitOf(await createTools(undefined, turns).compute.execute!(two(student), context))).toBe(546);
+    // The name that the calculation reads says the same as the other one, and the list says how many people there are.
+    const quarters = { member_is_us_citizen: false, member_is_lawful_permanent_resident: true, member_qualifying_quarters: 40 };
+    const [YES, named] = [{ member_is_qualified_alien_with_forty_qualifying_quarters: true }, createTools(undefined, turns)];
+    const alone = (own: Facts) => ({ program: slug, period: SNAP_TEST_PERIOD, facts: { ...answers(slug).facts, household_size: 1 }, members: [{ facts: own }] });
+    expect(await named.compute.execute!(alone({ ...quarters, person_age: 40 }), context)).toHaveProperty("error");
+    expect(await named.compute.execute!(alone({ ...quarters, ...YES, member_age: 41 }), context)).toMatchObject(refusal(slug, "cannot_tell"));
+    expect(benefitOf(await named.compute.execute!(alone({ ...quarters, ...YES, member_age: 40 }), context))).toBe(298);
+    const listed = createTools(undefined, turns);
+    const uncounted = (call: ReturnType<typeof two>) => ({ ...call, facts: Object.fromEntries(Object.entries(call.facts).filter(([name]) => name !== "household_size")) });
+    expect(await listed.compute.execute!(two(quarters), context)).toMatchObject(refusal(slug, "cannot_tell"));
+    const fuller = uncounted(two({ ...quarters, ...YES }));
+    expect(await listed.compute.execute!({ ...fuller, members: fuller.members.slice(0, 1) }, context)).toMatchObject(refusal(slug, "cannot_tell"));
+    expect(benefitOf(await listed.compute.execute!(fuller, context))).toBe(546);
     // Where one member can't get SNAP, an exemption added in the same answer changes nothing. With the visitor's next message it does.
     const [young, exempt] = [{ ...student, member_age: 20 }, { ...student, member_age: 20, student_paid_employment_hours_per_week: 20 }];
     const answer = createTools(undefined, turns);

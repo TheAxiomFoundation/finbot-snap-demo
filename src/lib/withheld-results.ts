@@ -179,18 +179,35 @@ export function incomeLine(outcomes: readonly Outcome[]): string | null {
   const amounts = new Map<string, Set<string>>();
   for (const outcome of outcomes.filter(gave)) {
     const { outputs, stated } = federal(outcome) ?? { outputs: [], stated: {} };
-    // The tax at the ordinary rates and the one on gains, unless that is $0 beside it.
+    // The tax at the ordinary rates and the one on gains.
     const first = (names: string[]) => names.map((name) => outputs.find((o) => o.name === name)?.value).find((value) => typeof value === "number");
-    const [ordinary, onGains] = [first(TAX_FIGURES), first(GAINS_TAXES)];
-    const taxes = [ordinary, ordinary !== undefined && onGains === 0 ? undefined : onGains].filter((tax) => tax !== undefined);
+    const taxes = [first(TAX_FIGURES), first(GAINS_TAXES)].filter((tax) => tax !== undefined);
     onlyOne &&= taxes.length > 0 && outputs.every((o) => TAXES.includes(o.name ?? ""));
     if (taxes.length === 0 || stated.taxable_income === undefined) continue;
     const basis = `for a taxable income of ${dollars(Number(stated.taxable_income))}, filing ${FILING[Math.round(Number(stated.filing_status ?? 0))] ?? FILING[0]}.`;
     amounts.set(basis, new Set([...(amounts.get(basis) ?? []), ...taxes.map(dollars)]));
   }
   if (amounts.size === 0) return null;
-  if (onlyOne && amounts.size === 1) return `This is ${[...amounts.keys()][0]}`;
-  return [...amounts].map(([basis, taxes]) => `${[...taxes].join(" and ")} ${taxes.size > 1 ? "are" : "is"} ${basis}`).join(" ");
+  if (onlyOne && amounts.size === 1 && !taxedGains(outcomes).some) return `This is ${[...amounts.keys()][0]}`;
+  return [...amounts].map(([basis, taxes]) => {
+    // A $0 beside another amount says nothing.
+    const named = [...taxes].filter((tax) => tax !== "$0" || taxes.size === 1);
+    return `${named.join(", ").replace(/, ([^ ]*)$/, " and $1")} ${named.length > 1 ? "are" : "is"} ${basis}`;
+  }).join(" ");
+}
+
+/** Whether an answer's calculations have the tax on their stated gains with
+ *  them: how many have a tax at the ordinary rates, and whether every one or
+ *  only some have it. */
+function taxedGains(outcomes: readonly Outcome[]): { taxes: number; every: boolean; some: boolean } {
+  const calls = outcomes.flatMap((outcome) => federal(outcome) ?? []).filter(({ stated }) => stated.taxable_income !== undefined);
+  const having = (...names: string[]) => calls.filter(({ outputs }) => outputs.some((o) => names.includes(o.name ?? "") && typeof o.value === "number"));
+  const basis = ({ stated }: (typeof calls)[number]) => ["taxable_income", "filing_status", ...GAINS].map((name) => Number(stated[name] ?? 0)).join(" ");
+  const taxes = having(...TAX_FIGURES);
+  const onGains = (...names: string[]) => having(...names).filter(({ stated }) => GAINS.some((name) => Number(stated[name]) > 0));
+  const gains = new Set(onGains("capital_gains_tax").map(basis));
+  const every = taxes.every((tax) => gains.has(basis(tax)));
+  return { taxes: taxes.length, every, some: !every && onGains(...GAINS_TAXES).length > 0 };
 }
 
 /** The line under an answer that has a federal tax on a stated taxable income,
@@ -199,15 +216,8 @@ export function incomeLine(outcomes: readonly Outcome[]): string | null {
  *  income, status and gains, is nothing said of gains. If it gave one for some of
  *  them, the line fits each of its amounts. */
 export function creditsLine(outcomes: readonly Outcome[]): string | null {
-  const calls = outcomes.flatMap((outcome) => federal(outcome) ?? []).filter(({ stated }) => stated.taxable_income !== undefined);
-  const having = (...names: string[]) => calls.filter(({ outputs }) => outputs.some((o) => names.includes(o.name ?? "") && typeof o.value === "number"));
-  const basis = ({ stated }: (typeof calls)[number]) => ["taxable_income", "filing_status", ...GAINS].map((name) => Number(stated[name] ?? 0)).join(" ");
-  const taxes = having(...TAX_FIGURES);
-  if (taxes.length === 0) return null;
-  const onGains = (...names: string[]) => having(...names).filter(({ stated }) => GAINS.some((name) => Number(stated[name]) > 0));
-  const gains = new Set(onGains("capital_gains_tax").map(basis));
-  const every = taxes.every((tax) => gains.has(basis(tax)));
-  const some = !every && onGains(...GAINS_TAXES).length > 0;
+  const { taxes, every, some } = taxedGains(outcomes);
+  if (taxes === 0) return null;
   const figure = every
     ? "This is the tax before credits, and the alternative minimum tax isn't in it. "
     : some
