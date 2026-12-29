@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { answers, engineAvailable, SNAP_TEST_PERIOD } from "../../scripts/snap-scenarios";
 import { answerStream } from "./paused-answer";
 import type { Facts } from "./request-builder";
+import type { Given } from "./snap-given";
 import { SNAP_QUESTION, STATE_QUESTION, type ChatTurn } from "./snap-household";
 import { createTools } from "./tools";
 
@@ -11,11 +12,12 @@ const [CA, CO, NY] = ["us-ca-snap", "us-co-snap", "us-ny-snap"];
 const [RENT, COSTS, MANAGING] = ["rental_property_gross_income", "rental_property_business_costs", "average_rental_property_management_hours_per_week"];
 const EARNED = "snap_countable_earned_income";
 const ASKED: ChatTurn[] = [{ role: "user", text: "SNAP? I have no savings and I'm not disabled." }, { role: "assistant", text: `${SNAP_QUESTION} ${STATE_QUESTION}` }, { role: "user", text: "No." }];
+const MONTHS_EARNINGS = "How much does your household earn in a month in all: from jobs before taxes and payroll deductions, and from a business after its costs?";
 const RENT_IS_EARNED =
   "In Colorado, rent counts as earnings if your household manages the property 20 hours a week or more. Axiom hasn't calculated SNAP with it yet. Your county can tell you the amount.";
 
 describe.skipIf(!engineAvailable())("facts that count only together with another one, on the compiled rules", () => {
-  type Result = { kind?: string; error?: string; value?: unknown; hint?: string; outputs?: Array<{ name: string; value: unknown }> };
+  type Result = { kind?: string; error?: string; value?: unknown; hint?: string; taken_as_given?: Given; outputs?: Array<{ name: string; value: unknown }> };
   const context = { toolCallId: "snap-needs-test", messages: [] };
   const call = (program: string, facts: Facts, ...people: Facts[]) => ({
     program, period: SNAP_TEST_PERIOD, facts: { ...answers(program).facts, household_size: people.length, ...facts }, members: people.map((own) => ({ facts: own })),
@@ -70,6 +72,66 @@ describe.skipIf(!engineAvailable())("facts that count only together with another
       expect((await lookup("snap_maximum_allotment", call(CO, rent(1500, 500, 22), owner))).value).toBe(298);
       expect(await lookup("snap_benefit", call(CO, rent(1500, 500, 22), owner))).toMatchObject({ error: RENT_IS_EARNED });
       for (const slug of [CA, NY]) expect(typeof said(await compute(call(slug, {}, owner)))).toBe("number");
+    });
+  });
+
+  describe("a week's pay without the month's earnings", () => {
+    const adult: Facts = { member_age: 30, member_is_us_citizen: true };
+    const WEEKLY = ["member_weekly_wages", "student_self_employment_weekly_earnings"];
+    const earned = (slug: string) => (slug === CO ? EARNED : "snap_gross_monthly_earned_income");
+
+    it.each([CA, CO, NY])("asks for them in %s, for one person and for two", async (slug) => {
+      const pay = { member_weekly_wages: 280 };
+      for (const people of [[{ ...adult, ...pay }], [adult, { ...adult, ...pay }]]) {
+        const tools = createTools(undefined, ASKED);
+        const asked = await compute(call(slug, {}, ...people), tools);
+        expect(asked).toMatchObject({ kind: "fact_missing", error: MONTHS_EARNINGS });
+        expect(asked.hint).toContain(earned(slug));
+        // It stands until the visitor answers.
+        expect(said(await compute(call(slug, { [earned(slug)]: 1204 }, ...people), tools))).toBe("fact_missing");
+        expect(await read([{ args: call(slug, {}, ...people), result: asked }], "You'd get $298.")).toBe(MONTHS_EARNINGS);
+        expect(await lookup("snap_benefit", call(slug, {}, ...people))).toMatchObject({ error: MONTHS_EARNINGS });
+      }
+      // Stated for the household, it's the same.
+      expect(said(await compute(call(slug, pay, adult)))).toBe("fact_missing");
+    });
+
+    it.each([CA, CO, NY])("gives the amount in %s once they're stated, 0 too, and says so", async (slug) => {
+      const [with280, pupil] = [{ ...adult, member_weekly_wages: 280 }, { member_age: 16, member_is_us_citizen: true, member_weekly_wages: 90 }];
+      // By hand: $1,204 less 20% and $209 is $754.20, and 30% of it is $226.26: $298 less $227.
+      const right = await compute(call(slug, { [earned(slug)]: 1204 }, with280));
+      expect(said(right)).toBe(71);
+      expect(right.taken_as_given!.facts).toContain("$1,204 a month in earnings");
+      const none = await compute(call(slug, { [earned(slug)]: 0 }, adult, pupil));
+      expect(said(none)).toBe(546);
+      expect(none.taken_as_given!.facts).toContain("none of the weekly pay counted as income");
+      expect(none.taken_as_given!.facts).not.toMatch(/no [^,]*earnings/);
+      expect((await compute(call(slug, {}, adult))).taken_as_given!.facts).toMatch(/no earnings/);
+    });
+
+    it("asks where earnings of any size bring New York's higher income limit", async () => {
+      // 7 U.S.C. 2014(c); $1,750 of other income is over 130% of the poverty line and under 150%.
+      const other = { snap_total_monthly_unearned_income: 1750 };
+      for (const pay of WEEKLY) expect(await compute(call(NY, other, { ...adult, [pay]: 40 })), pay).toMatchObject({ error: MONTHS_EARNINGS });
+      expect(said(await compute(call(NY, { ...other, [earned(NY)]: 173 }, { ...adult, member_weekly_wages: 40 })))).toBe(24);
+      expect(said(await compute(call(NY, other, adult)))).toBe(0);
+    });
+
+    it("counts 13 / 3 weeks a month", async () => {
+      // One person's $298 falls from $262 a month on: 30% of what is left after 20% and $209 rounds up to $1. $60.50 a week is $260.15 at 4.3 weeks.
+      for (const slug of [CA, CO, NY]) for (const [pay, wanted] of [[60, 298], [60.5, "fact_missing"]] as Array<[number, unknown]>) expect(said(await compute(call(slug, {}, { ...adult, student_self_employment_weekly_earnings: pay }))), `${slug} ${pay}`).toBe(wanted);
+    });
+
+    it("asks nothing where they'd change nothing", async () => {
+      for (const slug of [CA, CO, NY]) {
+        expect(said(await compute(call(slug, {}, { ...adult, member_weekly_wages: 40 })))).toBe(298);
+        expect((await lookup("snap_maximum_allotment", call(slug, {}, { ...adult, member_weekly_wages: 280 }))).value).toBe(298);
+      }
+    });
+
+    it("counts a student's own business", async () => {
+      const student = { ...adult, enrolled_in_college_or_university_degree_program: true, enrolled_at_least_half_time: true, student_self_employment_hours_per_week: 25, student_self_employment_weekly_earnings: 300 };
+      for (const slug of [CA, CO, NY]) expect(await compute(call(slug, {}, student))).toMatchObject({ error: MONTHS_EARNINGS });
     });
   });
 });

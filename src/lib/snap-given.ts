@@ -10,6 +10,7 @@ import type { InputRecord } from "./engine";
 import { buildRequest, isMemberCountSlot, labelFor, PAYS_FOR_CARE, type BuildOptions } from "./request-builder";
 import { LINE_SENTENCES, medicalCounts } from "./snap-cases";
 import { memberFacts } from "./snap-household";
+import { WEEKLY_PAY } from "./snap-members";
 
 type Value = string | number | boolean;
 
@@ -145,7 +146,9 @@ export function takenAsGiven(options: BuildOptions): string {
     const total = sum || amount(or);
     // Costs that the calculation leaves out aren't taken as given (snap-cases.ts has the sentence on them).
     if (total > 0 && none === "medical costs" && !medicalCounts((slot) => [...(sent.get(slot)?.values() ?? [])])) continue;
-    if (total === 0) zeros.push(none);
+    // Pay that was stated for a week and with 0 for the month, such as a pupil's.
+    if (total === 0 && none === "earnings" && WEEKLY_PAY.some((slot) => [...(sent.get(slot)?.values() ?? [])].some((pay) => Number(pay) > 0))) facts.push("none of the weekly pay counted as income");
+    else if (total === 0) zeros.push(none);
     else facts.push(some(dollars(total)));
   }
   const heating = HEATING.filter((slot) => sent.has(slot));

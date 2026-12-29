@@ -379,10 +379,10 @@ describe("the line under a SNAP amount", () => {
 
   it("a refusal beside a result: only a paused State's, a member's and the question are shown", async () => {
     const amount = result("us-ny-snap", given(571, "A"));
-    for (const kind of ["household_facts_missing", "members_missing", "student_facts_missing", "snap_not_determined", "age_contradicts_answer", "care_costs_contradict_answer", "energy_aid_missing"]) {
-      const waits = kind === "care_costs_contradict_answer" || kind === "energy_aid_missing";
+    for (const kind of ["household_facts_missing", "members_missing", "student_facts_missing", "snap_not_determined", "age_contradicts_answer", "care_costs_contradict_answer", "energy_aid_missing", "fact_missing"]) {
+      const waits = ["care_costs_contradict_answer", "energy_aid_missing", "fact_missing"].includes(kind);
       const refusal = result("us-ny-snap", { error: "Refused.", kind, program: "us-ny-snap" });
-      // The questions on care costs and on energy assistance stand alone, whatever amount of that program the answer has besides.
+      // The questions for a fact that another one needs stand alone, whatever amount of that program the answer has besides.
       const answer = waits ? "Refused." : `**$571**\n\n${LINE}`;
       // The question on savings and age, and the one on an age or a disability, stand above an earlier amount, also one from another turn.
       const question = kind === "household_facts_missing" || kind === "age_contradicts_answer";

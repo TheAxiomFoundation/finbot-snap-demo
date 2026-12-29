@@ -122,6 +122,8 @@ export const WORK_HOURS = ["member_weekly_work_hours", "student_paid_employment_
 export const ABAWD_HOURS = ["member_abawd_weekly_work_hours", "member_abawd_monthly_work_hours"];
 
 const OWN_PAY = "student_self_employment_weekly_earnings";
+/** Somebody's pay for a week, from a job or from a student's own business. */
+export const WEEKLY_PAY = ["member_weekly_wages", OWN_PAY];
 /** Whether a student works 20 hours a week in a business of their own, which exempts them only from a weekly pay of 20
  *  times the federal minimum wage on (7 CFR 273.5(b)(5)). */
 const ownBusiness = (facts: Facts) => inCollege(facts) && Number(facts[WORK_HOURS[2]] ?? 0) >= 20;

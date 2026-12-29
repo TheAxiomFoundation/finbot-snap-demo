@@ -8,9 +8,9 @@
  * figure of that calculation is given.
  */
 import type { BuildOptions, Facts } from "./request-builder";
-import { HEATING, withoutUnaskedNo } from "./snap-allowance";
+import { HEATING, withFacts, withoutUnaskedNo } from "./snap-allowance";
 import { memberFacts, type ChatTurn, type HouseholdQuestion } from "./snap-household";
-import { readResults, type MemberRefusal } from "./snap-members";
+import { isNumber, readResults, WEEKLY_PAY, type MemberRefusal } from "./snap-members";
 
 /** A stated fact that needs a second one. */
 export interface Need {
@@ -28,7 +28,27 @@ export interface Need {
   hint?: string;
 }
 
-const NEEDS: readonly Need[] = [...HEATING];
+export const MONTHS_EARNINGS = "How much does your household earn in a month in all: from jobs before taxes and payroll deductions, and from a business after its costs?";
+const [CA, CO, NY] = ["us-ca-snap", "us-co-snap", "us-ny-snap"];
+/** A household's earnings for the month. */
+const earned = (slug: string) => (slug === CO ? "snap_countable_earned_income" : "snap_gross_monthly_earned_income");
+const stated = (everyone: readonly Facts[], name: string) => everyone.some((own) => isNumber(own[name]));
+const sum = (everyone: readonly Facts[], names: readonly string[]) => everyone.flatMap((own) => names.map((name) => Number(own[name]) || 0)).reduce((one, two) => one + two, 0);
+
+/** Somebody's weekly pay counts for the work rules only: the income test and
+ *  the deductions read the household's earnings for the month. A stated 0 stands,
+ *  as for a pupil under 18 (7 CFR 273.9(c)(7)). A month has 4.3 weeks or the
+ *  State's own number (7 CFR 273.10(c)(2)(i)); 13 / 3 is the largest of them. */
+const weeklyPay = (slug: string): Need => ({
+  programs: [slug],
+  open: (everyone) => sum(everyone, WEEKLY_PAY) > 0 && !stated(everyone, earned(slug)),
+  other: (options) => withFacts(options, { [earned(slug)]: Math.ceil((sum(memberFacts(options), WEEKLY_PAY) * 13) / 3) }),
+  answer: "ask",
+  says: MONTHS_EARNINGS,
+  hint: `After the user's next message call again with the month's earnings in \`${earned(slug)}\`, for the household. The pay of a pupil under 18 who lives with a parent doesn't count: it's 0 if nobody else earns anything.`,
+});
+
+const NEEDS: readonly Need[] = [...HEATING, ...[CA, CO, NY].map(weeklyPay)];
 
 /** What stands in place of the results that turn on a second fact, and their
  *  names; null where none of these does. A result about one person reads no
@@ -65,7 +85,7 @@ export async function openNeeds(given: BuildOptions, names: readonly string[], m
   };
 }
 
-const EARNED = "snap_countable_earned_income";
+const EARNED = earned(CO);
 const [RENT, COSTS, MANAGING] = ["rental_property_gross_income", "rental_property_business_costs", "average_rental_property_management_hours_per_week"];
 
 export const RENT_IS_EARNED =
@@ -76,7 +96,7 @@ export const RENT_IS_EARNED =
  *  The rules leave it out of the other income then, and the earnings are an
  *  input of their own. */
 export function earnedRent({ program, facts, members }: Pick<BuildOptions, "program" | "facts" | "members">): number {
-  if (program.slug !== "us-co-snap") return 0;
+  if (program.slug !== CO) return 0;
   const [rent, costs, hours] = [RENT, COSTS, MANAGING].map((name) => most({ facts, members }, name));
   return hours >= 20 ? Math.max(0, rent - costs) : 0;
 }
