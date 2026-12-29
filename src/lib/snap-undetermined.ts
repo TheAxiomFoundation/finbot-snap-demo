@@ -39,13 +39,20 @@ const earnsEnough = (facts: Facts, household: Facts) => {
     !isNumber(facts.member_weekly_wages) && !(hours.length > 0 && hours.every((value) => Number(value) === 0));
 };
 
+const OWN_PAY = "student_self_employment_weekly_earnings";
+/** Whether somebody with a business of their own has a job too: its weekly pay is stated, or the month's earnings are
+ *  more than the business brings. A month has at most five paydays. */
+const jobBeside = (facts: Facts, household: Facts) =>
+  Number(facts.member_weekly_wages ?? 0) > 0 || (isNumber(facts[OWN_PAY]) && EARNINGS.some((name) => Number(household[name] ?? 0) > 5 * Number(facts[OWN_PAY])));
+
 /** Whether the hours of work that somebody states leave open that 20 of them are paid: the student rule reads paid
  *  hours and those in a business of one's own by themselves, and no hours of one say nothing about the other. */
 const maybeTwentyHours = (facts: Facts, household: Facts) => {
   const [all, ...each] = WORK_HOURS.map((name) => (isNumber(facts[name]) ? Number(facts[name]) : null));
   const told = each.reduce<number>((sum, hours) => sum + (hours ?? 0), 0);
   const earns = [...EARNINGS.map((name) => household[name]), facts.member_weekly_wages].some((value) => isNumber(value) && Number(value) > 0);
-  return each.includes(null) && (all === null ? earns && told === 0 : all >= 20 && all > told);
+  const jobOpen = each[0] === null && jobBeside(facts, household);
+  return each.includes(null) && (all === null ? (earns && told === 0) || jobOpen : all >= 20 && all > told);
 };
 
 const STUDENT_TANF = "student_receives_tanf";

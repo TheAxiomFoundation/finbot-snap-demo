@@ -271,6 +271,24 @@ describe.skipIf(!engineAvailable())("on the real engine", () => {
     }
   }, 120_000);
 
+  it("leaves a student open whose job is stated without its hours, whatever the hours in a business of their own are", async () => {
+    const [, PAID, OWN] = HOURS;
+    const WEEKLY = "student_self_employment_weekly_earnings";
+    for (const slug of ["us-ca-snap", "us-ny-snap", COLORADO]) {
+      const answer = async (month: number, own: Facts) => {
+        const result = await compute(slug, { [slug === COLORADO ? EARNED : "snap_gross_monthly_earned_income"]: month, household_shelter_costs_incurred: 1000 }, [{ member_age: 21, enrolled_in_college_or_university_degree_program: true, enrolled_at_least_half_time: true, ...own }]);
+        return result.kind ?? numericOutput(result as unknown as ShapedResult, "snap_benefit");
+      };
+      // By hand: $1,500 less 20% and $209 is $991. Rent of $1,000 over half of it is $504.50, and 30% of the rest is $146: $298 less that.
+      for (const [month, own, expected] of [
+        [1500, { [OWN]: 5, member_weekly_wages: 266 }, "snap_not_determined"], [1500, { [OWN]: 5, [WEEKLY]: 80, member_weekly_wages: 266 }, "snap_not_determined"], [1500, { [OWN]: 5, [WEEKLY]: 80 }, "snap_not_determined"],
+        [1500, { [OWN]: 5, member_weekly_wages: 266, [PAID]: 20 }, 152], [1500, { [OWN]: 5, member_weekly_wages: 266, [PAID]: 10 }, 0],
+        // A business that meets the rule by itself, and one that brings all the earnings.
+        [1500, { [OWN]: 20, [WEEKLY]: 145, member_weekly_wages: 201 }, 152], [400, { [OWN]: 5, [WEEKLY]: 80 }, 0],
+      ] as Array<[number, Facts, string | number]>) expect(await answer(month, own), `${slug} ${month} ${JSON.stringify(own)}`).toBe(expected);
+    }
+  }, 60_000);
+
   it("changes no calculation: the answer is the one from before, or the sentence", async () => {
     // Also with a member's blank on top of a number stated for the household, which hides it as before.
     for (const slug of ["us-ca-snap", "us-ny-snap", COLORADO]) {
