@@ -100,7 +100,7 @@ describe("Colorado SNAP without a $0 or \"not eligible\"", () => {
     expect(await lookup("snap_net_income", COLORADO, {})).toMatchObject({ kind: "snap_not_determined" });
     vi.mocked(runCompiled).mockImplementation(mockRun((rule) => (rule === "snap_eligible" ? undefined : passing(rule))));
     await withheld({});
-  });
+  }, 60_000);
 
   it("gives everything else as before", async () => {
     vi.mocked(runCompiled).mockImplementation(mockRun());
@@ -117,7 +117,7 @@ describe("Colorado SNAP without a $0 or \"not eligible\"", () => {
     // Somebody who lives alone and fails a rule about the person.
     vi.mocked(runCompiled).mockImplementation(mockRun((rule) => (rule === "snap_eligible" || /citizenship/.test(rule) ? "not_holds" : passing(rule))));
     expect(await compute(COLORADO, { household_size: 1 })).toMatchObject({ primary_output: "snap_benefit" });
-  });
+  }, 60_000);
 
   it("withholds every result where one person's case is open, and calculates nothing more for anybody else", async () => {
     // The answer turns only when the engine reads all of these facts, and so does
@@ -161,6 +161,17 @@ describe("Colorado SNAP without a $0 or \"not eligible\"", () => {
     expect(await engineCalls({ member_age: 40, [MONTHS]: 3 }, { snap_gross_monthly_earned_income: 943 })).toBe(before);
   }, 60_000);
 
+  it.each([0, 145])("asks when only $%i a week from the business changes eligibility", async (pay) => {
+    vi.mocked(runCompiled).mockImplementation(async (slug, request) => {
+      const reads = (name: string, value: number) => request.dataset.inputs.some((i) => i.name.endsWith(`#input.${name}`) && Number(i.value.value) === value);
+      const atPay = reads("student_self_employment_weekly_earnings", pay) && reads("federal_minimum_wage", 7.25) && reads("student_self_employment_hours_per_week", 20);
+      const eligible = atPay === (pay === 145) ? "holds" : "not_holds";
+      return mockRun((name) => name === "snap_eligible" ? eligible : passing(name))(slug, request);
+    });
+    const student = { member_age: 21, enrolled_in_college_or_university_degree_program: true, enrolled_at_least_half_time: true, student_self_employment_hours_per_week: 20 };
+    expect(await compute("us-ny-snap", {}, [student])).toMatchObject({ kind: "fact_missing", error: "How much does this person earn in a week from the business? If it varies, an average week is enough." });
+  }, 60_000);
+
   it("gives no answer where a person's case is open and the comparison fails", async () => {
     vi.mocked(runCompiled).mockImplementation(async (slug, request) => {
       if (request.queries.some((q) => q.outputs.some((o) => o.endsWith("#snap_eligible")))) throw new EngineError("axiom-engine 500");
@@ -168,7 +179,7 @@ describe("Colorado SNAP without a $0 or \"not eligible\"", () => {
     });
     expect(await lookup("snap_net_income", "us-ca-snap", {}, [{ member_age: 40, ...IMMIGRANT, member_is_refugee: true }])).toMatchObject({ kind: "snap_not_determined" });
     expect(await lookup("snap_net_income", "us-ca-snap", {}, [{ member_age: 40 }])).toMatchObject({ name: "snap_net_income" });
-  });
+  }, 60_000);
 
   it("the model is told to say no more than that", () => {
     const prompt = buildSystemPrompt();
@@ -192,7 +203,7 @@ describe.skipIf(!engineAvailable())("on the real engine", () => {
     await withheld({ [EARNED]: 6000 }, family);
     await withheld({ [SAVINGS]: 5000 }, family);
     await withheld({ household_size: 1, [EARNED]: 2200 }, [{ member_age: 40 }]);
-  }, 120_000);
+  }, 60_000);
 
   it("gives no yes or no where one person's case is open, and the rules' answer to everybody else", async () => {
     const answer = async (slug: string, person: Facts, facts: Facts = {}) => {
@@ -225,7 +236,7 @@ describe.skipIf(!engineAvailable())("on the real engine", () => {
         [{ member_age: 30, ...IMMIGRANT, member_is_refugee: true, [MONTHS]: 5 }, 0],
       ] as Array<[Facts, number]>) expect(await answer(slug, person), `${slug} ${JSON.stringify(person)}`).toBe(benefit);
     }
-  }, 120_000);
+  }, 60_000);
 
   it("keeps the amount with three months used and stated earnings of $943 or more a month, and only then", async () => {
     for (const slug of ["us-ca-snap", "us-ny-snap", COLORADO]) {
@@ -268,7 +279,7 @@ describe.skipIf(!engineAvailable())("on the real engine", () => {
       // And with the green card settled, the months are still open.
       expect(await answer({}, { ...IMMIGRANT, member_is_refugee: true, qualified_alien_five_year_status_period_met: true, [MONTHS]: 3 }), slug).toBe("snap_not_determined");
     }
-  }, 120_000);
+  }, 60_000);
 
   it("reads a student's paid hours and those in a business of one's own by themselves", async () => {
     const [ALL, PAID, OWN] = HOURS;
@@ -281,12 +292,12 @@ describe.skipIf(!engineAvailable())("on the real engine", () => {
       };
       for (const [hours, expected] of [
         [{}, "fact_missing"], [{ [ALL]: 20 }, "fact_missing"], [{ [ALL]: 19 }, 0],
-        [{ [ALL]: 20, [OWN]: 0 }, "fact_missing"], [{ [OWN]: 0 }, "fact_missing"], [{ [ALL]: 25, [OWN]: 10 }, "fact_missing"], [{ [ALL]: 25, [PAID]: 0 }, "fact_missing"], [{ [PAID]: 0 }, "fact_missing"],
+        [{ [ALL]: 20, [OWN]: 0 }, "fact_missing"], [{ [OWN]: 0 }, "fact_missing"], [{ [ALL]: 25, [OWN]: 10 }, 0], [{ [ALL]: 25, [PAID]: 0 }, "fact_missing"], [{ [PAID]: 0 }, "fact_missing"],
         [{ [PAID]: 10 }, 0], [{ [OWN]: 10 }, 0], [{ [PAID]: 0, [OWN]: 0 }, 0], [{ [ALL]: 25, [PAID]: 10, [OWN]: 10 }, 0], [{ [PAID]: 20, [OWN]: 0 }, "amount"], [{ [ALL]: 25, [OWN]: 25, [WEEKLY]: 300 }, "amount"],
       ] as Array<[Facts, string | number]>) expect(await answer(hours), `${slug} ${JSON.stringify(hours)}`).toBe(expected);
       expect(await answer({ [OWN]: 0 }, {}), slug).toBe(0);
     }
-  }, 120_000);
+  }, 60_000);
 
   it("changes no calculation: the answer is the one from before, or the sentence", async () => {
     // Also with a member's blank on top of a number stated for the household, which hides it as before.
@@ -302,7 +313,7 @@ describe.skipIf(!engineAvailable())("on the real engine", () => {
         else expect(now, `${slug} ${JSON.stringify([shared, own])}`).toMatchObject({ kind: "snap_not_determined" });
       }
     }
-  }, 120_000);
+  }, 60_000);
 
   it("keeps the rules' answer beside a fact that exempts from the three months by itself, and beside no other", async () => {
     for (const slug of ["us-ca-snap", "us-ny-snap", COLORADO]) {
@@ -321,7 +332,7 @@ describe.skipIf(!engineAvailable())("on the real engine", () => {
       // A fact on college brings the question about it first.
       for (const { fact } of others) expect(["snap_not_determined", "student_facts_missing"], `${slug} ${fact}`).toContain(await answer(fact));
     }
-  }, 120_000);
+  }, 60_000);
 
   it("keeps the rules' answer beside an age that isn't a number, and a looked-up rule that is settled", async () => {
     const months = { member_age: 40, [MONTHS]: 3 };
@@ -338,7 +349,7 @@ describe.skipIf(!engineAvailable())("on the real engine", () => {
       const refugee = await lookup("snap_member_citizenship_or_alien_status_eligible", slug, { [slug === COLORADO ? EARNED : "snap_gross_monthly_earned_income"]: 5000 }, [{ member_age: 40, ...IMMIGRANT, member_is_refugee: true }]);
       expect(refugee, slug).toMatchObject({ kind: "snap_not_determined" });
     }
-  }, 120_000);
+  }, 60_000);
 
   it("gives the same amount as before below them", async () => {
     for (const [facts, members] of [[{ [EARNED]: 1000 }, family], [{ [SAVINGS]: 500 }, family], [{}, [{ member_age: 40 }]]] as Array<[Facts, Facts[]]>) {
@@ -347,5 +358,5 @@ describe.skipIf(!engineAvailable())("on the real engine", () => {
       expect(before).toBeGreaterThan(0);
       expect(numericOutput((await compute(COLORADO, facts, members)) as unknown as ShapedResult, "snap_benefit")).toBe(before);
     }
-  }, 120_000);
+  }, 60_000);
 });

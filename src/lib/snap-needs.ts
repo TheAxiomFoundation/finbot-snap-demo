@@ -32,8 +32,8 @@ export interface Need {
   hint?: string;
 }
 
-export const MONTHS_EARNINGS = "How much does your household earn in a month in all: from jobs before taxes and payroll deductions, and from a business after its costs (0 if it makes a loss)? If it varies, an average month is enough. If a job begins or ends in that month, give what you expect for it.";
-export const RENT_HOURS = "How many hours a week does one of you spend managing the rented-out property? If it varies, an average week is enough.";
+export const MONTHS_EARNINGS = "How much does your household earn in a month in all: from jobs before taxes and payroll deductions, and from a business after its costs (0 if it makes a loss, but say so if it's a farm that takes in $1,000 or more a year)? If it varies, an average month is enough. If a job begins or ends in that month, give what you expect for it.";
+export const RENT_HOURS = "How many hours a week do you spend managing the rented-out property? If several of you do it, give the hours of whoever does the most. If it varies, an average week is enough.";
 const [CA, CO, NY] = ["us-ca-snap", "us-co-snap", "us-ny-snap"];
 /** A household's earnings for the month. */
 const earned = (slug: string) => (slug === CO ? "snap_countable_earned_income" : "snap_gross_monthly_earned_income");
@@ -50,8 +50,8 @@ const withEarnings = (slug: string, more = 0) => (options: BuildOptions) => {
 };
 const SEND_EARNINGS = (slug: string) =>
   `After the user's next message call again with the month's earnings in \`${earned(slug)}\`, for the household. The pay of a pupil under 18 who lives with a parent doesn't count: it's 0 if nobody else earns anything. ` +
-  // Only the loss of a farm with $1,000 or more in receipts a year comes off other earnings (7 CFR 273.11(a)(2)(ii)).
-  "What a business earns is 0 if it makes a loss, except for a farm: then say that this calculation doesn't have that and that the local SNAP office can work it out.";
+  // Farm losses offset other income at $1,000 in annual receipts (7 CFR 273.11(a)(2)(ii), 10 CCR 2506-1, 4.403.12(E)).
+  "What a business earns is 0 if it makes a loss, except for a farm that takes in $1,000 or more a year. Then say that this calculation doesn't have that and that the local SNAP office can work it out.";
 
 /** Somebody's weekly pay counts for the work rules only: the income test and
  *  the deductions read the household's earnings for the month. A stated 0 stands,

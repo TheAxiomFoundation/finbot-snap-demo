@@ -142,6 +142,7 @@ function settledBy(own: Facts): Facts {
   return {
     ...(own.member_is_us_citizen === false && unsaid(UNDER_18) && (ageOf(own) ?? 18) < 18 && { [UNDER_18]: true }),
     ...(monthsUsed(own) >= 3 && hours >= 20 && ABAWD_HOURS.every(unsaid) && { [ABAWD_HOURS[0]]: hours }),
+    ...(inCollege(own) && unfitStudent(own)),
   };
 }
 
@@ -164,14 +165,11 @@ export function withSettledFacts(given: BuildOptions): BuildOptions {
   return withStudentFacts(members?.length ? { ...options, members: members.map((member, i) => ({ ...member, facts: { ...member.facts, ...added[i] } })) } : { ...options, facts: { ...facts, ...added[0] } });
 }
 
-/** That a student is disabled or too ill to work, under the name that the student rule reads. */
+/** A student who is unfit for work is exempt at any age (7 CFR 273.5(b)(2)). */
 const unfitStudent = (own: Facts): Facts => ((tooIll(own) || own[CERTIFIED_UNFIT] === true) && own[STUDENT_UNFIT] === undefined ? { [STUDENT_UNFIT]: true } : {});
 
-/** The facts of a student who lives alone, with what the student rule reads
- *  under names of its own: the age (one that isn't stated is 0 there, which
- *  exempts), and that somebody is disabled or too ill to work, which exempts at
- *  any age (7 CFR 273.5(b)(1) and (2); MPP 63-406.12; 10 CCR 2506-1, 4.306.1).
- *  Where it has nothing to decide, the age isn't sent under its name. */
+/** The age of a student who lives alone, under the name the student rule reads
+ *  when it applies (7 CFR 273.5(b)(1), MPP 63-406.12, 10 CCR 2506-1, 4.306.1). */
 function withStudentFacts(options: BuildOptions): BuildOptions {
   const { program, facts, members } = options;
   if (program.program_id !== "snap" || householdSize(options) !== 1) return options;
@@ -180,10 +178,7 @@ function withStudentFacts(options: BuildOptions): BuildOptions {
   // Two ages that differ stay for the check on them.
   const outside = outsideStudentRule(own) && !agesDiffer(own);
   const [from, to] = outside ? [STUDENT_AGE, AGE] : [AGE, STUDENT_AGE];
-  const added: Facts = {
-    ...(isNumber(own[from]) && !isNumber(own[to]) && { [to]: own[from] }),
-    ...unfitStudent(own),
-  };
+  const added: Facts = isNumber(own[from]) && !isNumber(own[to]) ? { [to]: own[from] } : {};
   const known = new Set((program.inputs[program.member_entity ?? ""] ?? []).map(({ name }) => name));
   if (!Object.keys(added).every((name) => known.has(name))) return options;
   const sent = (stated: Facts = {}): Facts => Object.fromEntries(Object.entries(stated).filter(([name]) => !outside || name !== STUDENT_AGE));
@@ -243,11 +238,10 @@ export async function everybodyPasses(options: BuildOptions, size: number | null
   const listed: MemberSpec[] = options.members?.length ? options.members : Array.from({ length: Math.min(size ?? 1, 20) }, () => ({}));
   const everyone = memberFacts({ facts: options.facts, members: listed });
   const wage = federalWage(program);
-  // Whoever is read as a student needs the wage too. Beside it a pay that isn't stated is 0, and the business
-  // doesn't matter for somebody who can't work (7 CFR 273.5(b)(2)).
+  // The student rule compares weekly earnings with 20 times the federal minimum wage (7 CFR 273.5(b)(5)).
   const strict = (own: Facts): Facts => {
     const read = readStrictly(own);
-    return wage !== null && ownBusiness({ ...own, ...read }) ? { ...read, ...unfitStudent(own), [FEDERAL_WAGE]: wage } : read;
+    return wage !== null && ownBusiness({ ...own, ...read }) ? { ...read, [FEDERAL_WAGE]: wage } : read;
   };
   const members = listed.map((member, i) => ({
     ...member,

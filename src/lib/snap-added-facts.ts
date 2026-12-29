@@ -40,7 +40,7 @@ const WIN: AddedFact = {
   means:
     "The household was getting SNAP on the day somebody in it received a cash prize from a single game, and SNAP hasn't been approved again since. That day counts, not the day of the game. " +
     "Before taxes, it's at least the resource limit for households with somebody 60 or over or disabled; of a shared bet only the household's part counts. Don't send it for a household that wasn't getting SNAP when the money came.",
-  instead: "After a large cash lottery or gambling win while getting SNAP, a household can't get SNAP until it meets the income and resource limits again. The local SNAP office can say whether it does.",
+  instead: "After a large cash lottery or gambling prize received while getting SNAP, a household can't get SNAP until it meets the income and resource limits again. The local SNAP office can say whether it does.",
 };
 
 export const ADDED_FACTS: Readonly<Record<string, readonly AddedFact[]>> = {
@@ -56,10 +56,10 @@ export const ADDED_FACTS: Readonly<Record<string, readonly AddedFact[]>> = {
       can_raise: true,
     },
     {
-      // 7 CFR 273.11(j)
+      // 7 CFR 273.11(j)(5) and (6)
       name: "calworks_reduced_as_penalty",
       means: "CalWORKs is cut as a penalty, the cash aid case is still open, and the person whom the penalty is for was getting CalFresh when they didn't do what was required, whenever the penalty began. " +
-        "It goes along when that person moves into another household in California.",
+        "Don't send it if that person has since become ineligible for CalWORKs for another reason or their case is closed. It follows the person only on a move to another household within California.",
       instead: "CalFresh doesn't go up when CalWORKs is cut as a penalty. This calculation doesn't have the cash aid from before the cut. The county can say which amount applies.",
     },
     {

@@ -427,7 +427,12 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
     // A question about the person leaves every result open. It's put together with what else is missing.
     const found = question ? { answer: open && benefit.some((name) => open.differ.has(name)) ? open.answer : question, differ: new Set([...names, ...benefit]) } : open;
     if (!found) return null;
-    const { answer, differ } = found;
+    const { answer: original, differ } = found;
+    const { questions, ...answer } = { questions: [] as string[], ...original };
+    const asked = questions.filter((q) => chat?.some(({ role, text }) => role === "assistant" && text.includes(q)));
+    if (asked.length) {
+      answer.error = questions.map((q) => asked.includes(q) ? `Axiom can't give an amount without this: ${q}` : q).join(" ") + " If you don't know, your State's SNAP office can work it out.";
+    }
     // A figure behind a benefit that is the same either way is left out by itself.
     if (!benefit.some((name) => differ.has(name))) return { differ, instead: { error: answer.error, hint: "This figure turns on it, so it isn't given. Say so with the sentences in `error`, word for word. What else was calculated stands." } };
     if (names.some((name) => differ.has(name))) {

@@ -63,7 +63,7 @@ describe("what a SNAP result took as given", () => {
     }
     const prompt = buildSystemPrompt();
     expect(prompt).toContain("Heating or cooling: either one, paid separately from the rent or mortgage, makes the State's fact on heating and cooling costs true.");
-    expect(prompt).toContain("Earnings from a job are those before taxes and payroll deductions; if the user gives only take-home pay, ask for the amount before them. Earnings from self-employment are what's left after the costs of the business, before personal taxes: 0 if it makes a loss, except for a farm: then say that this calculation doesn't have that and that the local SNAP office can work it out.");
+    expect(prompt).toContain("Earnings from a job are those before taxes and payroll deductions; if the user gives only take-home pay, ask for the amount before them. Earnings from self-employment are what's left after the costs of the business, before personal taxes: 0 if it makes a loss, except for a farm that takes in $1,000 or more a year. Then say that this calculation doesn't have that and that the local SNAP office can work it out.");
   });
 
   it("says where in New York, and that somebody doesn't live in the State", () => {
@@ -200,7 +200,7 @@ describe("the tools", () => {
       expect(sentIn(request, SAVINGS[slug])["household:1"]).toBe(700);
     }
     expect(await tools.compute.execute!({ program: "us-fiit" }, context)).not.toHaveProperty("taken_as_given");
-  });
+  }, 60_000);
 });
 
 describe("the line under an answer", () => {

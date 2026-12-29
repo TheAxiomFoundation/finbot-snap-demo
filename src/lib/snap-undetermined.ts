@@ -34,6 +34,8 @@ const NO_WAIT = ["member_is_refugee", "member_is_asylee", "member_has_deportatio
 const EXEMPT_MONTHLY_EARNINGS = 943;
 const MAYBE_EXEMPT_MONTHLY_EARNINGS = 870;
 const GAVE_UP_WORK = "member_voluntarily_quit_or_reduced_work_below_30_hours_without_good_cause";
+// Self-employment also counts for the weekly exemption (7 CFR 273.7(b)(1)(vii)).
+const businessExempts = (facts: Facts) => monthsUsed(facts) > 3 && !isNumber(facts.member_weekly_wages) && Number(facts[OWN_PAY]) >= 217.50;
 const EARNINGS = ["snap_gross_monthly_earned_income", "snap_countable_earned_income"];
 const earnsEnough = (facts: Facts, household: Facts, least = EXEMPT_MONTHLY_EARNINGS) => {
   const hours = [...WORK_HOURS, ...ABAWD_HOURS].map((name) => facts[name]).filter(isNumber);
@@ -45,13 +47,15 @@ const earnsEnough = (facts: Facts, household: Facts, least = EXEMPT_MONTHLY_EARN
 export const weeksPayOpen = (everyone: readonly Facts[]) => everyone.length === 1 && everyone[0][GAVE_UP_WORK] === true && earnsEnough(everyone[0], everyone[0], MAYBE_EXEMPT_MONTHLY_EARNINGS);
 export const withWeeksPay = ({ members, ...call }: BuildOptions): BuildOptions => ({ ...call, members: [{ ...members?.[0], facts: { ...members?.[0]?.facts, member_weekly_wages: 218 } }] });
 
-/** Whether the hours of work that somebody states leave open that 20 of them are paid: the student rule reads paid
- *  hours and those in a business of one's own by themselves, and no hours of one say nothing about the other. */
+/** A student's business requires 20 hours and 20 times the federal minimum wage (7 CFR 273.5(b)(5)). */
+const studentPay = { [OWN_PAY]: 145, [FEDERAL_WAGE]: 7.25 };
 const maybeTwentyHours = (facts: Facts, household: Facts) => {
-  const [all, ...each] = WORK_HOURS.map((name) => (isNumber(facts[name]) ? Number(facts[name]) : null));
-  const told = each.reduce<number>((sum, hours) => sum + (hours ?? 0), 0);
+  const [all, job, business] = WORK_HOURS.map((name) => (isNumber(facts[name]) ? Number(facts[name]) : null));
+  const told = (job ?? 0) + (business ?? 0);
+  if ((job !== null && business !== null) || (all !== null && all - told < 20)) return false;
+  if (job !== null && isNumber(facts[OWN_PAY])) return Number(facts[OWN_PAY]) >= studentPay[OWN_PAY];
   const earns = [...EARNINGS.map((name) => household[name]), ...WEEKLY_PAY.map((name) => facts[name])].some((value) => isNumber(value) && Number(value) > 0);
-  return each.includes(null) && (all === null ? earns && told === 0 : all >= 20 && all > told);
+  return all !== null || (earns && told === 0);
 };
 
 const STUDENT_TANF = "student_receives_tanf";
@@ -84,12 +88,13 @@ export const WEEKS_PAY_HINT = "After the user's next message call again with it 
 const HOURS = "How many hours a week does this person work, and is that in a job or in a business of their own? If it varies, an average week is enough.";
 const HOURS_HINT = `After the user's next message call again with all of them as \`${WORK_HOURS[0]}\`, and for a student those in a job as \`${WORK_HOURS[1]}\` and those in the business as \`${WORK_HOURS[2]}\`.`;
 
+type Addition = Facts | ((facts: Facts) => Facts);
 /** What a person's facts can say, and the facts that the rules would need beside
  *  them. If those change the answer, the answer is open. `work` marks the cases
  *  on the work rule, `against` the one that can only take an answer away, and
  *  `student` those of which a student has stated a part. In a case with a
  *  question the rules are complete, and only a fact is missing. */
-const OPEN_CASES: ReadonlyArray<{ about: string; work?: true; against?: true; student?: true; asks?: string; hint?: string; ends?: readonly Facts[]; when: (facts: Facts, household: Facts) => boolean; add: Facts | ((facts: Facts) => Facts) }> = [
+const OPEN_CASES: ReadonlyArray<{ about: string; work?: true; against?: true; student?: true; asks?: string; hint?: string; ends?: readonly Addition[]; when: (facts: Facts, household: Facts) => boolean; add: Addition }> = [
   {
     // No five-year wait, also after the green card (8 U.S.C. 1612(a)(2)(A), 1613(b)(1);
     // 7 CFR 273.4(a)(6)(ii)(B)-(D) and (iv)). The rules ask for it in two facts of their own.
@@ -124,7 +129,7 @@ const OPEN_CASES: ReadonlyArray<{ about: string; work?: true; against?: true; st
     // Somebody who gave up a job is out for that (7 CFR 273.7(j)).
     about: "adults who earn $217.50 a week or more",
     work: true,
-    when: (facts, household) => monthsUsed(facts) > 3 && facts[GAVE_UP_WORK] !== true && earnsEnough(facts, household, MAYBE_EXEMPT_MONTHLY_EARNINGS),
+    when: (facts, household) => businessExempts(facts) || (monthsUsed(facts) > 3 && facts[GAVE_UP_WORK] !== true && earnsEnough(facts, household, MAYBE_EXEMPT_MONTHLY_EARNINGS)),
     add: { member_weekly_wages: 218 },
     asks: WEEKS_PAY,
     hint: WEEKS_PAY_HINT,
@@ -133,7 +138,7 @@ const OPEN_CASES: ReadonlyArray<{ about: string; work?: true; against?: true; st
     // The same 20 hours, for somebody who states only what a business of their own earns.
     about: "adults with a business of their own",
     work: true,
-    when: (facts) => monthsUsed(facts) >= 3 && Number(facts[OWN_PAY] ?? 0) > 0 && ![...WORK_HOURS, ...ABAWD_HOURS].some((name) => isNumber(facts[name])),
+    when: (facts) => monthsUsed(facts) >= 3 && !businessExempts(facts) && Number(facts[OWN_PAY] ?? 0) > 0 && ![...WORK_HOURS, ...ABAWD_HOURS].some((name) => isNumber(facts[name])),
     add: { [ABAWD_HOURS[0]]: 20 },
     asks: HOURS,
     hint: HOURS_HINT,
@@ -152,7 +157,8 @@ const OPEN_CASES: ReadonlyArray<{ about: string; work?: true; against?: true; st
     about: "students who work 20 hours a week",
     student: true,
     when: (facts, household) => inCollege(facts) && maybeTwentyHours(facts, household),
-    add: (facts) => exempt(facts, { [WORK_HOURS[1]]: 20 }),
+    add: (facts) => exempt(facts, isNumber(facts[WORK_HOURS[1]])
+      ? { [WORK_HOURS[2]]: 20, ...(!isNumber(facts[OWN_PAY]) && studentPay) } : { [WORK_HOURS[1]]: 20 }),
     asks: HOURS,
     hint: HOURS_HINT,
   },
@@ -163,7 +169,7 @@ const OPEN_CASES: ReadonlyArray<{ about: string; work?: true; against?: true; st
     when: ownPayOpen,
     add: { [WORK_HOURS[2]]: 0 },
     // Nothing, and 20 times the federal minimum wage: each decides by itself, whatever the hours in a job are.
-    ends: [0, 145].map((pay) => ({ [OWN_PAY]: pay, [FEDERAL_WAGE]: 7.25 })),
+    ends: [{ ...studentPay, [OWN_PAY]: 0 }, (facts) => facts[GAVE_UP_WORK] === true ? exempt(facts, studentPay) : studentPay],
     asks: "How much does this person earn in a week from the business? If it varies, an average week is enough.",
     hint: `After the user's next message call again with it as \`${OWN_PAY}\` for this person.`,
   },
@@ -208,15 +214,20 @@ const openCase = ([{ about }, ...more]: typeof OPEN_CASES) =>
 
 /** The questions for somebody who lives alone, where nothing but such facts is open, for the table of facts that need another one (snap-needs.ts). */
 export function personNeeds(options: BuildOptions): Need[] {
-  const cases = options.program.program_id === "snap" && householdSize(options) === 1 ? casesOf(options) : [];
-  if (!cases.every(({ asks }) => asks)) return [];
+  if (options.program.program_id !== "snap" || householdSize(options) !== 1) return [];
+  const cases = casesOf(options);
+  const [person] = memberFacts(options);
+  // An eligible half-time student is exempt even after leaving a job (7 CFR 273.7(b)(1)(viii)).
+  if (businessExempts(person) || cases.some(({ asks, student }) => !asks || (student && person[GAVE_UP_WORK] === true))) return [];
   return cases.map((one) => ({ programs: [options.program.slug], open: () => true, other: (call) => withCases(call, [one]), answer: "ask", says: one.asks!, hint: one.hint }));
 }
 
-export const wordsOf = (needs: readonly Need[]) => [...new Set(needs.map(({ says }) => says))].join(" ");
+const questionsOf = (needs: readonly Need[]) => [...new Set(needs.map(({ says }) => says))];
+export const wordsOf = (needs: readonly Need[]) => questionsOf(needs).join(" ");
 /** The questions of these needs, in one message. */
 export const askFor = (program: string, needs: readonly Need[]): HouseholdQuestion => ({
   error: wordsOf(needs),
+  questions: questionsOf(needs),
   kind: (needs.length === 1 && needs[0].kind) || "fact_missing",
   program,
   hint: `No amount is given yet. The app puts this question to the user as your reply. Don't answer it yourself: ask and wait. ${[...new Set(needs.map(({ hint }) => hint))].join(" ")}`,
@@ -270,8 +281,10 @@ async function openPerson(options: BuildOptions): Promise<UndeterminedSnap | Hou
   };
 }
 
-/** Whether the income is over Colorado's higher limit, twice the poverty line (10 CCR 2506-1, 4.401.1). */
+/** Whether the income is over Colorado's higher limit, twice the poverty line (10 CCR 2506-1, 4.401.1). There is
+ *  none for a household with somebody who is 60 or over or disabled (7 CFR 273.9(a)). */
 async function overHigherLimit(options: BuildOptions): Promise<boolean> {
+  if (memberFacts(options).some((own) => own.snap_member_is_elderly_or_disabled === true || (ageOf(own) ?? 0) >= 60)) return false;
   const [INCOME, LIMIT] = ["snap_gross_monthly_income", "co_snap_expanded_categorical_gross_income_limit"];
   const found = await readResults(options, [INCOME, LIMIT]);
   return found !== null && Number(found.values[INCOME]) > Number(found.values[LIMIT]);
