@@ -82,11 +82,11 @@ export function ageContradiction(program: CatalogProgram, household: Household):
     return {
       error:
         `${benefits.join(" and ")} ${benefits.length > 1 ? "get" : "gets"} disability benefits, and SNAP counts only some of them as a disability. ` +
-        "Is it Social Security disability, SSI, a government pension for a permanent disability, or a VA benefit that is rated or paid as total or is for aid and attendance or being housebound?",
+        "Do they get Social Security disability, SSI, Medicaid because of a disability, a government pension for a permanent disability, or a VA benefit that is rated or paid as total or is for aid and attendance or being housebound?",
       kind: "age_contradicts_answer",
       program: program.slug,
       hint:
-        `Nothing was calculated. ${ELDERLY_SLOT} is true for the benefits that the question names. It's false for a lower VA rating, a State's short-term disability insurance, workers' compensation and an employer's insurance. ` +
+        `Nothing was calculated. ${ELDERLY_SLOT} is true for the benefits that the question names, with Medicaid because of a disability. It's false for somebody who gets only a lower VA rating, a State's short-term disability insurance, workers' compensation and an employer's insurance. ` +
         "If the user has already said in the chat which one it is, call again at once with true or false. Otherwise the app puts the question to the user: don't answer it yourself, and wait.",
     };
   }
