@@ -738,8 +738,8 @@ describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real en
       [{ [PAY]: 300, federal_minimum_wage: 16.5 }, paid], [{ [PAY]: 300, federal_or_state_minimum_wage: 16.5 }, paid], [{ [PAY]: 100, federal_minimum_wage: 7.25 }, 0], [{ [PAY]: 100, federal_minimum_wage: 0 }, 0],
     ] as Array<[Facts, number | null]>) {
       const { members: _members, ...household } = alone(own);
-      // Of the one member, and among the household's facts.
-      for (const call of [alone(own), { ...household, facts: { ...household.facts, ...student, ...own } }]) {
+      // Of the one member, among the household's facts, and some here and some there.
+      for (const call of [alone(own), { ...household, facts: { ...household.facts, ...student, ...own } }, ...(PAY in own ? [{ ...household, facts: { ...household.facts, ...student }, members: [{ facts: own }] }, { ...household, facts: { ...household.facts, ...own }, members: [{ facts: student }] }] : [])]) {
         const results = [await tools.compute.execute!(call, context), await tools.lookup_value.execute!({ ...call, output: "snap_benefit" }, context)];
         if (right === null) for (const one of results) expect(one, JSON.stringify(own)).toMatchObject({ kind: "snap_not_determined", error: OPEN });
         else expect([benefitOf(results[0]), (results[1] as { value?: unknown }).value], JSON.stringify(own)).toEqual([right, right]);
@@ -748,8 +748,11 @@ describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real en
     // Each of two for themselves.
     for (const [one, other] of [[100, 200], [200, 100], [100, 100], [200, ""]]) expect(await tools.compute.execute!(both({ [PAY]: one }, { [PAY]: other }), context), `${one} ${other}`).toMatchObject({ kind: "member_cannot_get_snap", program: slug });
     expect(benefitOf(await tools.compute.execute!(both({ [PAY]: 200 }, { [PAY]: 145 }), context))).toBeGreaterThan(paid);
-    // A stated federal wage stays for what else reads it.
+    // A stated federal wage stays for what else reads it, and the app sets none where the student rule doesn't need it.
     if (slug === "us-co-snap") {
+      for (const own of [{ [PAY]: 300, member_age: 40, enrolled_in_college_or_university_degree_program: false }, { [PAY]: 100, member_age: 40, enrolled_in_college_or_university_degree_program: false }, { [PAY]: 145 }] as Facts[]) {
+        for (const output of ["weekly_earnings_below_federal_minimum_wage_thirty_hour_standard", "employment_unsuitable_due_to_insufficient_wages", "employment_offer_unsuitable"]) expect(await tools.lookup_value.execute!({ ...alone(own), output }, context), `${output} ${JSON.stringify(own)}`).toMatchObject({ value: "not_holds" });
+      }
       for (const [wage, value] of [[7.25, 5.8], [16.5, 0]]) expect(await tools.lookup_value.execute!({ ...alone({ enrolled_in_college_or_university_degree_program: false, federal_minimum_wage: wage }), output: "applicable_suitable_employment_hourly_wage" }, context), String(wage)).toMatchObject({ value });
     }
   }, 120_000);
