@@ -45,9 +45,9 @@ describe("facts that the app takes and no rule reads", () => {
     }
     // Whom the law doesn't count, the assistant leaves out: 7 CFR 273.1(e), 273.11(r) and 273.11(j).
     const means = Object.fromEntries(addedFacts(CA).map((one) => [one.name, one.means]));
-    for (const words of ["a lockout", "can't work because of one", "60 or over", "unfit for work", "a child under 6", "at least half time", "unemployment benefits", "Having a job isn't such a reason"]) expect(means[STRIKE]).toContain(words);
-    for (const words of ["while the household was getting SNAP", "hasn't been approved again since", "wasn't getting SNAP when it won"]) expect(means[WIN]).toContain(words);
-    for (const words of ["still open", "already getting CalFresh when the penalty began"]) expect(means[CUT]).toContain(words);
+    for (const words of ["a lockout", "can't work because of one", "60 or over", "unfit for work", "responsible for the care of a child under 6", "at least half time in a recognized school, training program or college", "unemployment benefits", "took part regularly in", "Having a job isn't such a reason"]) expect(means[STRIKE]).toContain(words);
+    for (const words of ["was getting SNAP on the day somebody in it received a cash prize", "hasn't been approved again since", "wasn't getting SNAP when the money came"]) expect(means[WIN]).toContain(words);
+    for (const words of ["still open", "was getting CalFresh when they didn't do what was required", "moves into another household in California"]) expect(means[CUT]).toContain(words);
     expect(addedFacts(CO)).toEqual([]);
     expect(addedFacts("constructor")).toEqual([]);
   });

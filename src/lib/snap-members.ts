@@ -164,6 +164,9 @@ export function withSettledFacts(given: BuildOptions): BuildOptions {
   return withStudentFacts(members?.length ? { ...options, members: members.map((member, i) => ({ ...member, facts: { ...member.facts, ...added[i] } })) } : { ...options, facts: { ...facts, ...added[0] } });
 }
 
+/** That a student is disabled or too ill to work, under the name that the student rule reads. */
+const unfitStudent = (own: Facts): Facts => ((tooIll(own) || own[CERTIFIED_UNFIT] === true) && own[STUDENT_UNFIT] === undefined ? { [STUDENT_UNFIT]: true } : {});
+
 /** The facts of a student who lives alone, with what the student rule reads
  *  under names of its own: the age (one that isn't stated is 0 there, which
  *  exempts), and that somebody is disabled or too ill to work, which exempts at
@@ -179,7 +182,7 @@ function withStudentFacts(options: BuildOptions): BuildOptions {
   const [from, to] = outside ? [STUDENT_AGE, AGE] : [AGE, STUDENT_AGE];
   const added: Facts = {
     ...(isNumber(own[from]) && !isNumber(own[to]) && { [to]: own[from] }),
-    ...((tooIll(own) || own[CERTIFIED_UNFIT] === true) && own[STUDENT_UNFIT] === undefined && { [STUDENT_UNFIT]: true }),
+    ...unfitStudent(own),
   };
   const known = new Set((program.inputs[program.member_entity ?? ""] ?? []).map(({ name }) => name));
   if (!Object.keys(added).every((name) => known.has(name))) return options;
@@ -240,10 +243,11 @@ export async function everybodyPasses(options: BuildOptions, size: number | null
   const listed: MemberSpec[] = options.members?.length ? options.members : Array.from({ length: Math.min(size ?? 1, 20) }, () => ({}));
   const everyone = memberFacts({ facts: options.facts, members: listed });
   const wage = federalWage(program);
-  // Whoever is read as a student needs the wage too. Beside it a pay that isn't stated is 0.
+  // Whoever is read as a student needs the wage too. Beside it a pay that isn't stated is 0, and the business
+  // doesn't matter for somebody who can't work (7 CFR 273.5(b)(2)).
   const strict = (own: Facts): Facts => {
     const read = readStrictly(own);
-    return wage !== null && ownBusiness({ ...own, ...read }) ? { ...read, [FEDERAL_WAGE]: wage } : read;
+    return wage !== null && ownBusiness({ ...own, ...read }) ? { ...read, ...unfitStudent(own), [FEDERAL_WAGE]: wage } : read;
   };
   const members = listed.map((member, i) => ({
     ...member,

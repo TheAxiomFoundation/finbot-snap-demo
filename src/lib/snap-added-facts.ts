@@ -29,16 +29,17 @@ const STRIKE: AddedFact = {
   name: "household_contains_striking_member",
   means:
     "Somebody in the household is on strike this month. Don't send it for a lockout, nor for somebody who isn't on strike but can't work because of one. " +
-    "Nor if, the day before the strike, the striker was under 16 or 60 or over, was unfit for work, cared for a child under 6 or for somebody who can't care for themselves, " +
-    "was in school or college at least half time, got unemployment benefits, met the work rules for cash assistance, or was in a drug or alcohol treatment program. Having a job isn't such a reason.",
+    "Nor if, the day before the strike, the striker was under 16 or 60 or over, was unfit for work, was responsible for the care of a child under 6 or of somebody who can't care for themselves, " +
+    "was at least half time in a recognized school, training program or college, got unemployment benefits, met the work rules for cash assistance, or took part regularly in a drug or alcohol treatment program. " +
+    "Having a job isn't such a reason.",
   instead: "With somebody on strike, SNAP can depend on the household's income from before the strike, which this calculation doesn't have. The local SNAP office can work it out.",
 };
 const WIN: AddedFact = {
   // 7 U.S.C. 2015(s); 7 CFR 273.11(r): a household that is certified when it wins.
   name: "substantial_lottery_or_gambling_winnings_received",
   means:
-    "Somebody in the household won a cash prize in a single game while the household was getting SNAP, and SNAP hasn't been approved again since. Before taxes, it's at least the resource limit " +
-    "for households with somebody 60 or over or disabled; of a shared bet only the household's part counts. Don't send it for a household that wasn't getting SNAP when it won.",
+    "The household was getting SNAP on the day somebody in it received a cash prize from a single game, and SNAP hasn't been approved again since. That day counts, not the day of the game. " +
+    "Before taxes, it's at least the resource limit for households with somebody 60 or over or disabled; of a shared bet only the household's part counts. Don't send it for a household that wasn't getting SNAP when the money came.",
   instead: "After a large cash lottery or gambling win while getting SNAP, a household can't get SNAP until it meets the income and resource limits again. The local SNAP office can say whether it does.",
 };
 
@@ -57,7 +58,8 @@ export const ADDED_FACTS: Readonly<Record<string, readonly AddedFact[]>> = {
     {
       // 7 CFR 273.11(j)
       name: "calworks_reduced_as_penalty",
-      means: "CalWORKs is cut as a penalty, the cash aid case is still open, and the household was already getting CalFresh when the penalty began.",
+      means: "CalWORKs is cut as a penalty, the cash aid case is still open, and the person whom the penalty is for was getting CalFresh when they didn't do what was required, whenever the penalty began. " +
+        "It goes along when that person moves into another household in California.",
       instead: "CalFresh doesn't go up when CalWORKs is cut as a penalty. This calculation doesn't have the cash aid from before the cut. The county can say which amount applies.",
     },
     {

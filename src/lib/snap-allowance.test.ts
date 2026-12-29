@@ -121,7 +121,7 @@ describe.skipIf(!engineAvailable())("results that turn on a heating allowance, o
   it("in a chat a no counts once the app has asked, or the visitor has spoken of such help", async () => {
     const no = call(CA, { ...RENT, [ENERGY_AID]: false }, old);
     const words = (text: string): ChatTurn[] => [{ role: "user", text: `I'm older than 60 and have no savings. ${text}` }];
-    for (const chat of [ASKED, words("I never got LIHEAP."), words("No energy assistance."), words("I don't get HEAP."), words("I get no utility assistance.")]) {
+    for (const chat of [ASKED, words("I never got LIHEAP."), words("No energy assistance."), words("I don't get HEAP."), words("I get no utility assistance."), words("No low-income energy program has ever paid my bills."), words("None of those heating programs pays for me.")]) {
       expect(benefit(await compute(no, createTools(undefined, chat))), chat.at(-1)!.text).toBe(92);
     }
     for (const chat of [SAID, words("Heat is in the rent."), words("My son helped to pay for the gas."), words("Nobody helps with my heating bills."), words("My utility payments are in the rent."), words("I need help with my food bills."), words("Can you help? I pay for utilities."), words("I've got a heap of bills."), words("I pay $800 rent and get $1,200."), [...words("OK?"), { role: "assistant" as const, text: "Heating assistance may help." }]]) {

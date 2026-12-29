@@ -223,6 +223,10 @@ describe.skipIf(!engineAvailable())("facts that count only together with another
         expect(said(await compute(call(CO, facts, { ...quit, member_weekly_wages: 200 })))).toBe(0);
       }
       expect(said(await compute(call(CO, month(CO, 1696), quit)))).toBe("fact_missing");
+      // Over Colorado's own limit too, $2,610 for one person, there's no amount either way.
+      const { [GAVE_UP]: _quit, ...person } = quit;
+      for (const own of [quit, { ...person, [MONTHS]: 5 }]) for (const [pay, wanted] of [[2610, "snap_not_determined"], [2611, 0], [5000, 0]] as Array<[number, unknown]>) expect(said(await compute(call(CO, month(CO, pay), own))), `${pay} ${JSON.stringify(own)}`).toBe(wanted);
+      expect(said(await compute(call(CO, month(CO, 5000), person)))).toBe("snap_not_determined");
       for (const slug of [CA, NY]) expect(said(await compute(call(slug, month(slug, 1700), quit))), slug).toBe("fact_missing");
     });
 

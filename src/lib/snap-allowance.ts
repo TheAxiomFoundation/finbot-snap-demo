@@ -28,7 +28,7 @@ const NY_HEATING = "household_incurred_or_anticipated_heating_or_cooling_costs_s
 const NY_EXCESS = "household_in_central_meter_housing_charged_only_for_excess_heating_or_cooling";
 
 /** The names of such a program. Help from the family is none, and neither is a payment that the visitor makes. */
-const AID_WORDS = [/\bliheap\b/i, /\bHEAP\b/, /\b(energy|utility|heating|fuel) (assistance|aid|subsidy)\b/i];
+const AID_WORDS = [/\bliheap\b/i, /\bHEAP\b/, /\b(energy|utility|heating|fuel) (assistance|aid|subsidy)\b/i, /\b(energy|heating|fuel) programs?\b/i];
 /** Whether the app has asked for the energy assistance, or the visitor has spoken of one. */
 const spokenOfAid = (chat: readonly ChatTurn[]) =>
   chat.some(({ role, text }) => (role === "assistant" ? text.includes(ENERGY_AID_QUESTION) : AID_WORDS.some((words) => words.test(text))));

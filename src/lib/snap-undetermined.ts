@@ -10,12 +10,12 @@
  * that somebody qualifies holds either way; one that nobody does may be wrong.
  */
 import { EngineError, readOutput, runCompiled } from "./engine";
-import { buildRequest, queryKey, resolveOutput, type BuildOptions, type Facts } from "./request-builder";
+import { buildRequest, FEDERAL_WAGE, queryKey, resolveOutput, type BuildOptions, type Facts } from "./request-builder";
 import { memberFacts, statedAge, type HouseholdQuestion } from "./snap-household";
 import { settlesTimeLimit } from "./snap-member-facts";
 import type { Need } from "./snap-needs";
 import {
-  ABAWD_HOURS, ageOf, CERTIFIED_UNFIT, everybodyPasses, householdSize, inCollege, isNumber, letIn, monthsUsed, MONTHS_USED, OWN_PAY, ownPayOpen, tooIll, UNDER_18, underStudentRule, WEEKLY_PAY, WORK_HOURS,
+  ABAWD_HOURS, ageOf, CERTIFIED_UNFIT, everybodyPasses, householdSize, inCollege, isNumber, letIn, monthsUsed, MONTHS_USED, OWN_PAY, ownPayOpen, readResults, tooIll, UNDER_18, underStudentRule, WEEKLY_PAY, WORK_HOURS,
 } from "./snap-members";
 
 /** What the visitor reads in place of the result, by program. */
@@ -89,7 +89,7 @@ const HOURS_HINT = `After the user's next message call again with all of them as
  *  on the work rule, `against` the one that can only take an answer away, and
  *  `student` those of which a student has stated a part. In a case with a
  *  question the rules are complete, and only a fact is missing. */
-const OPEN_CASES: ReadonlyArray<{ about: string; work?: true; against?: true; student?: true; asks?: string; hint?: string; when: (facts: Facts, household: Facts) => boolean; add: Facts | ((facts: Facts) => Facts) }> = [
+const OPEN_CASES: ReadonlyArray<{ about: string; work?: true; against?: true; student?: true; asks?: string; hint?: string; ends?: readonly Facts[]; when: (facts: Facts, household: Facts) => boolean; add: Facts | ((facts: Facts) => Facts) }> = [
   {
     // No five-year wait, also after the green card (8 U.S.C. 1612(a)(2)(A), 1613(b)(1);
     // 7 CFR 273.4(a)(6)(ii)(B)-(D) and (iv)). The rules ask for it in two facts of their own.
@@ -162,6 +162,8 @@ const OPEN_CASES: ReadonlyArray<{ about: string; work?: true; against?: true; st
     student: true,
     when: ownPayOpen,
     add: { [WORK_HOURS[2]]: 0 },
+    // Nothing, and 20 times the federal minimum wage: each decides by itself, whatever the hours in a job are.
+    ends: [0, 145].map((pay) => ({ [OWN_PAY]: pay, [FEDERAL_WAGE]: 7.25 })),
     asks: "How much does this person earn in a week from the business? If it varies, an average week is enough.",
     hint: `After the user's next message call again with it as \`${OWN_PAY}\` for this person.`,
   },
@@ -251,6 +253,7 @@ async function openPerson(options: BuildOptions): Promise<UndeterminedSnap | Hou
   if (cases.length === 0) return null;
   // Without the one against the person too, and without the missing facts: all of them together could hide that another one changes the answer.
   const ways = [cases, cases.filter(({ against }) => !against), cases.filter(({ asks }) => !asks)].filter((some, i) => some.length > 0 && (i === 0 || some.length < cases.length));
+  ways.push(...cases.flatMap((one) => (one.ends ?? []).map((add) => [{ ...one, add }])));
   // Not the amount: in a first month it can be missing for another reason.
   // A looked-up rule about the person is compared itself: citizenship stays settled whatever the months say.
   const asked = program.outputs.find((o) => o.name === options.outputsOverride?.[0] && o.entity === program.member_entity && o.semantics === "judgment")?.name;
@@ -267,6 +270,13 @@ async function openPerson(options: BuildOptions): Promise<UndeterminedSnap | Hou
   };
 }
 
+/** Whether the income is over Colorado's higher limit, twice the poverty line (10 CCR 2506-1, 4.401.1). */
+async function overHigherLimit(options: BuildOptions): Promise<boolean> {
+  const [INCOME, LIMIT] = ["snap_gross_monthly_income", "co_snap_expanded_categorical_gross_income_limit"];
+  const found = await readResults(options, [INCOME, LIMIT]);
+  return found !== null && Number(found.values[INCOME]) > Number(found.values[LIMIT]);
+}
+
 /** Why a SNAP result may not be given for this household, or null. Somebody who
  *  lives alone and fails a rule about the person (citizenship, Social Security
  *  number, student, work) gets the rules' answer, unless that is open: no income
@@ -279,6 +289,8 @@ export async function undeterminedSnap(given: BuildOptions, personal = false): P
   const options = weeksPayOpen(memberFacts(given)) ? withWeeksPay(given) : given;
   const found = await outcome(options);
   if (found?.eligible && found.benefit) return null;
+  // Over Colorado's own limit too there's no amount, whatever else could let somebody in whom the stated facts leave out.
+  if (householdSize(given) === 1 && (await overHigherLimit(given)) && (await everybodyPasses(letIn(given), 1, false)) === false) return null;
   // A rule about the person that an open case or a stated fact could lift doesn't settle the answer.
   const lifted = () => letIn(withCases(options, casesOf(options).filter(({ against }) => !against)));
   if (householdSize(options) === 1 && (await everybodyPasses(lifted(), 1, false)) === false) return null;
