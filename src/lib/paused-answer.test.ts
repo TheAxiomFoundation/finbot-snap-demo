@@ -384,7 +384,8 @@ describe("the line under a SNAP amount", () => {
       const refusal = result("us-ny-snap", { error: "Refused.", kind, program: "us-ny-snap" });
       // The questions on care costs and on energy assistance stand alone, whatever amount of that program the answer has besides.
       const answer = waits ? "Refused." : `**$571**\n\n${LINE}`;
-      const question = kind === "household_facts_missing";
+      // The question on savings and age, and the one on an age or a disability, stand above an earlier amount, also one from another turn.
+      const question = kind === "household_facts_missing" || kind === "age_contradicts_answer";
       expect(await shown([...amount, ...refusal, text("**$571**"), ...END], [NY]), kind).toBe(question ? `Refused.\n\n${answer}` : answer);
       expect(await shown([...refusal, ...amount, text("**$571**"), ...END], [NY]), kind).toBe(answer);
       // An amount from an earlier turn counts too.

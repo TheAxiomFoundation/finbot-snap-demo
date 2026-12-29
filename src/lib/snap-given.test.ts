@@ -91,7 +91,7 @@ describe("what a SNAP result took as given", () => {
   });
 
   it("doesn't say that nobody is disabled beside a disability, a benefit for one or being unfit for work, in any words", () => {
-    const [NOBODY, COUNTED] = ["nobody is 60 or over or disabled", "nobody is counted as 60 or over or disabled for the income and shelter limits"];
+    const [NOBODY, COUNTED] = ["nobody is 60 or over or disabled", "nobody is counted as 60 or over or disabled for the income, savings and shelter rules"];
     const said: Record<string, string[]> = {
       "us-ca-snap": ["household_includes_elderly_or_disabled_member", "vehicle_necessary_for_transport_of_physically_disabled_household_member", "member_is_ssi_recipient_in_cash_out_state"],
       "us-ny-snap": ["household_includes_elderly_or_disabled_member", "member_receives_family_assistance_nonemergency_safety_net_or_ssi_benefits"],

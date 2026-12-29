@@ -78,7 +78,7 @@ const WORK_FAILED = /^(?!student).*(work|abawd|employment).*(disqualified|noncom
 const CASH = /family_assistance|safety_net|ssi_benefits/;
 
 /** Beside a disability in other words: the rules go by the one input. */
-const NOT_COUNTED = "nobody is counted as 60 or over or disabled for the income and shelter limits";
+const NOT_COUNTED = "nobody is counted as 60 or over or disabled for the income, savings and shelter rules";
 
 /** Facts about each person, and what it means when they hold. */
 const PEOPLE: Array<{ when: (is: (slot: string) => boolean) => boolean; one: string; all: string; none: string }> = [

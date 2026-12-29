@@ -122,16 +122,27 @@ describe("an age of 60 or over without \"60 or over or disabled\"", () => {
           expect(result).toMatchObject({ kind: "age_contradicts_answer", error: expect.stringMatching(/^The person is 60, but wasn't given/) });
         }
       }
-      // Disability benefits without a word on it, too: a yes or a no settles it.
+      // Disability benefits without a word on it, too: a yes or a no settles it. 7 U.S.C. 2012(j)(2) to (4) counts these.
+      const BENEFITS_QUESTION =
+        "The person gets disability benefits, and SNAP counts only some of them as a disability. " +
+        "Do they get Social Security disability, SSI, Medicaid because of a disability, a government pension for a permanent disability, or a VA benefit that is rated or paid as total or is for aid and attendance or being housebound?";
       const BENEFITS = { member_age: 35, member_receives_blindness_or_disability_benefits: true };
       for (const result of await both(undefined, slug, { facts: { household_size: 1, ...BENEFITS } })) {
-        expect(result).toMatchObject({ kind: "age_contradicts_answer", error: expect.stringMatching(/^The person gets disability benefits, but wasn't given/) });
+        expect(result).toMatchObject({ kind: "age_contradicts_answer", error: BENEFITS_QUESTION, hint: expect.stringMatching(/false for somebody who gets only a lower VA rating, .* already said in the chat which one it is, call again at once/) });
       }
+      // Each person who gets them is named, and an age of 60 or over comes first.
+      const [two] = await both(undefined, slug, { facts: { household_size: 2 }, members: [{ facts: BENEFITS }, { facts: BENEFITS }] });
+      expect(two).toMatchObject({ error: BENEFITS_QUESTION.replace("The person gets", "Person 1 and Person 2 get") });
+      const [older] = await both(undefined, slug, { facts: { household_size: 2 }, members: [{ facts: { member_age: 67 } }, { facts: BENEFITS }] });
+      expect(older).toMatchObject({ kind: "age_contradicts_answer", error: expect.stringMatching(/^Person 1 is 67, but/), hint: expect.stringMatching(/who is 60 or over, and call again\.$/) });
       expect(runCompiled).not.toHaveBeenCalled();
       for (const said of [true, false]) {
         const [settled] = await both(undefined, slug, { facts: { household_size: 1, ...BENEFITS, [ELDERLY]: said } });
         expect(settled).toMatchObject({ primary_output: "snap_benefit" });
       }
+      // Somebody else who counts settles it for the household.
+      const [beside] = await both(undefined, slug, { facts: { household_size: 2 }, members: [{ facts: { member_age: 68, [ELDERLY]: true } }, { facts: BENEFITS }] });
+      expect(beside).toMatchObject({ primary_output: "snap_benefit" });
       vi.mocked(runCompiled).mockClear();
       const [second] = await both(undefined, slug, { facts: { household_size: 2 }, members: [{ facts: { member_age: 40 } }, { facts: { student_age: 70 } }] });
       expect(second).toMatchObject({ kind: "age_contradicts_answer", error: expect.stringMatching(/^Person 2 is 70, but/) });

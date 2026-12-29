@@ -622,6 +622,19 @@ describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real en
       for (const own of [first, { ...less, [stop]: true }, { ...first, ...YES }] as Facts[]) expect(await use(own), JSON.stringify(own)).toMatchObject(refusal(slug, "cannot_tell"));
       expect(await use({ ...first, ...YES, [stop]: true })).toMatchObject(refusal(slug, "member"));
     }
+    // The name that the calculation reads says the same as the other one, and the list says how many people there are.
+    const named = createTools(undefined, turns);
+    const alone = (own: Facts) => ({ program: slug, period: SNAP_TEST_PERIOD, facts: { ...answers(slug).facts, household_size: 1 }, members: [{ facts: own }] });
+    const other = createTools(undefined, turns);
+    for (const tools of [named, other]) expect(await tools.compute.execute!(alone({ ...first, person_age: 40 }), context)).toHaveProperty("error");
+    expect(await other.compute.execute!(alone({ ...first, ...YES, member_age: 41 }), context)).toMatchObject(refusal(slug, "cannot_tell"));
+    expect(benefitOf(await named.compute.execute!(alone({ ...first, ...YES, member_age: 40 }), context))).toBe(298);
+    const [listed, fewer] = [createTools(undefined, turns), createTools(undefined, turns)];
+    const uncounted = (call: ReturnType<typeof two>) => ({ ...call, facts: Object.fromEntries(Object.entries(call.facts).filter(([name]) => name !== "household_size")) });
+    for (const tools of [listed, fewer]) expect(await tools.compute.execute!(two(first), context)).toMatchObject(refusal(slug, "cannot_tell"));
+    const fuller = uncounted(two({ ...first, ...YES }));
+    expect(await fewer.compute.execute!({ ...fuller, members: fuller.members.slice(0, 1) }, context)).toMatchObject(refusal(slug, "cannot_tell"));
+    expect(benefitOf(await listed.compute.execute!(fuller, context))).toBe(546);
     // Where one member can't get SNAP, an exemption added in the same answer changes nothing. With the visitor's next message it does.
     const [young, exempt] = [{ ...student, member_age: 20 }, { ...student, member_age: 20, student_paid_employment_hours_per_week: 20 }];
     const answer = createTools(undefined, turns);

@@ -90,7 +90,7 @@ function taxableIncomeGap(slug: string, facts: Facts, { outputs, period }: Shape
     hint:
       `The call states no \`${input}\`, so nothing that rests on it was calculated. Give no amount for it, $0 included. ` +
       `If the user has said what it is (a zero counts), or ${stated}, call again with it. ` +
-      `Otherwise the app puts the question for it to the user: don't answer it yourself, and wait for the next message. If this answer already has a tax for somebody else, put the question yourself.`,
+      `Otherwise the app puts the question for it to the user: don't answer it yourself, and wait for the next message. If this answer already has another calculation of this tax, put the question yourself.`,
   };
 }
 
