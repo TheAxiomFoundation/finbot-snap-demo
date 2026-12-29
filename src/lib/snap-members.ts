@@ -116,12 +116,41 @@ const outsideStudentRule = (own: Facts) => meets("outside_the_student_rule", own
 /** Whether it decides about somebody in college. Below half time it doesn't either. */
 export const underStudentRule = (own: Facts) => own[HALF_TIME] !== false && !outsideStudentRule(own);
 
+export const UNDER_18 = "member_is_under_age_eighteen";
+/** Hours of work a week, as the general rule and the students' rule name them: all, paid, and in a business of one's own. */
+export const WORK_HOURS = ["member_weekly_work_hours", "student_paid_employment_hours_per_week", "student_self_employment_hours_per_week"];
+export const ABAWD_HOURS = ["member_abawd_weekly_work_hours", "member_abawd_monthly_work_hours"];
+
+/** What a person's facts settle for a rule that reads it under a name of its
+ *  own: under 18 there's no wait after immigrating (8 U.S.C. 1612(a)(2)(J)), and
+ *  20 hours of work a week are enough for the time limit (7 CFR
+ *  273.24(a)(1)(i)), which matters from three months used. What is stated
+ *  under those names stays. */
+function settledBy(own: Facts): Facts {
+  const [all, ...each] = WORK_HOURS.map((name) => (isNumber(own[name]) ? Number(own[name]) : null));
+  const hours = all ?? Math.max(...each.map((some) => some ?? 0));
+  const unsaid = (name: string) => String(own[name] ?? "").trim() === "";
+  return {
+    ...(own.member_is_us_citizen !== true && unsaid(UNDER_18) && (ageOf(own) ?? 18) < 18 && { [UNDER_18]: true }),
+    ...(monthsUsed(own) >= 3 && hours >= 20 && ABAWD_HOURS.every(unsaid) && { [ABAWD_HOURS[0]]: hours }),
+  };
+}
+
+/** A call with what each person's facts settle, and with a student's. */
+export function withSettledFacts(options: BuildOptions): BuildOptions {
+  const { program, facts, members } = options;
+  const known = new Set((program.inputs[program.member_entity ?? ""] ?? []).map(({ name }) => name));
+  const added = memberFacts({ facts, members }).map((own) => (program.program_id === "snap" ? Object.fromEntries(Object.entries(settledBy(own)).filter(([name]) => known.has(name))) : {}));
+  if (added.every((one) => Object.keys(one).length === 0)) return withStudentFacts(options);
+  return withStudentFacts(members?.length ? { ...options, members: members.map((member, i) => ({ ...member, facts: { ...member.facts, ...added[i] } })) } : { ...options, facts: { ...facts, ...added[0] } });
+}
+
 /** The facts of a student who lives alone, with what the student rule reads
  *  under names of its own: the age (one that isn't stated is 0 there, which
  *  exempts), and that somebody is disabled or too ill to work, which exempts at
  *  any age (7 CFR 273.5(b)(1) and (2); MPP 63-406.12; 10 CCR 2506-1, 4.306.1).
  *  Where it has nothing to decide, the age isn't sent under its name. */
-export function withStudentFacts(options: BuildOptions): BuildOptions {
+function withStudentFacts(options: BuildOptions): BuildOptions {
   const { program, facts, members } = options;
   if (program.program_id !== "snap" || householdSize(options) !== 1) return options;
   const [own] = memberFacts({ facts, members });
@@ -145,15 +174,16 @@ const agesDiffer = (own: Facts) => inCollege(own) && isNumber(own[AGE]) && isNum
 /** Whether a call says all that an earlier one said, of the household and of
  *  each person in the same place. The app itself adds or leaves out the student
  *  rule's own age, but not one that differs from the usual one. The name that
- *  the calculation reads says the same, and so does the list for the number of
- *  people. */
+ *  the calculation reads says the same, and so does the list for a number of
+ *  people that isn't stated. */
 export function saysAll(options: BuildOptions, earlier: BuildOptions): boolean {
   const [now, before] = [memberFacts(options), memberFacts(earlier)];
   return now.length >= before.length && before.every((own, i) =>
     Object.keys(own).every((name) => {
       if (name === STUDENT_AGE && !agesDiffer(own)) return ageOf(now[i]) === ageOf(own);
-      if (isMemberCountSlot({ name, dtype: "integer" })) return householdSize(options) === householdSize(earlier);
-      return String(own[name] ?? "").trim() === "" || [name, readName(options.program, name)].some((one) => states({ facts: now[i] }, one, null, [own[name]]));
+      if (String(own[name] ?? "").trim() === "") return true;
+      if (isMemberCountSlot({ name, dtype: "integer" })) return householdSize(options) === householdSize(earlier) && Number(own[name]) === Number(now[i][name] ?? householdSize(options));
+      return [name, readName(options.program, name, householdSize(earlier))].some((one) => states({ facts: now[i] }, one, null, [own[name]]));
     }));
 }
 

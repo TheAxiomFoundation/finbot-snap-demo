@@ -67,7 +67,7 @@ const DISABILITY_BENEFITS = "member_receives_blindness_or_disability_benefits";
  *  disabled, or disability benefits with no word on that: the rules don't
  *  derive one from the other. For the model to correct; null when nothing
  *  contradicts. Which benefits count as a disability: 7 U.S.C. 2012(j)(2) to
- *  (4). One such member is enough for the household's limits. */
+ *  (4) and (7). One such member is enough for the household's limits. */
 export function ageContradiction(program: CatalogProgram, household: Household): HouseholdQuestion | null {
   const slots = program.program_id === "snap" ? program.inputs[program.member_entity ?? ""] ?? [] : [];
   if (!slots.some((s) => s.name === ELDERLY_SLOT && !s.aux)) return null;
@@ -82,12 +82,12 @@ export function ageContradiction(program: CatalogProgram, household: Household):
     return {
       error:
         `${benefits.join(" and ")} ${benefits.length > 1 ? "get" : "gets"} disability benefits, and SNAP counts only some of them as a disability. ` +
-        "Do they get Social Security disability, SSI, Medicaid because of a disability, a government pension for a permanent disability, or a VA benefit that is rated or paid as total or is for aid and attendance or being housebound?",
+        "Do they get Social Security disability, SSI, Medicaid because of a disability, a railroad disability annuity, a government pension for a permanent disability, or a VA benefit that is rated or paid as total (100%) or is for aid and attendance or being housebound?",
       kind: "age_contradicts_answer",
       program: program.slug,
       hint:
-        `Nothing was calculated. ${ELDERLY_SLOT} is true for the benefits that the question names, with Medicaid because of a disability. It's false for somebody who gets only a lower VA rating, a State's short-term disability insurance, workers' compensation and an employer's insurance. ` +
-        "If the user has already said in the chat which one it is, call again at once with true or false. Otherwise the app puts the question to the user: don't answer it yourself, and wait.",
+        `Nothing was calculated. ${ELDERLY_SLOT} is true for the benefits that the question names, with Medicaid because of a disability, and also for interim aid before SSI or a State's general assistance that uses SSI's disability test. It's false for somebody who gets only a lower VA rating, a State's short-term disability insurance, workers' compensation or an employer's insurance. ` +
+        "If the user has already said in the chat which one it is, call again at once with true or false; if the user has said that they don't know, with false. Otherwise the app puts the question to the user: don't answer it yourself, and wait.",
     };
   }
   if (over60.length === 0) return null;

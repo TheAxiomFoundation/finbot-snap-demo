@@ -252,8 +252,12 @@ export const misnamedFacts = (program: CatalogProgram, options: Pick<BuildOption
   statedFacts(options).flatMap((stated, i) =>
     repeatedFacts(program, stated, size, lists).map(({ fact, reads, values }) => ({ reads, value: stated.facts[fact], member: i === 0 ? null : i - 1, alone: values.length === 0 })));
 
-/** The name under which the calculation reads a fact. */
-export const readName = (program: CatalogProgram, name: string): string => listsFor(program).use_instead?.[name]?.reads ?? name;
+/** The name under which the calculation reads a fact. One about one person says
+ *  of a household of several nobody's. */
+export function readName(program: CatalogProgram, name: string, size: number | null): string {
+  const other = listsFor(program).use_instead?.[name];
+  return other && !(other.about_one_person && (size ?? 1) > 1) ? other.reads : name;
+}
 
 /** Whether a call states an input for a member, or for the household, with one
  *  of these values, or with any. */

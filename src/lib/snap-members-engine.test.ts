@@ -635,11 +635,53 @@ describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real en
     const fuller = uncounted(two({ ...first, ...YES }));
     expect(await fewer.compute.execute!({ ...fuller, members: fuller.members.slice(0, 1) }, context)).toMatchObject(refusal(slug, "cannot_tell"));
     expect(benefitOf(await listed.compute.execute!(fuller, context))).toBe(546);
+    // Another number of people beside the same list isn't the same household.
+    const sized = (own: Facts, household_size: number) => ({ ...two(own), facts: { ...two(own).facts, household_size } });
+    for (const [before, after] of [[2, 1], [1, 2]]) {
+      const changed = createTools(undefined, turns);
+      for (const call of [sized(first, before), sized({ ...first, ...YES }, after)]) expect(await changed.compute.execute!(call, context), `${before} ${after}`).toMatchObject(refusal(slug, "cannot_tell"));
+    }
+    // Nor is a fact about one person of the household said by both of them.
+    const [aboutOne, { reads }] = Object.entries(MEMBER_FACTS.programs[slug].use_instead ?? {}).find(([, one]) => one.about_one_person) ?? [null, { reads: "" }];
+    if (aboutOne) {
+      const shared = createTools(undefined, turns);
+      const [vague, both] = [two(first), two({ ...first, ...YES, [reads]: 40 })];
+      expect(await shared.compute.execute!({ ...vague, facts: { ...vague.facts, [aboutOne]: 40 } }, context)).toMatchObject(refusal(slug, "cannot_tell"));
+      expect(await shared.compute.execute!(both, context)).toMatchObject(refusal(slug, "cannot_tell"));
+      expect(benefitOf(await createTools(undefined, turns).compute.execute!(both, context))).toBe(546);
+    }
     // Where one member can't get SNAP, an exemption added in the same answer changes nothing. With the visitor's next message it does.
     const [young, exempt] = [{ ...student, member_age: 20 }, { ...student, member_age: 20, student_paid_employment_hours_per_week: 20 }];
     const answer = createTools(undefined, turns);
     for (const own of [young, exempt] as Facts[]) expect(await answer.compute.execute!(two(own), context), JSON.stringify(own)).toMatchObject(refusal(slug, "member"));
     expect(benefitOf(await createTools(undefined, turns).compute.execute!(two(exempt), context))).toBe(546);
+  });
+
+  it.each(slugs)("%s: a child's age and an adult's hours of work settle the rules that read them under a name of their own", async (slug) => {
+    const [ADULT, CHILD]: Facts[] = [{ member_age: 40, member_is_us_citizen: true }, { member_is_us_citizen: false, member_is_lawful_permanent_resident: true }];
+    const MONTHS = { snap_abawd_countable_months_in_three_year_period: 4 };
+    const beside = (own: Facts) => ({ program: slug, period: SNAP_TEST_PERIOD, facts: { ...answers(slug).facts, household_size: 2 }, members: [{ facts: ADULT }, { facts: own }] });
+    for (const own of [{ ...CHILD, member_age: 10 }, { ...ADULT, ...MONTHS, member_weekly_work_hours: 25 }, { ...ADULT, ...MONTHS, student_paid_employment_hours_per_week: 20 }] as Facts[]) {
+      expect(benefitOf(await tools.compute.execute!(beside(own), context)), JSON.stringify(own)).toBe(546);
+      expect((await tools.lookup_value.execute!({ ...beside(own), output: "snap_benefit" }, context) as { value?: unknown }).value, JSON.stringify(own)).toBe(546);
+    }
+    // For somebody whose facts stand without a list, too.
+    const [alone, base] = [{ ...CHILD, member_age: 10 }, answers(slug).facts];
+    expect(benefitOf(await tools.compute.execute!({ program: slug, period: SNAP_TEST_PERIOD, facts: { ...base, household_size: 1, ...alone } }, context))).toBe(298);
+    // And where the age or the hours first come under another name: they're asked for under the right one, and then count.
+    const HOURS = "member_weekly_work_hours";
+    const others = Object.entries(MEMBER_FACTS.programs[slug].use_instead ?? {}).filter(([name, { reads }]) => name === "person_age" || reads === HOURS);
+    expect(others.length).toBe(slug === "us-co-snap" ? 2 : 1);
+    for (const [name, { reads }] of others) {
+      const inChat = createTools(undefined, [{ role: "user", text: "SNAP? We have no savings and nobody is disabled." }, { role: "assistant", text: `${SNAP_QUESTION} ${STATE_QUESTION} ${CITY_QUESTION}` }, { role: "user", text: "No." }]);
+      const of = (name: string) => beside(reads === HOURS ? { ...ADULT, ...MONTHS, [name]: 25 } : { ...CHILD, [name]: 10 });
+      expect(await inChat.compute.execute!(of(name), context), name).toHaveProperty("suggestions", [reads]);
+      expect(benefitOf(await inChat.compute.execute!(of(reads), context)), name).toBe(546);
+    }
+    // Not from 18 on, nor against what is stated, nor below 20 hours.
+    for (const own of [{ ...CHILD, member_age: 18 }, { ...CHILD, member_age: 10, member_is_under_age_eighteen: false }, { ...ADULT, ...MONTHS, member_weekly_work_hours: 19 }, { ...ADULT, ...MONTHS, member_weekly_work_hours: 25, member_abawd_weekly_work_hours: 10 }] as Facts[]) {
+      expect(await tools.compute.execute!(beside(own), context), JSON.stringify(own)).toMatchObject({ kind: "member_cannot_get_snap", program: slug });
+    }
   });
 
   it.each(slugs)("%s: a number said under two names gives the amount if both are the same", async (slug) => {

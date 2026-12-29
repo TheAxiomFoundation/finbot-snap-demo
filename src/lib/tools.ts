@@ -44,7 +44,7 @@ import { openAllowance } from "./snap-allowance";
 import { linesFor, sentencesUnder, withLines, type Line } from "./snap-cases";
 import { ageContradiction, careContradiction, questionBefore, SNAP_TABLE_VALUES, type ChatTurn, type HouseholdQuestion } from "./snap-household";
 import { isNamed, isOtherResult, misnamedFacts, states, underReadNames, type Misnamed } from "./snap-member-facts";
-import { besideNothing, CANNOT_TELL, householdSize, leftOpen, memberRefusal, memberRules, saysAll, withStudentFacts, type MemberRefusal } from "./snap-members";
+import { besideNothing, CANNOT_TELL, householdSize, leftOpen, memberRefusal, memberRules, saysAll, withSettledFacts, type MemberRefusal } from "./snap-members";
 import { undeterminedSnap } from "./snap-undetermined";
 import { shownProgram, withheldFor, withheldReply, withoutWithheld } from "./withheld-results";
 
@@ -372,7 +372,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
       }
       misnamedHere.set(program.slug, asked);
       // What else in the call stops SNAP does so as beside the right name: its sentence goes out at once.
-      const barred = await memberRefusal(withStudentFacts(underReadNames(options, householdSize(options)))).catch(() => null);
+      const barred = await memberRefusal(withSettledFacts(underReadNames(options, householdSize(options)))).catch(() => null);
       if (barred) noteBarred(barred, options);
       if (barredFor(options)) return null;
     }
@@ -566,7 +566,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
               throw err;
             }
           });
-          const options = withStudentFacts({ program, period, facts, members, extraOutputs: validExtras });
+          const options = withSettledFacts({ program, period, facts, members, extraOutputs: validExtras });
           // What was asked besides on how the office handles a case stands beside
           // an amount that is withheld for a fact that the calculation doesn't use.
           const others = (validExtras ?? []).map((name) => resolveOutput(program, name).name).filter((name) => isOtherResult(program, name));
@@ -637,7 +637,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           if (paused) return pausedProgram(paused);
           const reason = withheldFor(program.slug, meta.name);
           if (reason) return withheldReply(program.slug, reason);
-          const options = withStudentFacts({ program, period, facts, members, outputsOverride: [meta.name] });
+          const options = withSettledFacts({ program, period, facts, members, outputsOverride: [meta.name] });
           const tableValue = SNAP_TABLE_VALUES.has(meta.name);
           const other = isOtherResult(program, meta.name);
           const question = await askedFirst(options, { tableValue, other });

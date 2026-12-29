@@ -13,7 +13,9 @@ import { EngineError, readOutput, runCompiled } from "./engine";
 import { buildRequest, queryKey, resolveOutput, type BuildOptions, type Facts } from "./request-builder";
 import { memberFacts, statedAge } from "./snap-household";
 import { settlesTimeLimit } from "./snap-member-facts";
-import { ageOf, CERTIFIED_UNFIT, everybodyPasses, householdSize, inCollege, isNumber, letIn, monthsUsed, MONTHS_USED, tooIll, underStudentRule } from "./snap-members";
+import {
+  ABAWD_HOURS, ageOf, CERTIFIED_UNFIT, everybodyPasses, householdSize, inCollege, isNumber, letIn, monthsUsed, MONTHS_USED, tooIll, UNDER_18, underStudentRule, WORK_HOURS,
+} from "./snap-members";
 
 /** What the visitor reads in place of the result, by program. */
 export const UNDETERMINED: Readonly<Record<string, string>> = {
@@ -23,10 +25,6 @@ export const UNDETERMINED: Readonly<Record<string, string>> = {
 
 const GREEN_CARD = "member_is_lawful_permanent_resident";
 const NO_WAIT = ["member_is_refugee", "member_is_asylee", "member_has_deportation_or_removal_withheld"];
-const UNDER_18 = "member_is_under_age_eighteen";
-/** Hours of work a week, as the general rule and the students' rule name them: all, paid, and in a business of one's own. */
-const WORK_HOURS = ["member_weekly_work_hours", "student_paid_employment_hours_per_week", "student_self_employment_hours_per_week"];
-const ABAWD_HOURS = ["member_abawd_weekly_work_hours", "member_abawd_monthly_work_hours"];
 /** Earnings of 30 times the federal minimum wage a week, $217.50, exempt somebody from the time limit
  *  (7 U.S.C. 2015(d)(2)(E), (o)(3)(D)). The rules read that from the weekly wages only. $943 a month is
  *  enough in both ways of counting: $217.50 x 4.3 is $935.25, and x 52 / 12 it's $942.50. A weekly wage
@@ -85,7 +83,7 @@ const OPEN_CASES: ReadonlyArray<{ about: string; work?: true; against?: true; st
     add: { member_has_eligibility_based_on_earlier_less_rigorous_alien_status: true, member_subsequently_adjusted_to_more_limited_alien_status: true },
   },
   {
-    // No wait under 18 (7 CFR 273.4(a)(6)(ii)(J)). The rules don't take it from the age.
+    // No wait under 18 (7 CFR 273.4(a)(6)(ii)(J)). An age settles it (withSettledFacts), unless "under 18" is stated as not so.
     about: "children with a green card",
     when: (facts) => facts[GREEN_CARD] === true && facts[UNDER_18] !== true && (ageOf(facts) ?? 18) < 18,
     add: { [UNDER_18]: true },
@@ -99,7 +97,8 @@ const OPEN_CASES: ReadonlyArray<{ about: string; work?: true; against?: true; st
     add: { [CERTIFIED_UNFIT]: true },
   },
   {
-    // Twenty hours of work a week are enough (7 CFR 273.24(a)(1)(i)). The rules read them only under names of their own.
+    // Twenty hours of work a week are enough (7 CFR 273.24(a)(1)(i)). The rules read them only under names of
+    // their own. The general hours settle it (withSettledFacts), unless something else is stated under those names.
     about: "adults who work 20 hours a week",
     work: true,
     when: (facts) => monthsUsed(facts) >= 3 && WORK_HOURS.some((name) => Number(facts[name] ?? 0) >= 20) && !ABAWD_HOURS.some((name) => isNumber(facts[name])),

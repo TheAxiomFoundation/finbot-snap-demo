@@ -391,7 +391,7 @@ describe("the answer", () => {
     for (const name of ["income_tax_bracket_1_threshold", "ordinary_taxable_income"]) expect(await shown([...lookedUp(name, 12400, STATED.applied.facts_applied), text("It's $12,400."), ...END], "Where does the first bracket end?")).toBe("It's $12,400.");
     // Beside another result it names the amount, so that it can't be read as being about that one: the tax at the ordinary rates and the one on gains, unless that's $0.
     const GAIN = { taxable_income: 80000, long_term_capital_gains: 30000 };
-    const three = result(slug, { outputs: [{ name: headline, value: 5752 }, { name: "senior_deduction", value: 6000 }, { name: "capital_gains_tax", value: 4500 }], applied: { notes: [], facts_applied: GAIN } });
+    const three = result(slug, { outputs: [{ name: headline, value: 5752 }, { name: "senior_deduction", value: 4350 }, { name: "capital_gains_tax", value: 4500 }], applied: { notes: [], facts_applied: GAIN } });
     const BOTH = "$5,752 and $4,500 are for a taxable income of $80,000, filing as single.";
     expect(await shown([...three, text("**$10,252**"), ...END], "My tax and my senior deduction?")).toContain(`**$10,252**\n\n${BOTH}\n\nThis is the tax before credits,`);
     // In two calls too, and without a $0 beside another amount.
