@@ -63,7 +63,7 @@ describe("what a SNAP result took as given", () => {
     }
     const prompt = buildSystemPrompt();
     expect(prompt).toContain("Heating or cooling: either one, paid separately from the rent or mortgage, makes the State's fact on heating and cooling costs true.");
-    expect(prompt).toContain("Earnings from a job are those before taxes and payroll deductions; if the user gives only take-home pay, ask for the amount before them. Earnings from self-employment are what's left after the costs of the business, before personal taxes.");
+    expect(prompt).toContain("Earnings from a job are those before taxes and payroll deductions; if the user gives only take-home pay, ask for the amount before them. Earnings from self-employment are what's left after the costs of the business (0 if it makes a loss), before personal taxes.");
   });
 
   it("says where in New York, and that somebody doesn't live in the State", () => {
