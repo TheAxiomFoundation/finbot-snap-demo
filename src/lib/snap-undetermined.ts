@@ -14,7 +14,7 @@ import { buildRequest, queryKey, resolveOutput, type BuildOptions, type Facts } 
 import { memberFacts, statedAge } from "./snap-household";
 import { settlesTimeLimit } from "./snap-member-facts";
 import {
-  ABAWD_HOURS, ageOf, CERTIFIED_UNFIT, everybodyPasses, householdSize, inCollege, isNumber, letIn, monthsUsed, MONTHS_USED, tooIll, UNDER_18, underStudentRule, WORK_HOURS,
+  ABAWD_HOURS, ageOf, CERTIFIED_UNFIT, everybodyPasses, householdSize, inCollege, isNumber, letIn, monthsUsed, MONTHS_USED, ownPayOpen, tooIll, UNDER_18, underStudentRule, WORK_HOURS,
 } from "./snap-members";
 
 /** What the visitor reads in place of the result, by program. */
@@ -28,12 +28,14 @@ const NO_WAIT = ["member_is_refugee", "member_is_asylee", "member_has_deportatio
 /** Earnings of 30 times the federal minimum wage a week, $217.50, exempt somebody from the time limit
  *  (7 U.S.C. 2015(d)(2)(E), (o)(3)(D)). The rules read that from the weekly wages only. $943 a month is
  *  enough in both ways of counting: $217.50 x 4.3 is $935.25, and x 52 / 12 it's $942.50. A weekly wage
- *  or no hours of work stated beside it leave it unclear. */
+ *  or no hours of work stated beside it leave it unclear. To doubt a $0 the lowest way of counting is enough. */
 const EXEMPT_MONTHLY_EARNINGS = 943;
+const MAYBE_EXEMPT_MONTHLY_EARNINGS = 935.25;
+const GAVE_UP_WORK = "member_voluntarily_quit_or_reduced_work_below_30_hours_without_good_cause";
 const EARNINGS = ["snap_gross_monthly_earned_income", "snap_countable_earned_income"];
-const earnsEnough = (facts: Facts, household: Facts) => {
+const earnsEnough = (facts: Facts, household: Facts, least = EXEMPT_MONTHLY_EARNINGS) => {
   const hours = [...WORK_HOURS, ...ABAWD_HOURS].map((name) => facts[name]).filter(isNumber);
-  return EARNINGS.some((name) => isNumber(household[name]) && Number(household[name]) >= EXEMPT_MONTHLY_EARNINGS) &&
+  return EARNINGS.some((name) => isNumber(household[name]) && Number(household[name]) >= least) &&
     !isNumber(facts.member_weekly_wages) && !(hours.length > 0 && hours.every((value) => Number(value) === 0));
 };
 
@@ -73,8 +75,9 @@ const NOT_ILL = [CERTIFIED_UNFIT, "member_physically_or_mentally_unfit_for_emplo
 /** What a person's facts can say, and the facts that the rules would need beside
  *  them. If those change the answer, the answer is open. `work` marks the cases
  *  on the work rule, `against` the one that can only take an answer away, and
- *  `student` those of which a student has stated a part. */
-const OPEN_CASES: ReadonlyArray<{ about: string; work?: true; against?: true; student?: true; when: (facts: Facts, household: Facts) => boolean; add: Facts | ((facts: Facts) => Facts) }> = [
+ *  `student` those of which a student has stated a part. `helps` says what else
+ *  settles one. */
+const OPEN_CASES: ReadonlyArray<{ about: string; work?: true; against?: true; student?: true; helps?: string; when: (facts: Facts, household: Facts) => boolean; add: Facts | ((facts: Facts) => Facts) }> = [
   {
     // No five-year wait, also after the green card (8 U.S.C. 1612(a)(2)(A), 1613(b)(1);
     // 7 CFR 273.4(a)(6)(ii)(B)-(D) and (iv)). The rules ask for it in two facts of their own.
@@ -105,6 +108,15 @@ const OPEN_CASES: ReadonlyArray<{ about: string; work?: true; against?: true; st
     add: { [ABAWD_HOURS[0]]: 20 },
   },
   {
+    // Weekly earnings of $217.50 exempt somebody from the time limit, and a month's earnings can mean them.
+    // Somebody who gave up a job is out for that (7 CFR 273.7(j)).
+    about: "adults who earn $217.50 a week or more",
+    work: true,
+    when: (facts, household) => monthsUsed(facts) > 3 && facts[GAVE_UP_WORK] !== true && earnsEnough(facts, household, MAYBE_EXEMPT_MONTHLY_EARNINGS),
+    add: { member_weekly_wages: 218 },
+    helps: "Say what this person earns in a week, and Axiom can tell more.",
+  },
+  {
     // Three months are the limit (7 CFR 273.24(b)). The rules refuse only more than three.
     about: "the three months that adults without enough work can get",
     work: true,
@@ -119,6 +131,14 @@ const OPEN_CASES: ReadonlyArray<{ about: string; work?: true; against?: true; st
     student: true,
     when: (facts, household) => inCollege(facts) && maybeTwentyHours(facts, household),
     add: (facts) => exempt(facts, { [WORK_HOURS[1]]: 20 }),
+  },
+  {
+    about: "students with a business of their own",
+    against: true,
+    student: true,
+    when: ownPayOpen,
+    add: { [WORK_HOURS[2]]: 0 },
+    helps: "Say what this person earns in a week from the business, and Axiom can tell more.",
   },
   {
     // Cash assistance for families exempts (7 CFR 273.5(b)(3)). The general rules read it together with other benefits.
@@ -156,8 +176,8 @@ function withCases(options: BuildOptions, cases: typeof OPEN_CASES): BuildOption
 export const partlyExempt = (facts: Facts, household: Facts) => OPEN_CASES.some(({ student, when }) => student && when(facts, household));
 
 /** With more than one of them it isn't said which one decides. */
-const openCase = ([about, ...more]: string[]) =>
-  `Axiom can't tell yet whether this person can get SNAP: its rules ${more.length > 0 ? "for this case" : `on ${about}`} aren't complete. Your State's SNAP office can tell you.`;
+const openCase = ([{ about, helps }, ...more]: typeof OPEN_CASES) =>
+  `Axiom can't tell yet whether this person can get SNAP: its rules ${more.length > 0 ? "for this case" : `on ${about}`} aren't complete. Your State's SNAP office can tell you.${helps && more.length === 0 ? ` ${helps}` : ""}`;
 
 export type UndeterminedSnap = { error: string; kind: "snap_not_determined"; program: string; hint: string };
 
@@ -198,7 +218,7 @@ async function openPerson(options: BuildOptions): Promise<UndeterminedSnap | nul
   // Two calculations without an answer don't agree on one.
   if (now && then.every((one) => one?.eligible === now.eligible)) return null;
   return {
-    error: openCase(cases.map(({ about }) => about)),
+    error: openCase(cases),
     kind: "snap_not_determined",
     program: program.slug,
     hint: "Reply with the sentences in `error`, word for word. Don't say that the person gets an amount or $0, or is or isn't eligible, and don't call again without a fact that the user stated.",

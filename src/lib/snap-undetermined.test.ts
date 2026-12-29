@@ -245,7 +245,18 @@ describe.skipIf(!engineAvailable())("on the real engine", () => {
           expect(now, `${slug} ${JSON.stringify([facts, person])}`).toBe(await answer(facts, { ...person, [MONTHS]: 2 }));
         }
       }
-      expect(await answer({ [earned]: 1200 }, { [MONTHS]: 5 }), slug).toBe(0);
+      // With more months a $0 is open from $935.25 on, 4.3 weeks of $217.50, unless something else beside it settles it.
+      const GAVE_UP = "member_voluntarily_quit_or_reduced_work_below_30_hours_without_good_cause";
+      for (const [facts, person, wanted] of [
+        [{ [earned]: 1200 }, {}, "snap_not_determined"], [{ [earned]: 943 }, {}, "snap_not_determined"], [{ [earned]: 935.25 }, {}, "snap_not_determined"], [{ [earned]: 1200 }, { [HOURS[0]]: 12 }, "snap_not_determined"], [{ [earned]: 935 }, {}, 0],
+        [{ [earned]: 1200 }, { member_weekly_wages: 150 }, 0], [{ [earned]: 1200 }, { [HOURS[0]]: 0 }, 0], [{ [earned]: 1200 }, { [GAVE_UP]: true }, 0], [{ [other]: 1200 }, {}, 0], [{ [earned]: 1200 }, { member_is_us_citizen: false }, 0],
+        [{ [earned]: 1200 }, { member_weekly_wages: 277 }, await answer({ [earned]: 1200 }, { [MONTHS]: 0 })],
+      ] as Array<[Facts, Facts, string | number]>) expect(await answer(facts, { ...person, [MONTHS]: 5 }), `${slug} ${JSON.stringify([facts, person])}`).toBe(wanted);
+      expect((await compute(slug, { [earned]: 1200 }, [{ member_age: 40, [MONTHS]: 5 }])).error).toBe("Axiom can't tell yet whether this person can get SNAP: its rules on adults who earn $217.50 a week or more aren't complete. Your State's SNAP office can tell you. Say what this person earns in a week, and Axiom can tell more.");
+      // With another open case beside it the weekly wage alone doesn't settle the answer.
+      for (const more of [{ ...IMMIGRANT, member_is_refugee: true }, { enrolled_in_college_or_university_degree_program: true, enrolled_at_least_half_time: true }] as Facts[]) {
+        expect((await compute(slug, { [earned]: 1200 }, [{ member_age: 40, [MONTHS]: 5, ...more }])).error).toBe("Axiom can't tell yet whether this person can get SNAP: its rules for this case aren't complete. Your State's SNAP office can tell you.");
+      }
       expect(await answer({ [earned]: 1200 }, { ...IMMIGRANT, member_is_refugee: true, [MONTHS]: 3 }), slug).toBe("snap_not_determined");
       // Without earnings too: three months are the limit, and still leave the green card open.
       expect(await answer({}, { ...IMMIGRANT, member_is_refugee: true, [MONTHS]: 3 }), slug).toBe("snap_not_determined");

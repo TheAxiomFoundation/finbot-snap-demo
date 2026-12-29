@@ -121,6 +121,11 @@ export const UNDER_18 = "member_is_under_age_eighteen";
 export const WORK_HOURS = ["member_weekly_work_hours", "student_paid_employment_hours_per_week", "student_self_employment_hours_per_week"];
 export const ABAWD_HOURS = ["member_abawd_weekly_work_hours", "member_abawd_monthly_work_hours"];
 
+const OWN_PAY = "student_self_employment_weekly_earnings";
+/** Whether 20 hours a week in a business of a student's own would exempt them only by its weekly pay, which nobody has
+ *  stated (7 CFR 273.5(b)(5)). The rules let everybody in without it. */
+export const ownPayOpen = (facts: Facts) => inCollege(facts) && Number(facts[WORK_HOURS[2]] ?? 0) >= 20 && !isNumber(facts[OWN_PAY]);
+
 /** What a person's facts settle for a rule that reads it under a name of its
  *  own: under 18 there's no wait after immigrating (8 U.S.C. 1612(a)(2)(J)), and
  *  20 hours of work a week are enough for the time limit (7 CFR
@@ -148,7 +153,7 @@ export function withSettledFacts(given: BuildOptions): BuildOptions {
   const { facts, members } = options;
   // An input that no result reads settles nothing.
   const known = new Set((program.inputs[program.member_entity ?? ""] ?? []).filter(({ aux }) => !aux).map(({ name }) => name));
-  const added = memberFacts({ facts, members }).map((own) => (program.program_id === "snap" ? Object.fromEntries(Object.entries({ ...settledBy(own), ...(wage !== null && isNumber(own.student_self_employment_weekly_earnings) && { [FEDERAL_WAGE]: wage }) }).filter(([name]) => known.has(name))) : {}));
+  const added = memberFacts({ facts, members }).map((own) => (program.program_id === "snap" ? Object.fromEntries(Object.entries({ ...settledBy(own), ...(wage !== null && isNumber(own[OWN_PAY]) && { [FEDERAL_WAGE]: wage }) }).filter(([name]) => known.has(name))) : {}));
   if (added.every((one) => Object.keys(one).length === 0)) return withStudentFacts(options);
   return withStudentFacts(members?.length ? { ...options, members: members.map((member, i) => ({ ...member, facts: { ...member.facts, ...added[i] } })) } : { ...options, facts: { ...facts, ...added[0] } });
 }
@@ -201,7 +206,8 @@ export function saysAll(options: BuildOptions, earlier: BuildOptions): boolean {
  *  An unstated age is 0, which exempts from the student and work rules; "in
  *  college" without "at least half time" passes the student rule; and the work
  *  rule refuses only more than three months, so somebody whose three months
- *  are used up passes it. */
+ *  are used up passes it. Without a stated pay any business of a student's own
+ *  exempts them. */
 export function readStrictly(facts: Facts): Facts {
   const added: Facts = {};
   const age = statedAge(facts) ?? (facts.member_is_under_age_eighteen === true ? 0 : 18);
@@ -212,6 +218,7 @@ export function readStrictly(facts: Facts): Facts {
     if (facts[COLLEGE] === undefined && facts[TRADE_SCHOOL] !== true) added[COLLEGE] = true;
     if (facts[HALF_TIME] === undefined) added[HALF_TIME] = true;
   }
+  if (ownPayOpen(facts)) added[WORK_HOURS[2]] = 0;
   const months = monthsUsed(facts);
   if (months >= 3) added[MONTHS_USED] = Math.max(months, 4);
   return added;

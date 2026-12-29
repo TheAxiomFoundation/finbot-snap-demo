@@ -727,27 +727,32 @@ describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real en
     const both = (one: Facts, other: Facts) => ({ program: slug, period: SNAP_TEST_PERIOD, facts: facts(2), members: [one, other].map((own) => ({ facts: { ...student, ...own } })) });
     const paid = benefitOf(await tools.compute.execute!(alone({ [PAY]: 200 }), context));
     expect(paid).toBeGreaterThan(0);
-    // By hand: 20 x $7.25 is $145. Without a stated pay nothing is said against it.
+    // By hand: 20 x $7.25 is $145. Without a stated pay (null) it's open, and the app names the pay.
+    const OPEN = "Axiom can't tell yet whether this person can get SNAP: its rules on students with a business of their own aren't complete. Your State's SNAP office can tell you. Say what this person earns in a week from the business, and Axiom can tell more.";
     for (const [own, right] of [
-      [{ [PAY]: 100 }, 0], [{ [PAY]: "100" }, 0], [{ [PAY]: 144.99 }, 0], [{ [PAY]: 0 }, 0], [{ [PAY]: 145 }, paid], [{}, paid], [{ [PAY]: "" }, paid],
+      [{ [PAY]: 100 }, 0], [{ [PAY]: "100" }, 0], [{ [PAY]: 144.99 }, 0], [{ [PAY]: 0 }, 0], [{ [PAY]: 145 }, paid], [{}, null], [{ [PAY]: "" }, null], [{ federal_minimum_wage: 16.5 }, null],
+      // Another exemption settles it, and so does what puts the person outside the rule.
+      [{ student_paid_employment_hours_per_week: 20 }, paid], [{ member_age: 50 }, paid], [{ member_age: 17 }, paid], [{ enrolled_at_least_half_time: false }, paid], [{ responsible_for_care_of_dependent_household_member_under_age_six: true }, paid],
+      [{ student_participating_in_state_or_federally_financed_work_study: true, work_study_approved_at_snap_application: true, work_study_approved_for_school_term: true, student_anticipates_working_in_work_study: true, work_study_exemption_period_active: true }, paid], [{ enrolled_in_college_or_university_degree_program: false }, paid], [{ student_self_employment_hours_per_week: 19 }, 0],
       // Whatever wage a call states beside it.
       [{ [PAY]: 300, federal_minimum_wage: 16.5 }, paid], [{ [PAY]: 300, federal_or_state_minimum_wage: 16.5 }, paid], [{ [PAY]: 100, federal_minimum_wage: 7.25 }, 0], [{ [PAY]: 100, federal_minimum_wage: 0 }, 0],
-    ] as Array<[Facts, number]>) {
+    ] as Array<[Facts, number | null]>) {
       const { members: _members, ...household } = alone(own);
       // Of the one member, and among the household's facts.
       for (const call of [alone(own), { ...household, facts: { ...household.facts, ...student, ...own } }]) {
-        expect(benefitOf(await tools.compute.execute!(call, context)), JSON.stringify(own)).toBe(right);
-        expect(((await tools.lookup_value.execute!({ ...call, output: "snap_benefit" }, context)) as { value?: unknown }).value, JSON.stringify(own)).toBe(right);
+        const results = [await tools.compute.execute!(call, context), await tools.lookup_value.execute!({ ...call, output: "snap_benefit" }, context)];
+        if (right === null) for (const one of results) expect(one, JSON.stringify(own)).toMatchObject({ kind: "snap_not_determined", error: OPEN });
+        else expect([benefitOf(results[0]), (results[1] as { value?: unknown }).value], JSON.stringify(own)).toEqual([right, right]);
       }
     }
     // Each of two for themselves.
-    for (const [one, other] of [[100, 200], [200, 100], [100, 100]]) expect(await tools.compute.execute!(both({ [PAY]: one }, { [PAY]: other }), context), `${one} ${other}`).toMatchObject({ kind: "member_cannot_get_snap", program: slug });
+    for (const [one, other] of [[100, 200], [200, 100], [100, 100], [200, ""]]) expect(await tools.compute.execute!(both({ [PAY]: one }, { [PAY]: other }), context), `${one} ${other}`).toMatchObject({ kind: "member_cannot_get_snap", program: slug });
     expect(benefitOf(await tools.compute.execute!(both({ [PAY]: 200 }, { [PAY]: 145 }), context))).toBeGreaterThan(paid);
     // A stated federal wage stays for what else reads it.
     if (slug === "us-co-snap") {
-      for (const [wage, value] of [[7.25, 5.8], [16.5, 0]]) expect(await tools.lookup_value.execute!({ ...alone({ federal_minimum_wage: wage }), output: "applicable_suitable_employment_hourly_wage" }, context), String(wage)).toMatchObject({ value });
+      for (const [wage, value] of [[7.25, 5.8], [16.5, 0]]) expect(await tools.lookup_value.execute!({ ...alone({ enrolled_in_college_or_university_degree_program: false, federal_minimum_wage: wage }), output: "applicable_suitable_employment_hourly_wage" }, context), String(wage)).toMatchObject({ value });
     }
-  });
+  }, 120_000);
 
   it.each(slugs)("%s: a number said under two names gives the amount if both are the same", async (slug) => {
     if (slug === "us-ca-snap") return;
