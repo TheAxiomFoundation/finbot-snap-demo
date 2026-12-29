@@ -13,7 +13,7 @@ import { EngineError, readOutput, runCompiled } from "./engine";
 import { buildRequest, queryKey, resolveOutput, type BuildOptions, type Facts } from "./request-builder";
 import { memberFacts, statedAge } from "./snap-household";
 import { settlesTimeLimit } from "./snap-member-facts";
-import { ageOf, CERTIFIED_UNFIT, everybodyPasses, householdSize, inCollege, isNumber, letIn, monthsUsed, MONTHS_USED, tooIll, underStudentRule } from "./snap-members";
+import { ageOf, CERTIFIED_UNFIT, everybodyPasses, householdSize, illAndAble, inCollege, isNumber, letIn, monthsUsed, MONTHS_USED, STUDENT_UNFIT, tooIll, underStudentRule } from "./snap-members";
 
 /** What the visitor reads in place of the result, by program. */
 export const UNDETERMINED: Readonly<Record<string, string>> = {
@@ -40,10 +40,10 @@ const earnsEnough = (facts: Facts, household: Facts) => {
 };
 
 const OWN_PAY = "student_self_employment_weekly_earnings";
-/** Whether somebody with a business of their own has a job too: its weekly pay is stated, or the month's earnings are
- *  more than the business brings. A month has at most five paydays. */
+/** Whether somebody with a business of their own may have a job too: its weekly pay is stated, or the month's earnings
+ *  are more than what the business is said to bring. A month has at most five paydays. */
 const jobBeside = (facts: Facts, household: Facts) =>
-  Number(facts.member_weekly_wages ?? 0) > 0 || (isNumber(facts[OWN_PAY]) && EARNINGS.some((name) => Number(household[name] ?? 0) > 5 * Number(facts[OWN_PAY])));
+  Number(facts.member_weekly_wages ?? 0) > 0 || EARNINGS.some((name) => Number(household[name] ?? 0) > 5 * Number(facts[OWN_PAY] ?? 0));
 
 /** Whether the hours of work that somebody states leave open that 20 of them are paid: the student rule reads paid
  *  hours and those in a business of one's own by themselves, and no hours of one say nothing about the other. */
@@ -127,6 +127,13 @@ const OPEN_CASES: ReadonlyArray<{ about: string; work?: true; against?: true; st
     student: true,
     when: (facts, household) => inCollege(facts) && maybeTwentyHours(facts, household),
     add: (facts) => exempt(facts, { [WORK_HOURS[1]]: 20 }),
+  },
+  {
+    // Unfit for work exempts (7 CFR 273.5(b)(2)). Benefits for a disability can mean that, also for somebody who says that they can work.
+    about: "students who are disabled and can work",
+    student: true,
+    when: (facts) => inCollege(facts) && illAndAble(facts),
+    add: (facts) => exempt(facts, { [STUDENT_UNFIT]: true }),
   },
   {
     // Cash assistance for families exempts (7 CFR 273.5(b)(3)). The general rules read it together with other benefits.

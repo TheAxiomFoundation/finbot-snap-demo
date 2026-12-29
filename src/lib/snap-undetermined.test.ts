@@ -265,7 +265,7 @@ describe.skipIf(!engineAvailable())("on the real engine", () => {
       for (const [hours, expected] of [
         [{}, "snap_not_determined"], [{ [ALL]: 20 }, "snap_not_determined"], [{ [ALL]: 19 }, 0],
         [{ [ALL]: 20, [OWN]: 0 }, "snap_not_determined"], [{ [OWN]: 0 }, "snap_not_determined"], [{ [ALL]: 25, [OWN]: 10 }, "snap_not_determined"], [{ [ALL]: 25, [PAID]: 0 }, "snap_not_determined"], [{ [PAID]: 0 }, "snap_not_determined"],
-        [{ [PAID]: 10 }, 0], [{ [OWN]: 10 }, 0], [{ [PAID]: 0, [OWN]: 0 }, 0], [{ [ALL]: 25, [PAID]: 10, [OWN]: 10 }, 0], [{ [PAID]: 20, [OWN]: 0 }, "amount"], [{ [ALL]: 25, [OWN]: 25, [WEEKLY]: 300 }, "amount"],
+        [{ [PAID]: 10 }, 0], [{ [OWN]: 10 }, "snap_not_determined"], [{ [OWN]: 10, [WEEKLY]: 208 }, 0], [{ [PAID]: 0, [OWN]: 0 }, 0], [{ [ALL]: 25, [PAID]: 10, [OWN]: 10 }, 0], [{ [PAID]: 20, [OWN]: 0 }, "amount"], [{ [ALL]: 25, [OWN]: 25, [WEEKLY]: 300 }, "amount"],
       ] as Array<[Facts, string | number]>) expect(await answer(hours), `${slug} ${JSON.stringify(hours)}`).toBe(expected);
       expect(await answer({ [OWN]: 0 }, {}), slug).toBe(0);
     }
@@ -281,11 +281,25 @@ describe.skipIf(!engineAvailable())("on the real engine", () => {
       };
       // By hand: $1,500 less 20% and $209 is $991. Rent of $1,000 over half of it is $504.50, and 30% of the rest is $146: $298 less that.
       for (const [month, own, expected] of [
-        [1500, { [OWN]: 5, member_weekly_wages: 266 }, "snap_not_determined"], [1500, { [OWN]: 5, [WEEKLY]: 80, member_weekly_wages: 266 }, "snap_not_determined"], [1500, { [OWN]: 5, [WEEKLY]: 80 }, "snap_not_determined"],
-        [1500, { [OWN]: 5, member_weekly_wages: 266, [PAID]: 20 }, 152], [1500, { [OWN]: 5, member_weekly_wages: 266, [PAID]: 10 }, 0],
+        [1500, { [OWN]: 5, member_weekly_wages: 266 }, "snap_not_determined"], [1500, { [OWN]: 5, [WEEKLY]: 80, member_weekly_wages: 266 }, "snap_not_determined"], [1500, { [OWN]: 5, [WEEKLY]: 80 }, "snap_not_determined"], [1500, { [OWN]: 5 }, "snap_not_determined"],
+        [715, { [OWN]: 5, [WEEKLY]: 145, member_weekly_wages: 20 }, "snap_not_determined"],
+        [1500, { [OWN]: 5, member_weekly_wages: 266, [PAID]: 20 }, 152], [1500, { [OWN]: 5, member_weekly_wages: 266, [PAID]: 10 }, 0], [1500, { [OWN]: 5, [PAID]: 0 }, 0],
         // A business that meets the rule by itself, and one that brings all the earnings.
-        [1500, { [OWN]: 20, [WEEKLY]: 145, member_weekly_wages: 201 }, 152], [400, { [OWN]: 5, [WEEKLY]: 80 }, 0],
+        [1500, { [OWN]: 20, [WEEKLY]: 145, member_weekly_wages: 201 }, 152], [400, { [OWN]: 5, [WEEKLY]: 80 }, 0], [0, { [OWN]: 5 }, 0],
       ] as Array<[number, Facts, string | number]>) expect(await answer(month, own), `${slug} ${month} ${JSON.stringify(own)}`).toBe(expected);
+    }
+  }, 60_000);
+
+  it("doesn't take a disabled student who says that they can work for unfit", async () => {
+    const student = { member_age: 21, enrolled_in_college_or_university_degree_program: true, enrolled_at_least_half_time: true };
+    const ABLE = { member_physically_or_mentally_unfit_for_employment: false };
+    for (const slug of ["us-ca-snap", "us-ny-snap", COLORADO]) {
+      for (const illness of [{ snap_member_is_elderly_or_disabled: true }, { member_receives_blindness_or_disability_benefits: true }, { member_medically_certified_physically_or_mentally_unfit_for_employment: true }] as Facts[]) {
+        expect(numericOutput(await compute(slug, {}, [{ ...student, ...illness }]) as unknown as ShapedResult, "snap_benefit"), `${slug} ${JSON.stringify(illness)}`).toBe(298);
+        expect(await compute(slug, {}, [{ ...student, ...illness, ...ABLE }]), `${slug} ${JSON.stringify(illness)}`).toMatchObject({ kind: "snap_not_determined", error: expect.stringContaining("students who are disabled and can work") });
+        // Twenty paid hours let them in all the same.
+        expect(numericOutput(await compute(slug, {}, [{ ...student, ...illness, ...ABLE, [HOURS[1]]: 20 }]) as unknown as ShapedResult, "snap_benefit"), `${slug} ${JSON.stringify(illness)}`).toBe(298);
+      }
     }
   }, 60_000);
 

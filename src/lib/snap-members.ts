@@ -103,12 +103,17 @@ const fullTimeStudent = (facts: Facts) => facts.member_is_full_time_student === 
 export const isNumber = (value: unknown) => typeof value !== "boolean" && String(value ?? "").trim() !== "" && Number.isFinite(Number(value));
 export const ageOf = (facts: Facts) => statedAge(Object.fromEntries(Object.entries(facts).filter(([, value]) => isNumber(value))));
 export const CERTIFIED_UNFIT = "member_medically_certified_physically_or_mentally_unfit_for_employment";
+const UNFIT = "member_physically_or_mentally_unfit_for_employment";
 /** "60 or over or disabled" means disabled for somebody whose stated age is under 60. */
 export const tooIll = (facts: Facts) =>
   facts.member_physically_or_mentally_unfit_for_employment === true || facts.member_receives_blindness_or_disability_benefits === true ||
   (facts.snap_member_is_elderly_or_disabled === true && (ageOf(facts) ?? 60) < 60);
 
-const [AGE, STUDENT_AGE, STUDENT_UNFIT] = ["member_age", "student_age", "student_physically_or_mentally_unfit"];
+const [AGE, STUDENT_AGE] = ["member_age", "student_age"];
+export const STUDENT_UNFIT = "student_physically_or_mentally_unfit";
+const saysIll = (own: Facts) => (tooIll(own) || own[CERTIFIED_UNFIT] === true) && own[STUDENT_UNFIT] === undefined;
+/** An illness, a disability or benefits for one, and a word that the person can work. */
+export const illAndAble = (own: Facts) => saysIll(own) && own[UNFIT] === false;
 
 /** Whether the student rule has nothing to decide: the term hasn't begun, or it's said that the student rule is met. */
 const outsideStudentRule = (own: Facts) => meets("outside_the_student_rule", own);
@@ -130,7 +135,8 @@ export function withStudentFacts(options: BuildOptions): BuildOptions {
   const [from, to] = outside ? [STUDENT_AGE, AGE] : [AGE, STUDENT_AGE];
   const added: Facts = {
     ...(isNumber(own[from]) && !isNumber(own[to]) && { [to]: own[from] }),
-    ...((tooIll(own) || own[CERTIFIED_UNFIT] === true) && own[STUDENT_UNFIT] === undefined && { [STUDENT_UNFIT]: true }),
+    // Who is said to be able to work isn't taken for unfit.
+    ...(saysIll(own) && own[UNFIT] !== false && { [STUDENT_UNFIT]: true }),
   };
   const known = new Set((program.inputs[program.member_entity ?? ""] ?? []).map(({ name }) => name));
   if (!Object.keys(added).every((name) => known.has(name))) return options;
