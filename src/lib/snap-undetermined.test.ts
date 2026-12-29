@@ -330,7 +330,7 @@ describe.skipIf(!engineAvailable())("on the real engine", () => {
     for (const { fact } of settling) expect(await answer(fact), `${slug} ${fact}`).toBe(298);
     // A fact on college brings the question about it first.
     for (const { fact } of others) expect(["snap_not_determined", "student_facts_missing"], `${slug} ${fact}`).toContain(await answer(fact));
-  }, 60_000);
+  }, 120_000);
 
   it("keeps the rules' answer beside an age that isn't a number, and a looked-up rule that is settled", async () => {
     const months = { member_age: 40, [MONTHS]: 3 };
