@@ -120,7 +120,7 @@ describe("the tools", () => {
 
   it("describe the program, list it and find its rules without them", async () => {
     const described = describeProgramPayload(fiit);
-    expect(described).toMatchObject({ not_available: [CREDITS_REPLY, MINIMUM_TAX_REPLY] });
+    expect(described).toMatchObject({ not_available: Object.values(REASONS).map(({ reply }) => reply) });
     expect(named(described)).toEqual([]);
     for (const name of inputs) expect(JSON.stringify(described)).not.toMatch(new RegExp(`\\b${name}\\b`));
     const listed = (await call(tools.list_programs, { search: "earned income credit maximum" })) as { programs: Array<{ slug: string }>; search_matches: Array<{ program: string; name: string; not_available?: true }> };
@@ -128,6 +128,18 @@ describe("the tools", () => {
     const matches = listed.search_matches.filter((m) => m.program === slug);
     expect(matches.length).toBeGreaterThan(0);
     for (const match of matches) expect(match.not_available === true, match.name).toBe(withheld.includes(match.name));
+  });
+
+  it("give the Customs referral for goods outside the schedule", async () => {
+    const program = "us-us-tariff-duty";
+    for (const code of [{}, { hts_number: "6109.10.00.12" }]) {
+      const facts = { ...code, customs_value: 1000, country_of_origin: "VN" };
+      for (const result of [await call(tools.compute, { program, facts }), await call(tools.lookup_value, { program, facts, output: "us_tariff_duty" })]) {
+        expect(result.error).toBe("Axiom can't calculate the tariff on these goods yet. US Customs and Border Protection can tell you the rate.");
+        expect(result).not.toHaveProperty("value");
+        expect(result).not.toHaveProperty("outputs");
+      }
+    }
   });
 
   it("name none of them in the prompt or before a question", () => {
@@ -142,6 +154,26 @@ describe("the tools", () => {
 });
 
 describe.skipIf(!hasEngine)("a federal tax, on the compiled rules", () => {
+  it("keeps the regular tax and senior deduction beside the IRS referrals", async () => {
+    const abroad = "Axiom can't calculate yet how much income from abroad or from a US territory is left out of your federal tax. The IRS can tell you what applies to you.";
+    const military = "Axiom can't calculate yet how much pay from a combat zone is free of federal tax. The IRS can tell you what applies to you.";
+    const replies = [
+      ["section_911_amount_excluded_from_gross_income", abroad], ["amount_excluded_from_gross_income_under_section_931", abroad],
+      ["income_excluded_from_gross_income_under_section_933", abroad], ["amount_excluded_from_gross_income_by_reason_of_section_112", military],
+      ["section_57_a_5_specified_private_activity_bond_interest", MINIMUM_TAX_REPLY],
+      ["section_58_a_tax_shelter_farm_loss_adjustment_after_insolvency", MINIMUM_TAX_REPLY], ["alternative_minimum_tax_foreign_tax_credit", MINIMUM_TAX_REPLY],
+    ];
+    const facts = { filing_status: 0, age: 70, is_taxpayer: true, adjusted_gross_income: 100000, taxable_income: 43900 };
+    const result = await compute(facts, undefined, ["senior_deduction", ...replies.map(([name]) => name)]);
+    expect(values(result)).toEqual([[headline, 5020], ["senior_deduction", 4500]]);
+    for (const [name, error] of replies) {
+      const refused = await look(name, facts);
+      expect(refused).toMatchObject({ kind: "result_withheld", error });
+      expect(refused).not.toHaveProperty("value");
+      expect(result.extra_outputs_errors).toContainEqual(expect.objectContaining({ name, error }));
+    }
+  });
+
   it("a single person: the tax before credits, and no other tax figure", async () => {
     const result = await compute(SINGLE);
     expect(values(result)).toEqual([[headline, 5020]]);
@@ -319,7 +351,7 @@ describe.skipIf(!hasEngine)("a federal tax, on the compiled rules", () => {
 describe("the answer", () => {
   const END = [{ type: "step-finish", finishReason: "stop" }, { type: "finish", finishReason: "stop" }];
   const text = (textDelta: string) => ({ type: "text-delta", textDelta });
-  const result = (program: string, value: object, toolName = "compute") => [{ type: "tool-result", toolCallId: "x", toolName, args: { program }, result: value }, { type: "step-finish", finishReason: "tool-calls" }];
+  const result = (program: string, value: object, toolName = "compute", facts?: Facts) => [{ type: "tool-result", toolCallId: "x", toolName, args: { program, facts }, result: value }, { type: "step-finish", finishReason: "tool-calls" }];
   const STATED = { applied: { notes: [], facts_applied: { taxable_income: 43900 } } };
   const tax = result(slug, { outputs: [{ name: headline, value: 5020 }], ...STATED });
   const refused = result(slug, { error: CREDITS_REPLY, kind: "result_withheld", reason: "credits", program: slug }, "lookup_value");
@@ -338,6 +370,32 @@ describe("the answer", () => {
   const LINKED = creditsLine([{ toolName: "compute", args: { program: slug }, result: { outputs: [{ name: headline, value: 5020 }], ...STATED } }])!;
   const [snap, SNAP_LINE] = [result("us-ny-snap", { taken_as_given: { result: "$298", facts: "A" } }), "This takes as given: A. If one of these is wrong, tell me."];
   const payroll = result("us-oasdi-wage-tax", { outputs: [{ name: "oasdi_wage_tax", value: 3720 }] });
+
+  it("keeps the deferral and tariff replies and the IRS referrals in the answer", async () => {
+    const program = "us-il-scretd";
+    const deferral = result(program, { kind: "program_paused", program, error: pausedReply(program) });
+    expect(await shown([...deferral, text("You can defer $0."), ...END])).toBe(pausedReply(program));
+    const tariff = "us-us-tariff-duty";
+    const refusal = await call(tools.compute, { program: tariff });
+    expect(await shown([...result(tariff, refusal), text("$125"), ...END])).toBe(refusal.error!);
+    for (const reason of ["abroad", "military"]) {
+      const refused = result(slug, { error: REASONS[reason].reply, kind: "result_withheld", reason }, "lookup_value");
+      expect((await shown([...tax, ...refused, text("$5,020"), ...END])).endsWith(REASONS[reason].reply)).toBe(true);
+    }
+  });
+
+  it("settles an earlier tariff refusal for no code or the same digits, keeping other goods separate", async () => {
+    const program = "us-us-tariff-duty", duty = { name: "us_tariff_duty", value: 50 };
+    const facts = { hts_number: "9506.62.40.40", customs_value: 500, country_of_origin: "PK" };
+    const refusal = await call(tools.compute, { program });
+    const same = result(program, refusal, "compute", { ...facts, hts_number: "9506624040" });
+    const other = result(program, refusal, "compute", { ...facts, hts_number: "6109.10.00.12" });
+    for (const paid of [result(program, duty, "lookup_value", facts), result(program, { outputs: [duty] }, "compute", facts)]) {
+      expect(await shown([...result(program, refusal), ...paid, text("$50"), ...END])).toBe("$50");
+      expect(await shown([...same, ...paid, text("$50"), ...END])).toBe("$50");
+      expect(await shown([...other, ...same, ...paid, text("$50"), ...END])).toBe(`${refusal.error}\n\n$50`);
+    }
+  });
 
   it("ends with the line under every federal tax, once", async () => {
     const answer = `**$5,020**\n\n${BASIS}\n\n${LINKED}`;
@@ -612,6 +670,14 @@ describe("an open chat", () => {
     const old = { program: slug, name: "eitc_allowed", value: "holds" };
     const { messages } = withoutPausedResults(turn(old, "Yes, you are eligible for the EITC.\nYour rent is $900.", "Yes, you qualify for the earned income credit."));
     expect(messages).toEqual(turn({ ...now, hint: expect.any(String) }, "Your rent is $900.", CREDITS_ANSWER));
+  });
+
+  it("keeps amounts mentioning travel or military pay in a different turn, but removes repeated credit amounts", () => {
+    const words = "While you're abroad for a week, SNAP stays at $298.\nYour military pay is $900.";
+    const old = { role: "assistant", content: `${words}\nYour tax is $5,020.`, toolInvocations: [{ toolName: "compute", args: { program: slug }, result: EARLIER }] };
+    const { messages } = withoutPausedResults([user("My tax?"), old, user("And SNAP?"), { role: "assistant", content: `${words}\nYour EITC is $3,923.` }]);
+    expect(messages[1].content).toBe("Your tax is $5,020.");
+    expect(messages[3].content).toBe(words);
   });
 
   it("stays as it is where no result is withheld any more", () => {

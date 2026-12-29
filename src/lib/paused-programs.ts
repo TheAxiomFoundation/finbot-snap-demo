@@ -20,7 +20,8 @@ const NO_ELIGIBILITY_TEST = "don't test whether a household qualifies at all";
 
 /** Program slug → the State, what its SNAP rules leave out, and whom to ask
  *  where that isn't an office of the State. */
-export const PAUSED_PROGRAMS: Record<string, { state: string; gap?: string; office?: string }> = {
+export const PAUSED_PROGRAMS: Record<string, { state: string; gap?: string; office?: string; reason?: string }> = {
+  "us-il-scretd": { state: "Illinois", reason: "Axiom can't calculate yet how much property tax you can defer in Illinois: that also depends on the money in a State fund. The law allows up to $7,500 a year. Your county collector can tell you how much you can defer." },
   "us-al-snap": { state: "Alabama", gap: NO_SAVINGS_OR_RESIDENCE_TEST },
   "us-az-snap": { state: "Arizona", gap: NO_ELIGIBILITY_TEST },
   "us-fl-snap": { state: "Florida", gap: NO_SAVINGS_OR_RESIDENCE_TEST },
@@ -53,11 +54,12 @@ export function isPaused(slug: string): boolean {
   return Object.hasOwn(PAUSED_PROGRAMS, slug);
 }
 
-/** Whether a paused program is a State's SNAP, not its cash assistance. */
 export const isSnapSlug = (slug: string): boolean => slug.endsWith("-snap");
+export const isCashSlug = (slug: string): boolean => /-(tanf|tca)$/.test(slug);
 
 function pausedReason(slug: string): string {
-  const { state, gap, office } = PAUSED_PROGRAMS[slug];
+  const { state, gap, office, reason } = PAUSED_PROGRAMS[slug];
+  if (reason) return reason;
   const [benefit, why] = isSnapSlug(slug) ? ["SNAP", `its ${state} rules ${gap}`] : ["cash assistance", "its rules for it aren't complete"];
   return `Axiom can't calculate ${benefit} for ${state} yet: ${why}, so an amount could be wrong. ${office ?? `Your State's ${benefit} office`} can tell you whether you qualify and for how much.`;
 }

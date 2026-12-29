@@ -1,8 +1,5 @@
 /**
- * Results inside a program that the chatbot doesn't give: the child tax credit
- * and the earned income credit, what they are made of, and every result that
- * holds one of them; and every result that takes the regular tax from an input
- * that nobody fills, the alternative minimum tax first.
+ * Federal credits, minimum tax and income exclusions the chatbot doesn't give.
  *
  * withheld-results.json has their names, read from the compiled rules by
  * scripts/withheld-results.ts. The calculation stays as it is. The tools take
@@ -18,7 +15,7 @@ import type { CatalogProgram } from "./catalog";
 import type { ShapedResult } from "./request-builder";
 import lists from "./withheld-results.json";
 
-interface Entry { headline: string; reasons: Record<string, { sections: string[]; carried_by: string[]; outputs: string[] }>; inputs: string[]; headline_inputs: string[] }
+interface Entry { headline: string; reasons: Record<string, { sections: string[]; sections_only?: boolean; carried_by: string[]; outputs: string[] }>; inputs: string[]; headline_inputs: string[] }
 export const WITHHELD_RESULTS: Record<string, Entry> = lists;
 
 /** The reply wherever one of the credits is asked for. */
@@ -30,6 +27,8 @@ const EARNED_INCOME_CREDIT_PAGE = "https://www.irs.gov/credits-deductions/indivi
 export const CREDITS_ANSWER = `${CREDITS_REPLY} See its pages on the [child tax credit](${CHILD_CREDIT_PAGE}) and the [earned income credit](${EARNED_INCOME_CREDIT_PAGE}).`;
 
 export const MINIMUM_TAX_REPLY = "Axiom can't calculate the alternative minimum tax yet. The IRS can tell you whether you owe it.";
+const ABROAD = "Axiom can't calculate yet how much income from abroad or from a US territory is left out of your federal tax. The IRS can tell you what applies to you.";
+const MILITARY = "Axiom can't calculate yet how much pay from a combat zone is free of federal tax. The IRS can tell you what applies to you.";
 
 /** The names of the credits, in a line of an answer. Other words for them ("tax
  *  credit for my kids") can mean another credit. */
@@ -40,6 +39,8 @@ const CREDITS = /\b((additional )?child tax credits?|a?ctc|earned[- ]income (tax
 export const REASONS: Record<string, { reply: string; answer: string; words: RegExp }> = {
   credits: { reply: CREDITS_REPLY, answer: CREDITS_ANSWER, words: CREDITS },
   minimum_tax: { reply: MINIMUM_TAX_REPLY, answer: MINIMUM_TAX_REPLY, words: /\balternative minimum tax\b/i },
+  abroad: { reply: ABROAD, answer: ABROAD, words: /\b(abroad|foreign (earned )?income|US territory|Puerto Rico|American Samoa|Guam|Northern Mariana Islands)\b/i },
+  military: { reply: MILITARY, answer: MILITARY, words: /\b(combat[- ](zone|pay)|military pay)\b/i },
 };
 
 /** The replies that stand with the program in the list and on its page. */
