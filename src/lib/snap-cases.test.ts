@@ -177,6 +177,7 @@ describe.skipIf(!engineAvailable())("what goes with a benefit in California and 
     [CO, {}, { ...HOMELESS, verified_higher_homeless_shelter_costs: true }, []],
     [CO, WAGES[CO], CARE, ["care"]], [CO, WAGES[CO], { ...CARE, dependent_care_expenses_paid: 50 }, []], [CO, WAGES[CO], { dependent_care_expenses_paid: 0 }, []], [CO, {}, CARE, []],
     [CO, WAGES[CO], SUPPORT, ["support"]], [CO, {}, SUPPORT, ["support"]], [CO, WAGES[CO], { ...SUPPORT, estimated_monthly_child_support_paid: 0 }, ["support"]],
+    [CO, WAGES[CO], { ...SUPPORT, average_monthly_child_support_paid: 0 }, ["support"]],
     [CO, WAGES[CO], { ...SUPPORT, estimated_monthly_child_support_paid: 200 }, []], [CO, WAGES[CO], { average_monthly_child_support_paid: 200 }, []], [CO, WAGES[CO], { estimated_monthly_child_support_paid: 200 }, []],
     [CO, WAGES[CO], HEATER, ["heater"]], [CO, {}, HEATER, ["heater"]], [CO, WAGES[CO], { ...HEATER, household_pays_electricity_utility_cost: false }, []], [CO, WAGES[CO], { household_pays_electricity_utility_cost: true }, []],
     [CO, WAGES[CO], { average_rental_property_management_hours_per_week: 20 }, ["rentals"]], [CO, {}, { average_rental_property_management_hours_per_week: 25 }, ["rentals"]], [CO, WAGES[CO], { average_rental_property_management_hours_per_week: 19 }, []],
@@ -202,6 +203,8 @@ describe.skipIf(!engineAvailable())("what goes with a benefit in California and 
     expect((await lookup("snap_net_income", one(CO, WAGES[CO]))).taken_as_given).not.toHaveProperty("closing");
     const nobody = await compute(one(CO, {}, { member_is_us_citizen: false }));
     expect([benefitOf(nobody), nobody.taken_as_given?.closing]).toEqual([0, undefined]);
+    // A look-up of whether there is one has it too, and only after a yes.
+    for (const [person, closing] of [[{}, CLOSING], [{ member_is_us_citizen: false }, undefined]] as const) expect((await lookup("snap_eligible", one(CO, WAGES[CO], person))).taken_as_given?.closing).toBe(closing);
     for (const program of [CA, NY]) expect((await compute(one(program, {}))).taken_as_given).not.toHaveProperty("closing");
   }, 60_000);
 

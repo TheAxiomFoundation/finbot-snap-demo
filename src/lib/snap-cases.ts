@@ -74,8 +74,10 @@ export interface Line {
   when: (household: Household) => boolean;
   under?: string;
   given?: string;
-  /** What nobody was asked, in a sentence after those under the benefit. It doesn't count among them. */
+  /** What nobody was asked, in a sentence after those under each amount above $0. It doesn't count among them. */
   closing?: string;
+  /** One of these facts has to be stated for the line to stand: without them nothing is calculated for it. */
+  about?: readonly string[];
   /** The piece goes with the benefit, or whether there is one, and with no other figure. */
   for_benefit?: true;
 }
@@ -130,32 +132,38 @@ const LINES: Record<string, readonly Line[]> = {
     {
       // The fixed deduction or the actual costs: 7 CFR 273.9(d)(6)(i); 10 CCR 2506-1, 4.407.3(C).
       when: (one) => one.yes(HOMELESS) && one.yes("verified_higher_homeless_shelter_costs") && belowMaximum(one),
+      about: [HOMELESS],
       under: "Ask your county to compare the fixed deduction for homeless households with your actual shelter costs. This calculation may leave out both.",
     },
-    { when: uncounted, under: medicalCosts("county office") },
+    { when: uncounted, under: medicalCosts("county office"), about: ["total_medical_expenses"] },
     {
       // Costs count in the month in which they're billed or due: 7 CFR 273.10(d)(2); 10 CCR 2506-1, 4.407.4.
       when: (one) => one.yes("dependent_care_expense_necessary_for_work_or_training") && one.number("dependent_care_expenses_paid") === 0 && belowMaximum(one),
+      about: ["dependent_care_expense_necessary_for_work_or_training"],
       under: "If you owe an outside provider for dependent care billed or due this month, ask your county to count it even before you pay.",
     },
     {
       // One that nobody stated is 0 and says nothing.
       when: (one) => SUPPORT.every(one.stated) && one.number(SUPPORT[0]) !== one.number(SUPPORT[1]) && isPaid(one),
+      about: SUPPORT,
       under: "If your child support order has changed, ask your county which amount counts from now on.",
     },
     {
       when: (one) => one.yes("household_incurred_or_anticipated_heating_or_cooling_costs_separate_from_rent_or_mortgage") && one.yes("household_pays_electricity_utility_cost") && isPaid(one),
+      about: ["household_pays_electricity_utility_cost"],
       under: "A space heater used for extra heat doesn't qualify you for the heating allowance by itself. If it's your main heat, ask your county.",
     },
     {
       when: (one) => one.number("average_rental_property_management_hours_per_week") >= 20 && isPaid(one),
+      about: ["average_rental_property_management_hours_per_week"],
       under: "If you rent out more than one property, ask your county whether the 20 hours a week are needed for each one. That can change your SNAP.",
     },
     {
       when: (one) => one.number("gifts_from_other_sources") > 0 && isPaid(one),
+      about: ["gifts_from_other_sources"],
       under: "Some cash gifts count even if they're unexpected. Tell your county who gave them, how much and how often.",
     },
-    { when: isPaid, closing: "Rent for a home that your household has left for good isn't a shelter cost. A strike may also affect your SNAP." },
+    { when: () => true, closing: "Rent for a home that your household has left for good isn't a shelter cost. A strike may also affect your SNAP." },
   ],
   "us-ny-snap": [
     {
@@ -195,12 +203,15 @@ async function studentLine(options: BuildOptions): Promise<Line[]> {
 }
 
 /** The lines that hold for a household. None where the engine gives no amount,
- *  and none for somebody who lives alone and can't get SNAP. */
+ *  and none for somebody who lives alone and can't get SNAP, but the closing
+ *  one, which goes by the result itself (withLines). */
 export async function linesFor(options: BuildOptions): Promise<Line[]> {
   const student = await studentLine(options);
-  const lines = LINES[options.program.slug] ?? [];
+  const all = LINES[options.program.slug] ?? [];
+  const closing = all.filter((line) => line.closing);
+  const lines = all.filter((line) => !line.closing && (!line.about || memberFacts(options).some((own) => line.about!.some((name) => some(own, name)))));
   const month = lines.length > 0 && student.length === 0 ? await fullMonth(options) : null;
-  if (!month || (await aloneWithoutSnap(options, month.benefit))) return student;
+  if (!month || (await aloneWithoutSnap(options, month.benefit))) return [...student, ...closing];
   const sent = (slot: string) => month.request.dataset.inputs.filter(({ name }) => name.endsWith(`#input.${slot}`)).map(({ value }) => value.value);
   const isYes = (slot: string) => sent(slot).includes(true);
   const household: Household = {
@@ -216,7 +227,7 @@ export async function linesFor(options: BuildOptions): Promise<Line[]> {
     benefit: month.benefit,
     maximum: month.maximum,
   };
-  return lines.filter((line) => line.when(household));
+  return [...lines.filter((line) => line.when(household)), ...closing];
 }
 
 /** The part of the lines that goes with one result: the sentences that fit, for
@@ -226,6 +237,7 @@ export async function linesFor(options: BuildOptions): Promise<Line[]> {
 export function withLines(lines: readonly Line[], name: string, value: unknown): { sentences: string[]; not_asked: string; student?: string; closing?: string } {
   const benefit = THE_BENEFIT.test(name) && value !== undefined && value !== null;
   const student = lines.find(({ for_benefit }) => for_benefit)?.given;
-  const closing = benefit ? lines.find((line) => line.closing)?.closing : undefined;
+  const paid = benefit && (typeof value === "number" ? value > 0 : value === "holds");
+  const closing = paid ? lines.find((line) => line.closing)?.closing : undefined;
   return { ...(student && { student }), ...(closing && { closing }), sentences: benefit ? lines.flatMap(({ under }) => under ?? []) : [], not_asked: lines.flatMap(({ given, for_benefit }) => (given && (benefit || !for_benefit) ? [given] : [])).join(", ") };
 }

@@ -55,6 +55,7 @@ describe.skipIf(!engineAvailable())("results that turn on a heating allowance, o
     ["heat paid separately", { ...RENT, [HEAT_CA]: true }, [old], [291, 291, 291]],
     ["nobody older or disabled", RENT, [adult], [92, 92, 92]],
     ["the most either way", {}, [old], [298, 298, 298]],
+    ["the most either way, with no separate heat said of the person too", { [HEAT_CA]: false }, [{ ...old, [HEAT_CA]: false }], [298, 298, 298]],
     ["the homeless deduction", { ...RENT, snap_claimed_homeless_shelter_deduction: 198 }, [old], [60, 60, 60]],
     ["$0 either way", { ...RENT, snap_total_monthly_unearned_income: 9000 }, [old, adult], [0, 0, 0]],
   ];
