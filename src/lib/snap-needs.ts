@@ -31,14 +31,16 @@ export interface Need {
   hint?: string;
 }
 
-export const MONTHS_EARNINGS = "How much does your household earn in a month in all: from jobs before taxes and payroll deductions, and from a business after its costs (0 if it makes a loss)?";
+export const MONTHS_EARNINGS = "How much does your household earn in a month in all: from jobs before taxes and payroll deductions, and from a business after its costs (0 if it makes a loss)? An average month is enough.";
 export const MONTHS_EARNINGS_AND_RENT =
-  "How much does your household earn in a month in all: from jobs before taxes and payroll deductions, from a business after its costs (0 if it makes a loss), and, if one of you manages a rented-out property 20 hours a week or more on average, from the rent after its costs?";
+  "How much does your household earn in a month in all: from jobs before taxes and payroll deductions, from a business after its costs (0 if it makes a loss), and, if one of you manages a rented-out property 20 hours a week or more on average, from the rent after its costs? An average month is enough.";
 const [CA, CO, NY] = ["us-ca-snap", "us-co-snap", "us-ny-snap"];
 /** A household's earnings for the month. */
 const earned = (slug: string) => (slug === CO ? "snap_countable_earned_income" : "snap_gross_monthly_earned_income");
 const stated = (everyone: readonly Facts[], name: string) => everyone.some((own) => isNumber(own[name]));
-const sum = (everyone: readonly Facts[], names: readonly string[]) => everyone.flatMap((own) => names.map((name) => Number(own[name]) || 0)).reduce((one, two) => one + two, 0);
+/** What everybody earns in a week. A pay among the household's facts is one person's. */
+const weekly = ({ facts, members }: Pick<BuildOptions, "facts" | "members">) =>
+  [facts, ...(members ?? []).map((member) => member.facts)].flatMap((own) => WEEKLY_PAY.map((name) => Number(own?.[name]) || 0)).reduce((one, two) => one + two, 0);
 
 const RENTAL = ["rental_property_gross_income", "rental_property_business_costs", "average_rental_property_management_hours_per_week"];
 /** What a Colorado household earns by managing a property, or 0. From 20 hours
@@ -55,7 +57,7 @@ const managedRent = (everyone: readonly Facts[]) => {
  *  the State's own number (7 CFR 273.10(c)(2)(i)); 13 / 3 is the largest of them. */
 const withEarnings = (slug: string) => (options: BuildOptions) => {
   const everyone = memberFacts(options);
-  const month = stated(everyone, earned(slug)) ? Math.max(0, ...everyone.map((own) => Number(own[earned(slug)]) || 0)) : (sum(everyone, WEEKLY_PAY) * 13) / 3;
+  const month = stated(everyone, earned(slug)) ? Math.max(0, ...everyone.map((own) => Number(own[earned(slug)]) || 0)) : (weekly(options) * 13) / 3;
   return withFacts(options, { [earned(slug)]: Math.round((month + managedRent(everyone)) * 100) / 100 });
 };
 const SEND_EARNINGS = (slug: string) =>
@@ -67,7 +69,7 @@ const SEND_EARNINGS = (slug: string) =>
  *  as for a pupil under 18 (7 CFR 273.9(c)(7)). */
 const weeklyPay = (slug: string): Need => ({
   programs: [slug],
-  open: (everyone) => sum(everyone, WEEKLY_PAY) > 0 && !stated(everyone, earned(slug)) && !(slug === CO && managedRent(everyone) > 0),
+  open: (everyone) => everyone.some((own) => WEEKLY_PAY.some((name) => Number(own[name]) > 0)) && !stated(everyone, earned(slug)) && !(slug === CO && managedRent(everyone) > 0),
   other: withEarnings(slug),
   // Earnings of any size bring New York's higher income limit (18 NYCRR 387.14(a)(5)), and more of them can pass it.
   ...(slug === NY && { between: (options: BuildOptions) => withFacts(options, { [earned(slug)]: 1 }) }),
@@ -88,7 +90,7 @@ const rentIsEarned: Need = {
     "The hours are one person's average, never those of two people together.",
 };
 
-export const WEEKS_PAY = "How much does this person earn in a week, before taxes and payroll deductions?";
+export const WEEKS_PAY = "How much does this person earn in a week, before taxes and payroll deductions? An average week is enough.";
 /** Somebody who gave up a job is out, unless exempt from the work rules (7 CFR
  *  273.7(j)(4)): with $217.50 a week, for example (7 CFR 273.7(b)(1)(vii)). A
  *  month's earnings can mean them. For two or more the app gives no amount as

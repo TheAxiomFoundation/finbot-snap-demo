@@ -13,11 +13,11 @@ const [CA, CO, NY] = ["us-ca-snap", "us-co-snap", "us-ny-snap"];
 const [RENT, COSTS, MANAGING] = ["rental_property_gross_income", "rental_property_business_costs", "average_rental_property_management_hours_per_week"];
 const EARNED = "snap_countable_earned_income";
 const ASKED: ChatTurn[] = [{ role: "user", text: "SNAP? I have no savings and I'm not disabled." }, { role: "assistant", text: `${SNAP_QUESTION} ${STATE_QUESTION}` }, { role: "user", text: "No." }];
-const MONTHS_EARNINGS = "How much does your household earn in a month in all: from jobs before taxes and payroll deductions, and from a business after its costs (0 if it makes a loss)?";
-const WEEKS_PAY = "How much does this person earn in a week, before taxes and payroll deductions?";
+const MONTHS_EARNINGS = "How much does your household earn in a month in all: from jobs before taxes and payroll deductions, and from a business after its costs (0 if it makes a loss)? An average month is enough.";
+const WEEKS_PAY = "How much does this person earn in a week, before taxes and payroll deductions? An average week is enough.";
 const GAVE_UP = "member_voluntarily_quit_or_reduced_work_below_30_hours_without_good_cause";
 const MONTHS_EARNINGS_AND_RENT =
-  "How much does your household earn in a month in all: from jobs before taxes and payroll deductions, from a business after its costs (0 if it makes a loss), and, if one of you manages a rented-out property 20 hours a week or more on average, from the rent after its costs?";
+  "How much does your household earn in a month in all: from jobs before taxes and payroll deductions, from a business after its costs (0 if it makes a loss), and, if one of you manages a rented-out property 20 hours a week or more on average, from the rent after its costs? An average month is enough.";
 
 describe.skipIf(!engineAvailable())("facts that count only together with another one, on the compiled rules", () => {
   type Result = { kind?: string; error?: string; value?: unknown; hint?: string; taken_as_given?: Given; outputs?: Array<{ name: string; value: unknown }> };
@@ -135,6 +135,9 @@ describe.skipIf(!engineAvailable())("facts that count only together with another
       const each = { ...adult, member_weekly_wages: 50 };
       expect(said(await compute(call(slug, {}, each, adult)))).toBe(546);
       expect(said(await compute(call(slug, {}, each, each)))).toBe("fact_missing");
+      // Among the household's facts it's one person's pay.
+      expect(said(await compute(call(slug, { member_weekly_wages: 50 }, adult, adult)))).toBe(546);
+      expect(said(await compute(call(slug, { member_weekly_wages: 100 }, adult, adult)))).toBe("fact_missing");
       expect(await compute(call(slug, {}, adult, pupil))).toMatchObject({ kind: "fact_missing", error: MONTHS_EARNINGS });
       expect((await compute(call(slug, {}, adult, pupil))).hint).toContain("a pupil under 18");
     });
