@@ -262,13 +262,13 @@ function holdsNote(text: string, words: string): boolean {
 /** What the tools return in place of a SNAP result for the other States
  *  (snap-household.ts, snap-members.ts, snap-undetermined.ts). */
 const SNAP_REFUSALS = new Set([
-  "household_facts_missing", "age_contradicts_answer", "care_costs_contradict_answer", "energy_aid_missing", "student_facts_missing", "members_missing", "snap_not_determined",
+  "household_facts_missing", "age_contradicts_answer", "care_costs_contradict_answer", "energy_aid_missing", "fact_missing", "student_facts_missing", "members_missing", "snap_not_determined",
 ]);
 const MEMBER_REFUSAL = "member_cannot_get_snap";
 /** The question on an age or a disability, for the assistant to correct or for the visitor to answer. */
 const AGE = "age_contradicts_answer";
-/** New York's question on care costs and California's on energy assistance: no amount of that program stands beside it in its answer. */
-const WAITS = new Set(["care_costs_contradict_answer", "energy_aid_missing"]);
+/** The questions for a fact that a stated one needs: no amount of that program stands beside one in its answer. */
+const WAITS = new Set(["care_costs_contradict_answer", "energy_aid_missing", "fact_missing"]);
 
 /** For streamText's experimental_transform. In a chat that speaks of SNAP the
  *  text of a step is held until the step is complete, as long as the tools may

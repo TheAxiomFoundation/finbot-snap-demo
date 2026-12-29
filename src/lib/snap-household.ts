@@ -30,7 +30,7 @@ export interface Household {
 
 export type HouseholdQuestion = {
   error: string;
-  kind: "household_facts_missing" | "age_contradicts_answer" | "care_costs_contradict_answer" | "energy_aid_missing";
+  kind: "household_facts_missing" | "age_contradicts_answer" | "care_costs_contradict_answer" | "energy_aid_missing" | "fact_missing";
   program: string;
   hint: string;
 };

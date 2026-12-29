@@ -8,14 +8,13 @@
  * - New York's rules here count no allowance for a household that pays only for
  *   excess heating or cooling. In public housing it counts.
  *
- * A second calculation, with the allowance, shows which results differ. Those
- * are withheld, and every other one stays. No figure of the second calculation
- * is given.
+ * A second calculation, with the allowance, shows which results differ
+ * (snap-needs.ts).
  */
 import type { BuildOptions, Facts } from "./request-builder";
 import { apart, ENERGY_AID } from "./snap-added-facts";
-import { memberFacts, type ChatTurn, type HouseholdQuestion } from "./snap-household";
-import { readResults, type MemberRefusal } from "./snap-members";
+import { memberFacts, type ChatTurn } from "./snap-household";
+import type { Need } from "./snap-needs";
 
 export const ENERGY_AID_QUESTION =
   "This month or in the 12 months before, did an energy assistance program for low-income households pay more than $20 to you or on your behalf? Your county may have put it on your EBT card.";
@@ -44,30 +43,6 @@ export const withoutEnergyAid = ({ program, ...stated }: Pick<BuildOptions, "pro
   return program.slug === "us-ca-snap" && hangsOnAid(everyone) && says(everyone, ENERGY_AID, false) && !says(everyone, ENERGY_AID, true);
 };
 
-interface Allowance {
-  /** What the stated facts call for if a result differs: the question, a refusal, or nothing. */
-  open: (everyone: readonly Facts[]) => "ask" | "withhold" | null;
-  /** The facts with which the rules count the allowance. */
-  counted: Facts;
-  question?: string;
-  instead: string;
-}
-
-const ALLOWANCES: Readonly<Record<string, Allowance>> = {
-  "us-ca-snap": {
-    open: (everyone) => (!hangsOnAid(everyone) ? null : says(everyone, ENERGY_AID, true) ? "withhold" : says(everyone, ENERGY_AID, false) ? null : "ask"),
-    counted: { [CA_HEATING]: true },
-    question: ENERGY_AID_QUESTION,
-    instead: WITH_ENERGY_AID,
-  },
-  "us-ny-snap": {
-    // 7 CFR 273.9(d)(6)(iii)(G)(2)
-    open: (everyone) => (says(everyone, NY_EXCESS, true) ? "withhold" : null),
-    counted: { [NY_EXCESS]: false, [NY_HEATING]: true },
-    instead: EXCESS_HEAT,
-  },
-};
-
 /** The call without a "no" to energy assistance. */
 function withoutNoToAid(options: BuildOptions): BuildOptions {
   const own = (stated: Facts = {}) => Object.fromEntries(Object.entries(stated).filter(([name, value]) => name !== ENERGY_AID || value !== false));
@@ -77,50 +52,38 @@ function withoutNoToAid(options: BuildOptions): BuildOptions {
 /** A call without a "no" that isn't the visitor's: in a chat that hasn't come to energy assistance yet. */
 export const withoutUnaskedNo = (options: BuildOptions, chat?: readonly ChatTurn[]) => (chat && !spokenOfAid(chat) ? withoutNoToAid(options) : options);
 
-/** The same household with the allowance. */
-function withAllowance(options: BuildOptions, counted: Facts): BuildOptions {
+/** The same household with these facts in place of what was stated for them. */
+export function withFacts(options: BuildOptions, counted: Facts): BuildOptions {
   const { program, facts, members } = options;
   // A member's copy of a household fact would no longer be the same.
   const own = (stated: Facts = {}) => Object.fromEntries(Object.entries(apart(program.slug, stated).rules).filter(([name]) => !Object.hasOwn(counted, name)));
   return { ...options, facts: { ...own(facts), ...counted }, members: members?.map((member) => ({ ...member, facts: own(member.facts) })) };
 }
 
-/** What stands in place of the results that differ with the allowance, and
- *  their names; null where none of these does. A result about one person reads
- *  no costs. In a chat that hasn't come to energy assistance yet, a "no" on it
- *  isn't the visitor's, so the app asks all the same. */
-export async function openAllowance(given: BuildOptions, names: readonly string[], chat?: readonly ChatTurn[]): Promise<{ answer: HouseholdQuestion | MemberRefusal; differ: ReadonlySet<string> } | null> {
-  const { program } = given;
-  const options = withoutUnaskedNo(given, chat);
-  const allowance = Object.hasOwn(ALLOWANCES, program.slug) ? ALLOWANCES[program.slug] : undefined;
-  const open = allowance?.open(memberFacts(options));
-  if (!allowance || !open) return null;
-  const asked = [...new Set(names)].filter((name) => program.outputs.some((output) => output.name === name && output.entity !== program.member_entity));
-  if (asked.length === 0) return null;
-  const [now, counted] = await Promise.all([options, withAllowance(options, allowance.counted)].map((one) => readResults(one, asked)));
-  // Two calculations without an answer don't agree on one.
-  const differ = new Set(asked.filter((name) => !now || !counted || now.values[name] !== counted.values[name]));
-  if (differ.size === 0) return null;
-  if (open === "ask") {
-    return {
-      differ,
-      answer: {
-        error: allowance.question!,
-        kind: "energy_aid_missing",
-        program: program.slug,
-        hint:
-          "No amount is given yet. The app puts this question to the user as your reply. Don't answer it yourself: ask and wait. " +
-          `After the user's next message call again with ${ENERGY_AID} true or false among the household's facts.`,
-      },
-    };
-  }
-  return {
-    differ,
-    answer: {
-      error: allowance.instead,
-      kind: "member_cannot_get_snap",
-      program: program.slug,
-      hint: "Reply with the sentences in `error`, word for word. Give no amount, and don't call again without the fact or with another one in its place.",
-    },
-  };
-}
+/** The two States' cases, for the table of facts that need another one (snap-needs.ts). */
+export const HEATING: readonly Need[] = [
+  {
+    programs: ["us-ca-snap"],
+    open: (everyone) => hangsOnAid(everyone) && !says(everyone, ENERGY_AID, true) && !says(everyone, ENERGY_AID, false),
+    other: (options) => withFacts(options, { [CA_HEATING]: true }),
+    answer: "ask",
+    kind: "energy_aid_missing",
+    says: ENERGY_AID_QUESTION,
+    hint: `After the user's next message call again with ${ENERGY_AID} true or false among the household's facts.`,
+  },
+  {
+    programs: ["us-ca-snap"],
+    open: (everyone) => hangsOnAid(everyone) && says(everyone, ENERGY_AID, true),
+    other: (options) => withFacts(options, { [CA_HEATING]: true }),
+    answer: "withhold",
+    says: WITH_ENERGY_AID,
+  },
+  {
+    // 7 CFR 273.9(d)(6)(iii)(G)(2)
+    programs: ["us-ny-snap"],
+    open: (everyone) => says(everyone, NY_EXCESS, true),
+    other: (options) => withFacts(options, { [NY_EXCESS]: false, [NY_HEATING]: true }),
+    answer: "withhold",
+    says: EXCESS_HEAT,
+  },
+];

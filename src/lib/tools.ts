@@ -40,10 +40,10 @@ import {
   type Stamps,
 } from "./request-builder";
 import { FIRST_MONTH, resultOf, takenAsGiven, type Given } from "./snap-given";
-import { openAllowance, withoutUnaskedNo } from "./snap-allowance";
+import { withoutUnaskedNo } from "./snap-allowance";
 import { linesFor, sentencesUnder, withLines, type Line } from "./snap-cases";
 import { ageContradiction, careContradiction, questionBefore, SNAP_TABLE_VALUES, type ChatTurn, type HouseholdQuestion } from "./snap-household";
-import { earnedRent, rentOutside } from "./snap-needs";
+import { earnedRent, openNeeds, rentOutside } from "./snap-needs";
 import { isNamed, isOtherResult, misnamedFacts, states, underReadNames, type Misnamed } from "./snap-member-facts";
 import { besideNothing, CANNOT_TELL, householdSize, leftOpen, memberRefusal, memberRules, saysAll, withSettledFacts, type MemberRefusal } from "./snap-members";
 import { undeterminedSnap } from "./snap-undetermined";
@@ -408,7 +408,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
       hint: `Nothing was calculated. An earlier call holds a value for ${[...new Set(names)].map((name) => `\`${name}\``).join(" and ")}: send it under that name unchanged, for the same person, and call again. Otherwise reply with the sentences in \`error\`, word for word, and give no amount.`,
     };
   };
-  /** The question who pays for the care, or on energy assistance, once this
+  /** The question who pays for the care, or for a fact that another one needs, once this
    *  answer has brought it up, by program. No later call of the answer takes it
    *  back: the visitor answers it. */
   const waiting = new Map<string, HouseholdQuestion>();
@@ -423,19 +423,19 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
     if (chat && question?.kind === "care_costs_contradict_answer") waiting.set(program.slug, question);
     return question;
   };
-  /** The results of a call that turn on a heating allowance which the rules
-   *  can't settle, and what stands in their place (snap-allowance.ts), or null. */
+  /** The results of a call that turn on a fact nobody stated, or that the rules
+   *  can't settle, and what stands in their place (snap-needs.ts), or null. */
   const allowanceFor = async (options: BuildOptions, names: readonly string[]) => {
     const { program } = options;
     const benefit = [program.primary_output, ...program.certified_outputs];
-    const found = await openAllowance(options, [...names, ...benefit], chat);
+    const found = await openNeeds(options, names, benefit, chat);
     if (!found) return null;
     const { answer, differ } = found;
     // A figure behind a benefit that is the same either way is left out by itself.
     if (!benefit.some((name) => differ.has(name))) return { differ, instead: { error: answer.error, hint: "This figure turns on it, so it isn't given. Say so with the sentences in `error`, word for word. What else was calculated stands." } };
     if (names.some((name) => differ.has(name))) {
-      if (answer.kind === "energy_aid_missing") chat && waiting.set(program.slug, answer);
-      else if (answer.kind === "member_cannot_get_snap") noteBarred(answer as MemberRefusal, options);
+      if (answer.kind === "member_cannot_get_snap") noteBarred(answer as MemberRefusal, options);
+      else if (chat) waiting.set(program.slug, answer as HouseholdQuestion);
     }
     return { differ, instead: answer };
   };
