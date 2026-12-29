@@ -307,10 +307,13 @@ describe.skipIf(!engineAvailable())("facts that count only together with another
       expect(said(await compute(january(slug, month(slug, 869), adult)))).toBe(0);
       expect(await compute(january(slug, month(slug, 870), adult))).toMatchObject({ kind: "fact_missing", error: WEEKS_PAY });
       expect((await compute(january(slug, month(slug, 869), { ...adult, [OWN]: 217.49 }))).error).toBe(HOURS_OF_WORK);
-      for (const pay of [217.50, 250]) for (const more of [{}, { member_weekly_work_hours: 12 }, { member_weekly_work_hours: 0 }] as Facts[]) {
+      // The pay of a job beside it counts too, and enough of it alone gets the rules' own answer.
+      expect((await compute(january(slug, month(slug, 869), { ...adult, member_weekly_wages: 67.49, [OWN]: 150 }))).error).toBe(HOURS_OF_WORK);
+      expect(said(await compute(january(slug, month(slug, 1591), { ...adult, member_weekly_wages: 217.50, [OWN]: 150 })))).toBe(24);
+      for (const [pay, wages] of [[217.50], [250], [225, 0], [150, 67.50], [150, 100]] as Array<[number, number?]>) for (const more of [{}, { member_weekly_work_hours: 12 }, { member_weekly_work_hours: 0 }] as Facts[]) {
         for (const facts of [{}, month(slug, 943)]) {
-          const result = await compute(january(slug, facts, { ...adult, [OWN]: pay, ...more }));
-          expect(result).toMatchObject({ kind: "snap_not_determined", error: "Axiom can't tell yet whether this person can get SNAP: its rules on adults who earn $217.50 a week or more aren't complete. Your State's SNAP office can tell you." });
+          const result = await compute(january(slug, facts, { ...adult, [OWN]: pay, ...(wages !== undefined && { member_weekly_wages: wages }), ...more }));
+          expect(result, JSON.stringify([pay, wages, more])).toMatchObject({ kind: "snap_not_determined", error: "Axiom can't tell yet whether this person can get SNAP: its rules on adults who earn $217.50 a week or more aren't complete. Your State's SNAP office can tell you." });
         }
       }
     }, 60_000);

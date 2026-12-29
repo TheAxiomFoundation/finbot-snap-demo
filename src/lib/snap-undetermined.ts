@@ -34,8 +34,11 @@ const NO_WAIT = ["member_is_refugee", "member_is_asylee", "member_has_deportatio
 const EXEMPT_MONTHLY_EARNINGS = 943;
 const MAYBE_EXEMPT_MONTHLY_EARNINGS = 870;
 const GAVE_UP_WORK = "member_voluntarily_quit_or_reduced_work_below_30_hours_without_good_cause";
-// Self-employment also counts for the weekly exemption (7 CFR 273.7(b)(1)(vii)).
-const businessExempts = (facts: Facts) => monthsUsed(facts) > 3 && !isNumber(facts.member_weekly_wages) && Number(facts[OWN_PAY]) >= 217.50;
+// A job and a business count together for the weekly exemption (7 CFR 273.7(b)(1)(vii)); the rules read the job's pay alone.
+const businessExempts = (facts: Facts) => {
+  const [job, business] = WEEKLY_PAY.map((name) => Number(facts[name] ?? 0));
+  return monthsUsed(facts) > 3 && job < 217.50 && job + business >= 217.50;
+};
 const EARNINGS = ["snap_gross_monthly_earned_income", "snap_countable_earned_income"];
 const earnsEnough = (facts: Facts, household: Facts, least = EXEMPT_MONTHLY_EARNINGS) => {
   const hours = [...WORK_HOURS, ...ABAWD_HOURS].map((name) => facts[name]).filter(isNumber);
