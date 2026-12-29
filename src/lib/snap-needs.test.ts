@@ -15,8 +15,8 @@ const ASKED: ChatTurn[] = [{ role: "user", text: "SNAP? I have no savings and I'
 const MONTHS_EARNINGS = "How much does your household earn in a month in all: from jobs before taxes and payroll deductions, and from a business after its costs (0 if it makes a loss)?";
 const WEEKS_PAY = "How much does this person earn in a week, before taxes and payroll deductions?";
 const GAVE_UP = "member_voluntarily_quit_or_reduced_work_below_30_hours_without_good_cause";
-const RENT_IS_EARNED =
-  "In Colorado, rent counts as earnings if your household manages the property 20 hours a week or more. Axiom hasn't calculated SNAP with it yet. Your county can tell you the amount.";
+const MONTHS_EARNINGS_AND_RENT =
+  "How much does your household earn in a month in all: from jobs before taxes and payroll deductions, from a business after its costs (0 if it makes a loss), and, if one of you manages a rented-out property 20 hours a week or more on average, from the rent after its costs?";
 
 describe.skipIf(!engineAvailable())("facts that count only together with another one, on the compiled rules", () => {
   type Result = { kind?: string; error?: string; value?: unknown; hint?: string; taken_as_given?: Given; outputs?: Array<{ name: string; value: unknown }> };
@@ -38,42 +38,42 @@ describe.skipIf(!engineAvailable())("facts that count only together with another
   };
 
   describe("rent in Colorado", () => {
-    const owner: Facts = { member_age: 55, member_is_us_citizen: true };
-    const rent = (gross: number, costs: number, hours: number, more: Facts = {}): Facts => ({ household_shelter_costs_incurred: 700, [RENT]: gross, [COSTS]: costs, [MANAGING]: hours, ...more });
+    const owner: Facts = { member_age: 40, member_is_us_citizen: true };
+    const rent = (gross: number, costs: number, hours: number, more: Facts = {}): Facts => ({ [RENT]: gross, [COSTS]: costs, [MANAGING]: hours, ...more });
+    const ANSWERED: ChatTurn[] = [...ASKED, { role: "assistant", text: MONTHS_EARNINGS_AND_RENT }, { role: "user", text: "That's all of it together." }];
 
-    // By hand: $1,000 of earnings less 20% and $209, and $700 of rent: $242. As other income it's $152.
+    // By hand, with $600 after costs: $600 less 20% and $209 is $271, $298 less $82. With $800 from a job it's $1,400, and the least is $24.
     it.each([
-      ["$1,000 after costs", 1500, 500, {}, 1000, 242],
-      ["and wages of $400", 1500, 500, { [EARNED]: 400 }, 1400, 98],
-      ["that the earnings already hold", 1500, 500, { [EARNED]: 1000 }, 1000, 242],
-      ["$800 without costs", 800, 0, {}, 800, 298],
-    ] as Array<[string, number, number, Facts, number, number]>)("counts as earnings from 20 hours of managing on: %s", async (_case, gross, costs, wages, earned, amount) => {
+      ["and no earnings named", {}, {}, 600, 216],
+      ["and $800 a month from a job", { [EARNED]: 800 }, {}, 1400, 24],
+      ["and earnings that hold it already", { [EARNED]: 600 }, {}, 600, 216],
+      ["and a week's pay", {}, { member_weekly_wages: 200 }, 1460, 24],
+      ["and rent of their own", { household_shelter_costs_incurred: 700 }, {}, 1000, 242],
+    ] as Array<[string, Facts, Facts, number, number]>)("from 20 hours of managing on it's asked for with the month's earnings: $600 after costs %s", async (_case, more, own, month, amount) => {
+      const first = rent(1000, "household_shelter_costs_incurred" in more ? 0 : 400, 20, more);
       const tools = createTools(undefined, ASKED);
-      const first = await compute(call(CO, rent(gross, costs, 20, wages), owner), tools);
-      expect(first).toMatchObject({ kind: "member_cannot_get_snap", error: RENT_IS_EARNED, until_corrected: true });
-      expect(first.hint).toContain(`$${gross - costs} a month`);
-      // No later call of the answer leaves it out or manages less.
-      for (const facts of [{ household_shelter_costs_incurred: 700 }, rent(gross, costs, 10)]) expect(said(await compute(call(CO, facts, owner), tools))).toBe("member_cannot_get_snap");
-      expect(said(await compute(call(CO, { household_shelter_costs_incurred: 700, [EARNED]: earned, [MANAGING]: 20 }, owner), tools))).toBe(amount);
+      const asked = await compute(call(CO, first, { ...owner, ...own }), tools);
+      expect(asked).toMatchObject({ kind: "fact_missing", error: MONTHS_EARNINGS_AND_RENT });
+      expect(asked.hint).toContain("Leave `rental_property_gross_income`");
+      // No later call of the answer gets past the question: with other earnings, without the hours or without the rent.
+      for (const facts of [{ ...first, [EARNED]: month }, { [RENT]: 1000, [COSTS]: 400, [EARNED]: month }, { [EARNED]: 800 }]) expect(said(await compute(call(CO, facts, { ...owner, ...own }), tools))).toBe("fact_missing");
+      expect(await read([{ args: first, result: asked }], "You'd get $298.")).toBe(MONTHS_EARNINGS_AND_RENT);
+      expect(await lookup("snap_benefit", call(CO, first, { ...owner, ...own }), createTools(undefined, ASKED))).toMatchObject({ error: MONTHS_EARNINGS_AND_RENT });
+      // Once the visitor has answered, the rent stays in the call and counts nowhere else.
+      const right = await compute(call(CO, { ...first, [EARNED]: month }, { ...owner, ...own }), createTools(undefined, ANSWERED));
+      expect(said(right)).toBe(amount);
+      expect(right.taken_as_given!.facts).toContain(`$${month.toLocaleString("en-US")} a month in earnings`);
     });
 
-    it("is complete for the visitor if nothing else is calculated, and gone after the second call", async () => {
-      const [args, right] = [call(CO, rent(1500, 500, 22), owner), call(CO, { household_shelter_costs_incurred: 700, [EARNED]: 1000, [MANAGING]: 22 }, owner)];
-      const tools = createTools(undefined, ASKED);
-      const [first, second] = [await compute(args, tools), await compute(right, tools)];
-      expect(await read([{ args, result: first }], "You'd get $298.")).toContain(RENT_IS_EARNED);
-      const after = await read([{ args, result: first }, { args: right, result: second }], "You'd get $242.");
-      expect(after).toContain("$242");
-      expect(after).not.toContain(RENT_IS_EARNED);
+    it("asks nothing where it changes nothing, under 20 hours or without a gain", async () => {
+      for (const [facts, amount] of [
+        [rent(800, 0, 20, { household_shelter_costs_incurred: 700 }), 298], [rent(1000, 400, 19), 180], [rent(500, 500, 22), 298], [rent(400, 900, 22, { [EARNED]: 600 }), 216], [{ [MANAGING]: 22 }, 298],
+      ] as Array<[Facts, number]>) expect(said(await compute(call(CO, facts, owner), createTools(undefined, ASKED))), JSON.stringify(facts)).toBe(amount);
+      expect((await lookup("snap_maximum_allotment", call(CO, rent(1000, 400, 22), owner), createTools(undefined, ASKED))).value).toBe(298);
     });
 
-    it("changes nothing under 20 hours, without a gain, for a table's value or in another State", async () => {
-      expect(said(await compute(call(CO, rent(1500, 500, 19), owner)))).toBe(152);
-      expect(said(await compute(call(CO, rent(500, 500, 22), owner)))).toBe(298);
-      expect(said(await compute(call(CO, { household_shelter_costs_incurred: 700, [MANAGING]: 22 }, owner)))).toBe(298);
-      expect((await lookup("snap_maximum_allotment", call(CO, rent(1500, 500, 22), owner))).value).toBe(298);
-      expect(await lookup("snap_benefit", call(CO, rent(1500, 500, 22), owner))).toMatchObject({ error: RENT_IS_EARNED });
-      for (const slug of [CA, NY]) expect(typeof said(await compute(call(slug, {}, owner)))).toBe("number");
+    it("asks again as long as no earnings are stated", async () => {
+      expect(await compute(call(CO, rent(1000, 400, 20), owner), createTools(undefined, ANSWERED))).toMatchObject({ error: MONTHS_EARNINGS_AND_RENT });
     });
   });
 
@@ -121,8 +121,8 @@ describe.skipIf(!engineAvailable())("facts that count only together with another
     });
 
     it("counts 13 / 3 weeks a month", async () => {
-      // One person's $298 falls from $262 a month on: 30% of what is left after 20% and $209 rounds up to $1. $60.50 a week is $260.15 at 4.3 weeks.
-      for (const slug of [CA, CO, NY]) for (const [pay, wanted] of [[60, 298], [60.5, "fact_missing"]] as Array<[number, unknown]>) expect(said(await compute(call(slug, {}, { ...adult, student_self_employment_weekly_earnings: pay }))), `${slug} ${pay}`).toBe(wanted);
+      // By hand: nothing is left of $261.08 after 20% and $209, so $60.25 a week changes nothing. $60.50 is $262.17, and $260.15 at 4.3 weeks.
+      for (const slug of [CA, CO, NY]) for (const [pay, wanted] of [[60, 298], [60.25, 298], [60.5, "fact_missing"]] as Array<[number, unknown]>) expect(said(await compute(call(slug, {}, { ...adult, student_self_employment_weekly_earnings: pay }))), `${slug} ${pay}`).toBe(wanted);
     });
 
     it("asks nothing where they'd change nothing", async () => {

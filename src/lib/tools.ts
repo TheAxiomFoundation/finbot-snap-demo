@@ -43,7 +43,7 @@ import { FIRST_MONTH, resultOf, takenAsGiven, type Given } from "./snap-given";
 import { withoutUnaskedNo } from "./snap-allowance";
 import { linesFor, sentencesUnder, withLines, type Line } from "./snap-cases";
 import { ageContradiction, careContradiction, questionBefore, SNAP_TABLE_VALUES, type ChatTurn, type HouseholdQuestion } from "./snap-household";
-import { earnedRent, openNeeds, rentOutside } from "./snap-needs";
+import { openNeeds } from "./snap-needs";
 import { isNamed, isOtherResult, misnamedFacts, states, underReadNames, type Misnamed } from "./snap-member-facts";
 import { besideNothing, CANNOT_TELL, householdSize, leftOpen, memberRefusal, memberRules, saysAll, withSettledFacts, type MemberRefusal } from "./snap-members";
 import { undeterminedSnap } from "./snap-undetermined";
@@ -385,14 +385,9 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
       hint: "Nothing was calculated. If what the user said is the same thing, send the same value for the same person under this name instead, and call again.",
     };
   };
-  /** The rent that a call of this answer named and that belongs among the earnings, by program. In a chat no later call leaves it out. */
-  const rentHere = new Map<string, number>();
   /** What stands in place of SNAP as long as a call hasn't made it, or null. */
   const notCorrected = (options: BuildOptions): MemberRefusal | null => {
     const { program } = options;
-    if (chat && earnedRent(options) > 0) rentHere.set(program.slug, earnedRent(options));
-    const rent = rentOutside(options, rentHere.get(program.slug) ?? 0);
-    if (rent) return rent;
     const asked = misnamedHere.get(program.slug) ?? [];
     const names = [
       ...asked.filter(({ reads, member, values, stated }) => !states(options, reads, member, stated ? undefined : values)),
