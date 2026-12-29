@@ -103,9 +103,9 @@ function memberInputsMirrored() {
 }
 
 async function seniorDeduction() {
-  // The exact failing call: computes now, $4,500 per qualified individual.
+  // The return supplies the age for the deduction.
   const modelCall = await tools.compute.execute!(
-    { program: "us-fiit", period: "2026", facts: MODEL_FACTS, extra_outputs: SENIOR_OUTPUTS },
+    { program: "us-fiit", period: "2026", facts: { ...MODEL_FACTS, age: 70 }, extra_outputs: SENIOR_OUTPUTS },
     CALL
   );
   assert.equal(outputValue(modelCall, "senior_deduction_amount_per_qualified_individual"), 4500);

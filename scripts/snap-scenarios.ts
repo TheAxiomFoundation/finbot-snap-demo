@@ -48,6 +48,7 @@ export function answers(slug: string): { facts: Facts } {
   const program = getProgram(slug)!;
   if (slug === "us-fiit") return { facts: { taxable_income: 0 } };
   if (slug === "us-ny-income-tax") return { facts: { ny_pit_pilot_state_taxable_income: 0 } };
+  if (slug === "us-oasdi-wage-tax") return { facts: { wages: 0 } };
   if (slug === "us-us-tariff-duty") return { facts: { hts_number: "9506.62.40.40", country_of_origin: "PK", customs_value: 500 } };
   if (program.program_id !== "snap") return { facts: {} };
   const given: Facts = {

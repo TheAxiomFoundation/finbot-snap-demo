@@ -665,6 +665,17 @@ const RETURN_SCOPED_MEMBER_FACTS: Record<string, { slots: string[]; filerRoles: 
   "us-fiit": { slots: ["filing_status"], filerRoles: ["is_taxpayer", "is_spouse_of_taxpayer"] },
 };
 
+/** The return supplies the taxpayer's age unless the taxpayer gives one. */
+export function seniorFilers({ members = [], facts = {} }: BuildOptions) {
+  const named = members.findIndex((m) => m.facts?.is_taxpayer === true && !m.facts?.is_spouse_of_taxpayer);
+  const taxpayer = !members.length ? 0 : named >= 0 ? named : members.findIndex((m) =>
+    !m.facts?.is_spouse_of_taxpayer && !m.facts?.individual_is_child_of_taxpayer_or_descendant_of_such_child && m.facts?.is_taxpayer !== false && m.facts?.age === undefined);
+  const age = members[taxpayer]?.facts?.age ?? facts.age;
+  const spouse = members.find((m) => m.facts?.is_spouse_of_taxpayer) ??
+    (Number(facts.filing_status) === 1 ? members.find((m, i) => i !== taxpayer && m.facts?.is_taxpayer === true) : undefined);
+  return { taxpayer, age, spouse: spouse?.facts?.age };
+}
+
 export function buildRequest(given: BuildOptions): BuiltRequest {
   const { program } = given;
   // The app's own facts are checked like the others, and go no further.
@@ -962,6 +973,11 @@ export function buildRequest(given: BuildOptions): BuiltRequest {
   for (const ref of options.extraOutputs ?? []) addOutput(resolveOutput(program, ref));
 
   const requested = [...queried];
+  const senior = program.slug === "us-fiit" && requested.some((o) => o.name.startsWith("senior_deduction")) ? seniorFilers(options) : null;
+  if (senior?.taxpayer === -1 && senior.age !== undefined) {
+    options.members!.push({ facts: { age: senior.age, is_taxpayer: true } });
+    memberCount++;
+  }
 
   // Member checks: the judgments that gate whether a member counts inside
   // relation aggregators (e.g. ctc_qualifying_child, snap_member_eligible).
@@ -1153,6 +1169,13 @@ export function buildRequest(given: BuildOptions): BuiltRequest {
       const memberId = instanceId(memberEntity, i + 1);
       const spec = options.members?.[i];
       const base = explicitMembers || i === 0 ? topLevelMemberFacts() : {};
+      if (senior && facts.age !== undefined) {
+        delete base.age;
+        if (i === senior.taxpayer && senior.age !== undefined) {
+          base.age = senior.age;
+          base.is_taxpayer ??= true;
+        }
+      }
       if (returnScoped) {
         const own = { ...base, ...(spec?.facts ?? {}) };
         if (!returnScoped.filerRoles.some((role) => own[role] === true)) {

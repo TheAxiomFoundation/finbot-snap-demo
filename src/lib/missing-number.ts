@@ -1,19 +1,15 @@
 /**
- * Two numbers that the rules take as an input, and that stand at 0 when nobody
- * states them:
- * - the share of SNAP's first month in California and New York, when a household
- *   may get only a part. The pinned release doesn't have it.
- * - the taxable income of the federal and New York's income tax. The rules don't
- *   work it out from other incomes, so the app asks for it. A stated $0 counts.
+ * SNAP's first month and tax results that need more facts. A stated $0 counts.
  *
  * Such an output goes out without a value, and with the reason. Every other
  * output of the same calculation goes out as it is. Which outputs rest on a
  * number is read from the compiled rules by scripts/missing-numbers.ts, which
  * also says how a number comes off the list.
  */
+import { OASDI_LIMIT_2026 } from "./catalog-overlay";
 import lists from "./missing-number-outputs.json";
-import { computeProgram as calculate, type BuildOptions, type Facts, type ShapedOutput, type ShapedResult } from "./request-builder";
-import { withheldFor } from "./withheld-results";
+import { computeProgram as calculate, seniorFilers, type BuildOptions, type Facts, type ShapedResult } from "./request-builder";
+import { GAINS_TAXES, withheldFor } from "./withheld-results";
 
 const OUTPUTS: Record<string, Record<string, string[]>> = lists;
 const FIRST_MONTH = {
@@ -77,28 +73,59 @@ function firstMonthGap(slug: string, facts: Facts, { outputs, provenance }: Shap
 export const restsOnTaxableIncome = (slug: string, name: string) =>
   Object.hasOwn(TAXABLE_INCOME, slug) && OUTPUTS[slug][TAXABLE_INCOME[slug].input].includes(name);
 
-/** An income tax, and what else rests on a taxable income that nobody stated. */
-function taxableIncomeGap(slug: string, facts: Facts, { outputs, period }: ShapedResult): Gap | null {
-  const names = outputs.map((o) => o.name).filter((one) => restsOnTaxableIncome(slug, one) && !withheldFor(slug, one));
-  if (names.length === 0) return null;
-  const { input, name, means, stated } = TAXABLE_INCOME[slug];
-  if (amount(facts[input]) !== null) return null;
-  return {
-    outputs: names,
-    inputs: [input],
-    question: `What's your ${name} for ${period.slice(0, 4)}? That's ${means}.`,
-    hint:
-      `The call states no \`${input}\`, so nothing that rests on it was calculated. Give no amount for it, $0 included. ` +
-      `If the user has said what it is (a zero counts), or ${stated}, call again with it. ` +
-      `Otherwise the app puts the question for it to the user: don't answer it yourself, and wait for the next message. If this answer already has another calculation of this tax, put the question yourself.`,
+/** All missing facts for the requested tax results, in one question. */
+function taxGap(options: BuildOptions, { outputs, period }: ShapedResult): Gap | null {
+  const { program: { slug }, facts = {} } = options;
+  const names = outputs.map((o) => o.name), year = period?.slice(0, 4);
+  const missing = new Set<string>(), inputs: string[] = [], questions: string[] = [];
+  const ask = (affected: string[], slots: string[], question: string) => {
+    affected.forEach((name) => missing.add(name));
+    inputs.push(...slots);
+    questions.push(question);
   };
+  const taxes = names.filter((name) => restsOnTaxableIncome(slug, name) && !withheldFor(slug, name));
+  const tax = TAXABLE_INCOME[slug];
+  if (taxes.length && amount(facts[tax.input]) === null) ask(taxes, [tax.input], `What's your ${tax.name} for ${year}? That's ${tax.means}.`);
+  const seniors = names.filter((name) => name.startsWith("senior_deduction") && name !== "senior_deduction_phaseout_threshold");
+  const status = amount(facts.filing_status);
+  if (seniors.length && status !== 2 && year >= "2025" && year <= "2028") {
+    const filers = seniorFilers(options);
+    const age = amount(filers.age), spouse = status === 1 ? amount(filers.spouse) : 0;
+    if (age === null || spouse === null || Math.max(age, spouse) >= 65) {
+      const start = questions.length;
+      const who = age === null ? (spouse === null ? "you and your spouse" : "you") : "your spouse";
+      if (age === null || spouse === null) ask(seniors, ["age"], `How old will ${who} be at the end of ${year}?`);
+      if (status === null) ask(seniors, ["filing_status"], "How do you file: single, jointly, separately, as head of household or as a surviving spouse?");
+      const amounts = seniors.filter((name) => !["senior_deduction_eligible", "senior_deduction_qualified_individual"].includes(name));
+      if (amounts.length && amount(facts.adjusted_gross_income) === null) ask(amounts, ["adjusted_gross_income"], `What's your adjusted gross income for ${year}? That's your income before the standard or itemized deductions.`);
+      if (questions.length > start) questions[start] = `The senior deduction is up to $6,000 for each person who's 65 or older by the end of ${year}. It gets smaller above $75,000 of income, or $150,000 on a joint return. ${questions[start]}`;
+    }
+  }
+  const gains = names.filter((name) => GAINS_TAXES.includes(name));
+  const sources = ["long_term_capital_gains", "qualified_dividend_income", "short_term_capital_gains"];
+  if (gains.length && sources.every((key) => amount(facts[key]) === null)) ask(gains, sources, `How much did you gain in ${year} on things you'd owned for more than a year, and how much did you get in qualified dividends?`);
+  if (names.includes("oasdi_wage_tax") && amount(facts.wages) === null) ask(["oasdi_wage_tax"], ["wages"], `What are your wages for ${year}, before taxes and retirement savings are taken out?`);
+  const overLimit = names.includes("oasdi_wage_tax") && year === "2026" && (amount(facts.wages) ?? 0) > OASDI_LIMIT_2026;
+  if (overLimit) ask(["oasdi_wage_tax"], ["wages"], `In 2026, each employer takes out Social Security tax on at most $${OASDI_LIMIT_2026.toLocaleString("en-US")} of your wages. Did all of your wages come from one employer?`);
+  if (names.includes("us_tariff_duty")) {
+    const value = amount(facts.customs_value) === null, country = typeof facts.country_of_origin !== "string" || !facts.country_of_origin.trim();
+    if (value || country) ask(["us_tariff_duty"], [...(value ? ["customs_value"] : []), ...(country ? ["country_of_origin"] : [])],
+      value ? `What did you pay for the goods, in US dollars${country ? ", and which country were they made in" : ""}?` : "Which country were the goods made in?");
+  }
+  if (!missing.size) return null;
+  const stated = tax && inputs.includes(tax.input) ? ` or ${tax.stated}` : "";
+  let hint = `Give no amount or verdict for these results. If the user has stated the missing facts (a zero counts)${stated}, call again with them. Otherwise the app asks the question. If this answer already has another calculation of this tax, put the question yourself.`;
+  if (inputs.includes("age") && options.members?.length) hint += " An age in members counts for the return only on a person marked is_taxpayer or is_spouse_of_taxpayer.";
+  if (overLimit) hint += ` With one employer, call again with wages of ${OASDI_LIMIT_2026}. With several employers, call once for each employer with that employer's wages up to ${OASDI_LIMIT_2026}. Give the amounts by employer without adding them.`;
+  return { outputs: [...missing], inputs, question: questions.join(" "), hint };
 }
 
-/** The question for the taxable income in place of a result that has nothing
- *  without it, or null. */
+/** The question stands alone when every requested result needs an answer. */
 export function questionInstead(program: string, { outputs, not_calculated }: Pick<ShapedResult, "outputs" | "not_calculated">) {
   if (!not_calculated?.question || !outputs.every((o) => not_calculated.outputs.includes(o.name))) return null;
-  return { error: not_calculated.question, kind: TAXABLE_INCOME_MISSING, program, hint: `Nothing was calculated. ${not_calculated.hint}` };
+  const missing = not_calculated.missing_inputs.includes(TAXABLE_INCOME[program]?.input)
+    ? { kind: TAXABLE_INCOME_MISSING } : { kind: "tax_facts_missing", missing_output: not_calculated.outputs[0] };
+  return { error: not_calculated.question, ...missing, program, hint: `Nothing was calculated. ${not_calculated.hint}` };
 }
 
 /** The results by age, for an age that nobody stated: the ages that are eligible
@@ -119,11 +146,16 @@ function withoutAmounts({ unstated_ages, notes }: ShapedResult["applied"], names
 
 /** The request builder's calculation, for the tools. */
 export async function computeProgram(options: BuildOptions): Promise<ShapedResult> {
+  const { program, facts, extraOutputs } = options;
+  if (program.slug === "us-fiit" && amount(facts?.taxable_income) === null && extraOutputs?.length &&
+      extraOutputs.every((name) => /(^|#)senior_deduction/.test(name))) {
+    options = { ...options, outputsOverride: extraOutputs, extraOutputs: undefined };
+  }
   return withholdMissing(options, await calculate(options));
 }
 
-export function withholdMissing({ program, facts = {} }: BuildOptions, result: ShapedResult): ShapedResult {
-  const gap = firstMonthGap(program.slug, facts, result) ?? taxableIncomeGap(program.slug, facts, result);
+export function withholdMissing(options: BuildOptions, result: ShapedResult): ShapedResult {
+  const gap = firstMonthGap(options.program.slug, options.facts ?? {}, result) ?? taxGap(options, result);
   if (!gap) return result;
   const applied = { ...result.applied, disclosures: [...result.applied.disclosures, ...(gap.reason ? [gap.reason] : [])] };
   return {

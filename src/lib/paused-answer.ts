@@ -35,7 +35,7 @@ import { givenLines, type Given } from "./snap-given";
 import { isOtherResult } from "./snap-member-facts";
 import { SNAP_TABLE_VALUES, type ChatTurn } from "./snap-household";
 import { STATE_NAMES } from "./state-names";
-import { creditsLine, incomeLine, REASONS, withoutWithheldResult } from "./withheld-results";
+import { creditsLine, incomeLine, REASONS, taxLines, withoutWithheldResult } from "./withheld-results";
 
 const SNAP = /\b(snap|food[- ]?stamps?|food (assistance|benefits?)|nutrition assistance|calfresh|ebt)\b/i;
 /** Cash assistance in an earlier answer, by the names of the States' programs. */
@@ -315,12 +315,15 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
           refusals.delete(tax + code);
         }
       }
-      // An income tax waits for the taxable income, beside another result of the
-      // same call too. Once a call of the answer gave a result that rests on it,
-      // there's nothing to ask.
-      const question = kind === TAXABLE_INCOME_MISSING ? error : fields(not_calculated).question;
-      if (question) refusals.set(tax, String(question));
-      else if ([{ name }, ...list(outputs)].some((one) => restsOnTaxableIncome(tax, String(one.name)))) calculated.add(tax);
+      // A calculation settles the question for its own result.
+      const gap = fields(not_calculated);
+      const question = kind === TAXABLE_INCOME_MISSING || kind === "tax_facts_missing" ? error : gap.question;
+      const missing = fields(outcome.result).missing_output ?? (Array.isArray(gap.outputs) && gap.outputs[0]);
+      if (question) refusals.set(String(missing || tax), String(question));
+      for (const one of [{ name, value }, ...list(outputs)]) if (one.value != null) {
+        calculated.add(String(one.name));
+        if (restsOnTaxableIncome(tax, String(one.name))) calculated.add(tax);
+      }
       // The tools wait for this question, so it's shown after a result too.
       if (kind === "household_facts_missing" || kind === AGE || WAITS.has(String(kind))) calculated.delete(String(program));
       if (WAITS.has(String(kind))) {
@@ -391,7 +394,7 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
         given.forEach((one, i) => { given[i] = { ...one, printed_notes: one.printed_notes?.filter((words) => !holdsNote(sent + text, words)) }; });
       }
       if (atEnd && given.length > 0 && (sent + text).trim()) text = `${text.trimEnd()}\n\n${givenLines(given, (words) => holdsNote(sent + text, words))}`;
-      const ends = atEnd ? [...((sent + text).trim() ? [incomeLine(outcomes), creditsLine(outcomes)] : []), ...withheld().map((reason) => REASONS[reason].answer)] : [];
+      const ends = atEnd ? [...((sent + text).trim() ? [incomeLine(outcomes), creditsLine(outcomes), ...taxLines(outcomes)] : []), ...withheld().map((reason) => REASONS[reason].answer)] : [];
       for (const words of ends) if (words && !holds(sent + text, words)) text = `${text.trimEnd()}\n\n${words}`.trimStart();
       if (text.trim() === "") return "";
       if (sent && !/\s$/.test(sent) && !/^\s/.test(text)) text = `\n\n${text}`;

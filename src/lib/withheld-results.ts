@@ -12,7 +12,8 @@
  * request-builder.ts, and name its headline in catalog-overlay.ts.
  */
 import type { CatalogProgram } from "./catalog";
-import type { ShapedResult } from "./request-builder";
+import type { Facts, ShapedResult } from "./request-builder";
+import { OASDI_LIMIT_2026 } from "./catalog-overlay";
 import lists from "./withheld-results.json";
 
 interface Entry { headline: string; reasons: Record<string, { sections: string[]; sections_only?: boolean; carried_by: string[]; outputs: string[] }>; inputs: string[]; headline_inputs: string[] }
@@ -154,7 +155,7 @@ const TAX_FIGURES = ["regular_tax_before_credits", "income_tax_main_rates"];
 /** Gains and dividends that can have rates of their own. */
 const GAINS = ["long_term_capital_gains", "qualified_dividend_income", "capital_gains_28_percent_rate_gain", "unrecaptured_section_1250_gain"];
 /** Every figure that is a tax. The tax at the ordinary rates doesn't hold the one on gains, nor the other way round. */
-const GAINS_TAXES = ["capital_gains_tax", "main_capital_gains_tax", "unrecaptured_section_1250_gain_tax", "capital_gains_28_percent_rate_gain_tax"];
+export const GAINS_TAXES = ["capital_gains_tax", "main_capital_gains_tax", "unrecaptured_section_1250_gain_tax", "capital_gains_28_percent_rate_gain_tax"];
 const TAXES = [...TAX_FIGURES, ...GAINS_TAXES];
 /** The filing statuses by the number that the rules read. Any other number has
  *  the rates for a single person there, and so does a status that nobody stated. */
@@ -171,6 +172,34 @@ function federal(outcome: Outcome): { outputs: Array<{ name?: string; value?: un
 }
 
 const dollars = (value: number) => `${value < 0 ? "-" : ""}$${Math.abs(Math.round(value)).toLocaleString("en-US")}`;
+
+export const EMPLOYEE_LINE = "This is what comes out of an employee's pay. If you work for yourself, you pay the employer's part too.";
+/** For a year other than 2026, where the app doesn't ask about employers. */
+export const WAGE_LIMIT_LINE = "This doesn't apply the yearly limit on wages for Social Security tax, so it may be too high.";
+
+/** What each calculation counts, once per answer. */
+export function taxLines(outcomes: readonly Outcome[]): string[] {
+  const lines = new Set<string>();
+  for (const { result } of outcomes.filter(gave)) {
+    const one = (result ?? {}) as Partial<ShapedResult> & { name?: string; value?: unknown };
+    const has = (name: string) => (one.outputs ?? [one]).some((o) => o.name === name && typeof o.value === "number");
+    const f: Facts = one.applied?.facts_applied ?? {};
+    if (has("oasdi_wage_tax")) lines.add(Number(f.wages) > OASDI_LIMIT_2026 ? WAGE_LIMIT_LINE : EMPLOYEE_LINE);
+    if (has("ny_pit_pilot_main_income_tax") && f.ny_pit_pilot_state_taxable_income !== undefined) {
+      const status = f.ny_pit_pilot_filing_status_joint_or_surviving_spouse ? "jointly or as a surviving spouse" : f.ny_pit_pilot_filing_status_head_of_household ? FILING[3] : FILING[0];
+      lines.add(`This is for a New York taxable income of ${dollars(Number(f.ny_pit_pilot_state_taxable_income))}, filing ${status}.`);
+    }
+    if (!has("capital_gains_tax")) continue;
+    if (Number(f.short_term_capital_gains) > 0 && Number(f.long_term_capital_gains ?? 0) >= 0 && !GAINS.some((key) => Number(f[key]) > 0))
+      lines.add("There's no separate tax on a gain from something you'd owned for a year or less. It's taxed like wages, as part of your taxable income.");
+    const missing = [f.short_term_capital_gains === undefined && "no losses", f.qualified_dividend_income === undefined && "no dividends"].filter(Boolean).join(" and ");
+    const other = [f.capital_gains_28_percent_rate_gain === undefined && "from collectibles", f.unrecaptured_section_1250_gain === undefined && "from depreciation on a building"].filter(Boolean).join(" or ");
+    const assumptions = [missing, other && `nothing ${other}`].filter(Boolean).join(", and ");
+    if (Number(f.long_term_capital_gains) > 0) lines.add(`It counts the ${dollars(Number(f.long_term_capital_gains))} as a gain on things you'd owned for more than a year${assumptions ? ", with " + assumptions : ""}.`);
+    else if (Number(f.qualified_dividend_income) > 0 && assumptions) lines.add(`It counts ${assumptions}.`);
+  }
+  return [...lines];
+}
 
 /** The sentence that says what each federal tax of an answer is for, with the
  *  taxable income and the filing status as the calculation read them, or null.
