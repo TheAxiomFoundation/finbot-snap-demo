@@ -720,16 +720,21 @@ describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real en
   }, 60_000);
 
   it.each(slugs)("%s includes a student certified unfit for work with another adult", async (slug) => {
-    const student = { member_age: 21, student_age: 21, member_is_us_citizen: true, enrolled_in_college_or_university_degree_program: true, enrolled_at_least_half_time: true };
-    for (const business of [{ student_self_employment_hours_per_week: 20, student_self_employment_weekly_earnings: 100 }, {}] as Facts[]) {
+    const halfTime = { member_age: 21, student_age: 21, member_is_us_citizen: true, enrolled_at_least_half_time: true };
+    const student = { ...halfTime, enrolled_in_college_or_university_degree_program: true };
+    // Half-time alone is read as college too.
+    for (const [own, business] of [student, halfTime].flatMap((one) => [{ student_self_employment_hours_per_week: 20, student_self_employment_weekly_earnings: 100 }, {}].map((more) => [one, more])) as Array<[Facts, Facts]>) {
       const household = (unfit: boolean) => {
-        const args = call(slug, [{ ...student, ...business, member_medically_certified_physically_or_mentally_unfit_for_employment: unfit }, { member_age: 35, member_is_us_citizen: true }]);
+        const args = call(slug, [{ ...own, ...business, member_medically_certified_physically_or_mentally_unfit_for_employment: unfit }, { member_age: 35, member_is_us_citizen: true }]);
         return { ...args, period: "2026-01", facts: { ...args.facts, [EARNED[slug]]: 433 } };
       };
       expect(benefitOf(await tools.compute.execute!(household(true), context))).toBe(504);
       expect(await tools.lookup_value.execute!({ ...household(true), output: "snap_member_student_eligible" }, context)).toMatchObject({ value: "holds" });
       expect(await tools.compute.execute!(household(false), context)).toMatchObject(refusal(slug, "member"));
     }
+    // Disabled, but stated as able to work, and nothing said about college: no amount.
+    const able = call(slug, [{ ...halfTime, snap_member_is_elderly_or_disabled: true, member_physically_or_mentally_unfit_for_employment: false }, { member_age: 35, member_is_us_citizen: true }]);
+    expect(await tools.compute.execute!({ ...able, period: "2026-01" }, context)).toMatchObject(refusal(slug, "member"));
   }, 60_000);
 
   it.each(slugs)("%s: a student with a business of their own is exempt from 20 times the federal minimum wage a week on", async (slug) => {

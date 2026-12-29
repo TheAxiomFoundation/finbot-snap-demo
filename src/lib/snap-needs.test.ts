@@ -291,6 +291,16 @@ describe.skipIf(!engineAvailable())("facts that count only together with another
         const args = january(slug, month(slug, 433), { ...student, [GAVE_UP]: true, ...more });
         expect(await compute(args)).toMatchObject({ kind: "snap_not_determined", error: expect.stringContaining("Axiom can't tell yet") });
       }
+      // Also where every hour is stated. Whom the student rule leaves out gets the rules' $0.
+      const quit = { ...student, [GAVE_UP]: true, member_weekly_work_hours: 25 };
+      for (const [pay, more] of [[860, { student_self_employment_hours_per_week: 20, [OWN]: 200 }], [624, { student_paid_employment_hours_per_week: 20 }]] as Array<[number, Facts]>) {
+        expect(await compute(january(slug, month(slug, pay), { ...quit, ...more })), JSON.stringify(more)).toMatchObject({ kind: "snap_not_determined", error: expect.stringContaining("students who gave up a job or cut their hours") });
+      }
+      expect(said(await compute(january(slug, month(slug, 433), { ...quit, member_weekly_work_hours: 10, student_paid_employment_hours_per_week: 10, student_self_employment_hours_per_week: 0 })))).toBe(0);
+      // Where the month's earnings can mean $217.50 a week, the question on the week's pay comes first, and its answer counts.
+      const paid = { ...quit, student_paid_employment_hours_per_week: 20 };
+      expect(await compute(january(slug, month(slug, 1200), paid))).toMatchObject({ kind: "fact_missing", error: expect.stringContaining("earn in a week") });
+      expect(said(await compute(january(slug, month(slug, 1200), { ...paid, member_weekly_wages: 277 })))).toBe(72);
     }, 60_000);
 
     it.each([CA, CO, NY])("%s counts only possible business hours beside stated job hours", async (slug) => {

@@ -240,8 +240,9 @@ export async function everybodyPasses(options: BuildOptions, size: number | null
   const wage = federalWage(program);
   // The student rule compares weekly earnings with 20 times the federal minimum wage (7 CFR 273.5(b)(5)).
   const strict = (own: Facts): Facts => {
-    const read = readStrictly(own);
-    return wage !== null && ownBusiness({ ...own, ...read }) ? { ...read, [FEDERAL_WAGE]: wage } : read;
+    const read = readStrictly(own), all = { ...own, ...read };
+    // An illness counts here too, unless it's stated that the person can work.
+    return { ...read, ...(inCollege(all) && own.member_physically_or_mentally_unfit_for_employment !== false && unfitStudent(own)), ...(wage !== null && ownBusiness(all) && { [FEDERAL_WAGE]: wage }) };
   };
   const members = listed.map((member, i) => ({
     ...member,

@@ -129,7 +129,7 @@ const OPEN_CASES: ReadonlyArray<{ about: string; work?: true; against?: true; st
   },
   {
     // Weekly earnings of $217.50 exempt somebody from the time limit, and a month's earnings can mean them.
-    // Somebody who gave up a job is out for that (7 CFR 273.7(j)).
+    // For somebody who gave up a job, snap-needs.ts asks for the week's pay where it changes the result.
     about: "adults who earn $217.50 a week or more",
     work: true,
     when: (facts, household) => businessExempts(facts) || (monthsUsed(facts) > 3 && facts[GAVE_UP_WORK] !== true && earnsEnough(facts, household, MAYBE_EXEMPT_MONTHLY_EARNINGS)),
@@ -177,6 +177,13 @@ const OPEN_CASES: ReadonlyArray<{ about: string; work?: true; against?: true; st
     hint: `After the user's next message call again with it as \`${OWN_PAY}\` for this person.`,
   },
   {
+    // Whom the student rule lets in is exempt from the work rules, also after giving up a job (7 CFR 273.7(b)(1)(viii)).
+    // While their week's pay is open (weeksPayOpen), snap-needs.ts decides first whether to ask for it.
+    about: "students who gave up a job or cut their hours",
+    when: (facts) => inCollege(facts) && facts[GAVE_UP_WORK] === true && !weeksPayOpen([facts]),
+    add: (facts) => exempt(facts, {}),
+  },
+  {
     // Cash assistance for families exempts (7 CFR 273.5(b)(3)). The general rules read it together with other benefits.
     about: "students who get cash assistance or SSI",
     student: true,
@@ -220,7 +227,6 @@ export function personNeeds(options: BuildOptions): Need[] {
   if (options.program.program_id !== "snap" || householdSize(options) !== 1) return [];
   const cases = casesOf(options);
   const [person] = memberFacts(options);
-  // An eligible half-time student is exempt even after leaving a job (7 CFR 273.7(b)(1)(viii)).
   if (businessExempts(person) || cases.some(({ asks, student }) => !asks || (student && person[GAVE_UP_WORK] === true))) return [];
   return cases.map((one) => ({ programs: [options.program.slug], open: () => true, other: (call) => withCases(call, [one]), answer: "ask", says: one.asks!, hint: one.hint }));
 }
