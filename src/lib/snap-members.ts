@@ -145,6 +145,9 @@ function settledBy(own: Facts): Facts {
   };
 }
 
+/** Hours of managing a rented-out property. The engine takes whole ones, to the nearest: 19.5 would meet the 20 hours. */
+const MANAGING = "average_rental_property_management_hours_per_week";
+
 /** A call with what each person's facts settle, and with a student's. The one
  *  minimum wage in it is the federal one: it's set for whoever's weekly pay from
  *  a business of their own is stated, because a student is exempt from 20 times
@@ -152,7 +155,8 @@ function settledBy(own: Facts): Facts {
 export function withSettledFacts(given: BuildOptions): BuildOptions {
   const { program } = given;
   const wage = federalWage(program);
-  const sent = (own?: Facts) => own && Object.fromEntries(Object.entries(own).filter(([name, value]) => wage === null || ![FEDERAL_WAGE, GENERAL_WAGE].includes(name) || Number(value) === wage));
+  const sent = (own?: Facts) =>
+    own && Object.fromEntries(Object.entries(own).filter(([name, value]) => wage === null || ![FEDERAL_WAGE, GENERAL_WAGE].includes(name) || Number(value) === wage).map(([name, value]) => [name, name === MANAGING && isNumber(value) ? Math.floor(Number(value)) : value]));
   const options = { ...given, facts: sent(given.facts), members: given.members?.map((member) => ({ ...member, facts: sent(member.facts) })) };
   const { facts, members } = options;
   // An input that no result reads settles nothing.

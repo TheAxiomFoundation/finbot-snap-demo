@@ -68,7 +68,7 @@ describe.skipIf(!engineAvailable())("facts that count only together with another
 
     it("asks nothing where it changes nothing, under 20 hours or without a gain", async () => {
       for (const [facts, amount] of [
-        [rent(800, 0, 20, { household_shelter_costs_incurred: 700 }), 298], [rent(1000, 400, 19), 180], [rent(500, 500, 22), 298], [rent(400, 900, 22, { [EARNED]: 600 }), 216], [{ [MANAGING]: 22 }, 298],
+        [rent(800, 0, 20, { household_shelter_costs_incurred: 700 }), 298], [rent(1000, 400, 19), 180], [rent(1000, 400, 19.5), 180], [rent(1000, 400, 19.99), 180], [rent(500, 500, 22), 298], [rent(400, 900, 22, { [EARNED]: 600 }), 216], [{ [MANAGING]: 22 }, 298],
       ] as Array<[Facts, number]>) expect(said(await compute(call(CO, facts, owner), createTools(undefined, ASKED))), JSON.stringify(facts)).toBe(amount);
       expect((await lookup("snap_maximum_allotment", call(CO, rent(1000, 400, 22), owner), createTools(undefined, ASKED))).value).toBe(298);
     });
