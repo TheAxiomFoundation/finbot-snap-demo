@@ -578,8 +578,13 @@ describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real en
       const inChat = createTools(undefined, turns);
       const use = (own: Facts, home: Facts = {}) => (inChat[name].execute as unknown as (args: object, context: object) => Promise<{ value?: unknown }>)(name === "compute" ? call(own, home) : { ...call(own, home), output: "snap_benefit" }, context);
       expect(await use(first)).toMatchObject(refusal(slug, "cannot_tell"));
-      // Not one that leaves something out or says it otherwise.
-      for (const own of [less, { ...less, ...YES }, { ...first, ...YES, member_age: 41 }, { ...first, ...YES, member_qualifying_quarters: 41 }] as Facts[]) expect(await use(own), JSON.stringify(own)).toMatchObject(refusal(slug, "cannot_tell"));
+      // Not one that says something otherwise: no call can say both.
+      for (const other of [{ member_age: 41 }, { member_qualifying_quarters: 41 }] as Facts[]) {
+        const again = createTools(undefined, turns);
+        for (const own of [first, { ...first, ...YES, ...other }, { ...first, ...YES }] as Facts[]) expect(await again.compute.execute!(call(own, {}), context), JSON.stringify(own)).toMatchObject(refusal(slug, "cannot_tell"));
+      }
+      // Nor one that leaves something out.
+      for (const own of [less, { ...less, ...YES }] as Facts[]) expect(await use(own), JSON.stringify(own)).toMatchObject(refusal(slug, "cannot_tell"));
       const full = await use({ ...first, ...YES });
       expect([name === "compute" ? benefitOf(full) : full.value, full]).toEqual([298, expect.objectContaining({ after_refusal: true })]);
       // One that has a new reason is refused for that, and then the next has to say that too.
@@ -602,6 +607,15 @@ describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real en
     const inChat = createTools(undefined, turns);
     for (const own of [{ ...student, student_age: 20 }, student] as Facts[]) expect(await inChat.compute.execute!(two(own), context), JSON.stringify(own)).toMatchObject(refusal(slug, "cannot_tell"));
     expect(benefitOf(await createTools(undefined, turns).compute.execute!(two(student), context))).toBe(546);
+    // A second call that is refused counts too: what it said has to be said again.
+    const [first, YES] = [{ member_is_us_citizen: false, member_is_lawful_permanent_resident: true, member_qualifying_quarters: 40 }, { member_is_qualified_alien_with_forty_qualifying_quarters: true }];
+    const { member_qualifying_quarters: _quarters, ...less } = first;
+    for (const name of ["compute", "lookup_value"] as const) {
+      const three = createTools(undefined, turns);
+      const use = (own: Facts) => (three[name].execute as unknown as (args: object, context: object) => Promise<unknown>)(name === "compute" ? two(own) : { ...two(own), output: "snap_benefit" }, context);
+      for (const own of [first, { ...less, [stop]: true }, { ...first, ...YES }] as Facts[]) expect(await use(own), JSON.stringify(own)).toMatchObject(refusal(slug, "cannot_tell"));
+      expect(await use({ ...first, ...YES, [stop]: true })).toMatchObject(refusal(slug, "member"));
+    }
     // Where one member can't get SNAP, an exemption added in the same answer changes nothing. With the visitor's next message it does.
     const [young, exempt] = [{ ...student, member_age: 20 }, { ...student, member_age: 20, student_paid_employment_hours_per_week: 20 }];
     const answer = createTools(undefined, turns);

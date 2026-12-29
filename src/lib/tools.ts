@@ -330,14 +330,20 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
    *  next call would bring the amount back. One for a fact on no list isn't
    *  kept from a call that fails on its inputs: the next call may name that fact
    *  rightly. Where the refusal leaves the answer open, a later call that says all
-   *  that the refused one said, and more, is looked at by itself. */
-  const barredHere = new Map<string, { refusal: MemberRefusal; call: BuildOptions }>();
+   *  that every refused one said, and more, is looked at by itself. */
+  const barredHere = new Map<string, { refusal: MemberRefusal; calls: BuildOptions[] }>();
   const barredFor = (options: BuildOptions): MemberRefusal | undefined => {
     const barred = barredHere.get(options.program.slug);
-    return barred && (barred.call === options || barred.refusal.error !== CANNOT_TELL || !saysAll(options, barred.call)) ? barred.refusal : undefined;
+    return barred && (barred.calls.includes(options) || barred.refusal.error !== CANNOT_TELL || !barred.calls.every((call) => saysAll(options, call))) ? barred.refusal : undefined;
+  };
+  /** The refusal that stands for a call. What this one said counts from now on, too. */
+  const stillBarred = (options: BuildOptions): MemberRefusal | undefined => {
+    const refusal = barredFor(options);
+    if (refusal) barredHere.get(options.program.slug)!.calls.push(options);
+    return refusal;
   };
   const noteBarred = (refusal: MemberRefusal, options: BuildOptions) => {
-    if (chat && refusal.kind === "member_cannot_get_snap" && (!refusal.other_results_stand || isBuilt(options)) && !barredFor(options)) barredHere.set(refusal.program, { refusal, call: options });
+    if (chat && refusal.kind === "member_cannot_get_snap" && (!refusal.other_results_stand || isBuilt(options)) && !stillBarred(options)) barredHere.set(refusal.program, { refusal, calls: [options] });
   };
   const refusalFor = async (options: BuildOptions) => {
     const barred = await memberRefusal(options);
@@ -553,7 +559,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           };
           const question = await askedFirst(options);
           if (question) return question;
-          const before = barredFor(options) ?? notCorrected(options);
+          const before = stillBarred(options) ?? notCorrected(options);
           if (before) return withOthers(before);
           const open = undeterminedSnap(options);
           open.catch(() => {}); // It's read below; the refusal doesn't hang on its run, nor on the one for the lines.
@@ -613,7 +619,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           const other = isOtherResult(program, meta.name);
           const question = await askedFirst(options, { tableValue, other });
           if (question) return question;
-          const before = tableValue ? undefined : barredFor(options) ?? (other ? undefined : notCorrected(options));
+          const before = tableValue ? undefined : stillBarred(options) ?? (other ? undefined : notCorrected(options));
           if (before && !(before.other_results_stand && other)) return before;
           const personal = memberRules(program).some((rule) => rule.name === meta.name);
           const open = tableValue ? Promise.resolve(null) : undeterminedSnap(options, personal);
