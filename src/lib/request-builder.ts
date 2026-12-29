@@ -42,6 +42,7 @@ import { amendmentRef, appliedAmendment, type AmendmentRef } from "./amendments"
 import { citationUrl } from "./citations";
 import artifactsLock from "../../artifacts.lock.json";
 import { programDisclosures } from "./catalog-overlay";
+import { addedFacts, apart } from "./snap-added-facts";
 import type { AssumedMemberSlot } from "./assumed-slots";
 import { annualUpdateDisclosure, annualUpdateWarning, overdueAnnualUpdates, periodStartDate } from "./annual-updates";
 import { allowanceSlots, allowanceWarning, defaultedAllowanceFlags, noAllowanceNote } from "./added-allowances";
@@ -657,8 +658,17 @@ const RETURN_SCOPED_MEMBER_FACTS: Record<string, { slots: string[]; filerRoles: 
   "us-fiit": { slots: ["filing_status"], filerRoles: ["is_taxpayer", "is_spouse_of_taxpayer"] },
 };
 
-export function buildRequest(options: BuildOptions): BuiltRequest {
-  const { program } = options;
+export function buildRequest(given: BuildOptions): BuiltRequest {
+  const { program } = given;
+  // The app's own facts are checked like the others, and go no further.
+  const members = given.members?.map((member) => ({ ...member, facts: member.facts && apart(program.slug, member.facts) }));
+  const own = apart(program.slug, given.facts);
+  const notYesOrNo = givenFacts(
+    [["top-level facts", own.added], ...(members ?? []).map(({ facts }, i): [string, Facts | undefined] => [`member ${i + 1}`, facts?.added])],
+    (_name, value) => typeof value !== "boolean" && value != null
+  );
+  if (notYesOrNo.length > 0) throw new NotBooleanInputError(notYesOrNo);
+  const options: BuildOptions = { ...given, ...(given.facts && { facts: own.rules }), ...(members && { members: members.map((member) => ({ ...member, facts: member.facts?.rules })) }) };
   const facts = { ...(options.facts ?? {}) };
   const notes: string[] = [];
   const resolved = resolvePeriod(program, options.period);
@@ -693,7 +703,7 @@ export function buildRequest(options: BuildOptions): BuiltRequest {
   // trap, not the fix.
   const suggestSlots = (needle: string): string[] => {
     const slots = [...slotsByName.values()];
-    const onPath = nearestNames(needle, slots.filter((s) => !s.aux).map((s) => s.name), 5);
+    const onPath = nearestNames(needle, [...slots.filter((s) => !s.aux), ...addedFacts(program.slug)].map((s) => s.name), 5);
     const aux = nearestNames(needle, slots.filter((s) => s.aux).map((s) => s.name), 2);
     return [...onPath, ...aux.filter((n) => !onPath.includes(n))].slice(0, 5);
   };

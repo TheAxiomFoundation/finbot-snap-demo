@@ -590,6 +590,12 @@ describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real en
       // One that has a new reason is refused for that, and then the next has to say that too.
       for (const home of [{ [unlistedIn(slug, "bool")]: true }, {}] as Facts[]) expect(await use({ ...first, ...YES }, home)).toMatchObject(refusal(slug, "cannot_tell"));
     }
+    // One that is refused too, for a reason of its own, doesn't take the first one's place: the next still has to say what the first said.
+    const inChat = createTools(undefined, turns);
+    const { member_age, ...rest } = first;
+    const other = { ...rest, person_age: member_age, member_qualifying_quarters: 41 };
+    for (const own of [first, other, { ...other, member_age, ...YES }] as Facts[]) expect(await inChat.compute.execute!(call(own, {}), context), JSON.stringify(own)).toMatchObject(refusal(slug, "cannot_tell"));
+    expect(benefitOf(await createTools(undefined, turns).compute.execute!(call({ ...other, member_age, ...YES }, {}), context))).toBe(298);
   });
 
   it.each(slugs)("%s: in a chat, a refusal stands beside a call of the same step that leaves the reason out, and after one that drops a second age", async (slug) => {

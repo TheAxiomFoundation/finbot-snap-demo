@@ -224,6 +224,8 @@ export interface Given {
   sentences?: string[];
   /** Sentences that belong to this result (snap-cases.ts). */
   printed_notes?: string[];
+  /** What nobody was asked, in a sentence of its own: once, after all others. */
+  closing?: string;
 }
 
 /** The result of a first month whose amount is withheld. */
@@ -254,7 +256,8 @@ export function givenLines(given: readonly Given[], said: (words: string) => boo
     ? [`This takes as given: ${all(groups[0])}.`]
     : groups.map((group) => `${listed([...new Set(group.map(({ result }) => result))], "and")} takes as given: ${all(group)}.${beside(group) && ` ${beside(group)}`}`);
   // With one line its sentences come last, with several each beside its line.
-  const last = [groups.length === 1 ? notesOn(groups[0]) : "", ...everywhere.filter((words) => !said(words))].filter(Boolean).join(" ");
+  const closing = [...new Set(given.flatMap((one) => one.closing ?? []))];
+  const last = [groups.length === 1 ? notesOn(groups[0]) : "", ...[...everywhere, ...closing].filter((words) => !said(words))].filter(Boolean).join(" ");
   return lines.length > 0 ? `${lines.join("\n\n")} If one of these is wrong, tell me.${last && `\n\n${last}`}` : "";
 }
 

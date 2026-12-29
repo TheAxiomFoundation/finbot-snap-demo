@@ -379,16 +379,17 @@ describe("the line under a SNAP amount", () => {
 
   it("a refusal beside a result: only a paused State's, a member's and the question are shown", async () => {
     const amount = result("us-ny-snap", given(571, "A"));
-    for (const kind of ["household_facts_missing", "members_missing", "student_facts_missing", "snap_not_determined", "age_contradicts_answer", "care_costs_contradict_answer"]) {
+    for (const kind of ["household_facts_missing", "members_missing", "student_facts_missing", "snap_not_determined", "age_contradicts_answer", "care_costs_contradict_answer", "energy_aid_missing"]) {
+      const waits = kind === "care_costs_contradict_answer" || kind === "energy_aid_missing";
       const refusal = result("us-ny-snap", { error: "Refused.", kind, program: "us-ny-snap" });
-      // The question on care costs stands alone, whatever New York amount the answer has besides.
-      const answer = kind === "care_costs_contradict_answer" ? "Refused." : `**$571**\n\n${LINE}`;
+      // The questions on care costs and on energy assistance stand alone, whatever amount of that program the answer has besides.
+      const answer = waits ? "Refused." : `**$571**\n\n${LINE}`;
       const question = kind === "household_facts_missing";
       expect(await shown([...amount, ...refusal, text("**$571**"), ...END], [NY]), kind).toBe(question ? `Refused.\n\n${answer}` : answer);
       expect(await shown([...refusal, ...amount, text("**$571**"), ...END], [NY]), kind).toBe(answer);
       // An amount from an earlier turn counts too.
       expect(await shown([...refusal, text("It stays at that."), ...END], [NY], [{ toolName: "compute", args: { program: "us-ny-snap" }, result: given(571, "A") }]), kind)
-        .toBe(question || kind === "care_costs_contradict_answer" ? "Refused." : "It stays at that.");
+        .toBe(question || waits ? "Refused." : "It stays at that.");
       // Without a result the refusal is the whole reply.
       expect(await shown([...refusal, text("Roughly $485."), ...END], [NY]), kind).toBe("Refused.");
       expect(await shown([text("Roughly $485."), ...refusal, ...END], [NY]), kind).toBe("Refused.");

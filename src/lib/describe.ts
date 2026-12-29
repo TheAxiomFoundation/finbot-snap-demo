@@ -8,6 +8,7 @@ import { allowanceDescribeNote, allowanceSlots } from "./added-allowances";
 import { annualUpdateNoticesAt, periodStartDate } from "./annual-updates";
 import { slotDefaultAt, type CatalogProgram } from "./catalog";
 import { CATALOG_OVERLAY, programDisclosures } from "./catalog-overlay";
+import { addedFacts } from "./snap-added-facts";
 import { defaultPeriodFor, memberCountSlotNames, synthesizesMembers } from "./request-builder";
 import { shownProgram, withheldReplies } from "./withheld-results";
 
@@ -71,6 +72,12 @@ export function describeProgramPayload(encoded: CatalogProgram, inputsSearch?: s
     for (const s of slots) {
       if (s.default_source === "overlay") defaultOverrides[s.name] = slotDefaultAt(s, periodStart);
     }
+  }
+  // Facts that the app takes and no rule reads.
+  for (const { name, means } of addedFacts(program.slug)) {
+    if (filter && !name.includes(filter)) continue;
+    inputs[program.primary_entity].slots.push(`${name}:bool`);
+    hints[name] = means;
   }
   const shortName = (name: string) => name.split("#").pop()!.replace(/^relation\./, "");
   const memberCountSlots = (program.inputs[program.primary_entity] ?? []).filter(synthesizesMembers).map((slot) => slot.name);

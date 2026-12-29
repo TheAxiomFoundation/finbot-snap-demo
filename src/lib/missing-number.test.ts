@@ -279,7 +279,9 @@ describe.skipIf(!hasEngine)("SNAP for the first month, on the compiled rules", (
     const slug = "us-co-snap";
     for (const [day, income] of [["2026-01-16", 0], ["2026-01-01", 1_139], ["2025-12-16", 0]] as const) {
       const facts = { ...answers(slug).facts, initial_application_month: true, application_date: day, other_gain_or_benefit_payments: income };
-      expect(await snap(slug, facts, undefined, ["snap_allotment"]), day).toEqual(await before(slug, facts, undefined, ["snap_allotment"]));
+      const { taken_as_given, ...rest } = (await snap(slug, facts, undefined, ["snap_allotment"])) as unknown as { taken_as_given: { closing?: string } };
+      const { closing: _closing, ...given } = taken_as_given;
+      expect({ ...rest, taken_as_given: given }, day).toEqual(await before(slug, facts, undefined, ["snap_allotment"]));
     }
   });
 });

@@ -108,9 +108,10 @@ async function main() {
         };
         const r = await (tools.compute as any).execute(args, ctx);
         calls++;
-        // No award: Colorado gives no "not eligible" (snap-undetermined.ts), and
-        // a student of unknown hours is asked about them (snap-members.ts).
-        if (r.kind === "snap_not_determined" || r.kind === "student_facts_missing") continue;
+        // No award: Colorado gives no "not eligible" (snap-undetermined.ts), a
+        // student of unknown hours is asked about them (snap-members.ts), and
+        // California's older households about energy assistance (snap-allowance.ts).
+        if (["snap_not_determined", "student_facts_missing", "energy_aid_missing"].includes(r.kind)) continue;
         if (r.error) {
           // Only the assistant's blocked inputs may error here; anything else
           // is a broken scan, not a pass.

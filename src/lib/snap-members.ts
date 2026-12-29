@@ -17,6 +17,7 @@
 import type { CatalogOutput, CatalogProgram } from "./catalog";
 import { EngineError, readOutput, runCompiled, type ExecutionRequest } from "./engine";
 import { buildRequest, isMemberCountSlot, queryKey, type BuildOptions, type Facts, type MemberSpec } from "./request-builder";
+import { statedInstead } from "./snap-added-facts";
 import { memberFacts, statedAge } from "./snap-household";
 import { hasUnlistedFact, isOtherResult, keepsZero, liftedBy, meets, statedFacts, states, stoppedBy, zeroCauses, type Says } from "./snap-member-facts";
 
@@ -211,8 +212,10 @@ export async function everybodyPasses(options: BuildOptions, size: number | null
  *  null. For somebody who lives alone a missing report has its own, if nothing
  *  else stands in the way; with others the one that names no others goes first. */
 function stoppedByFacts({ program, facts, members }: BuildOptions, alone: boolean): string | null {
-  const says = memberFacts({ facts, members }).flatMap((own) => stoppedBy(program, own, alone).map((one) => one.says));
-  if (says.length === 0) return null;
+  const everyone = memberFacts({ facts, members });
+  const says = everyone.flatMap((own) => stoppedBy(program, own, alone).map((one) => one.says));
+  // A fact that no rule reads has a sentence of its own. Somebody who may be out for another reason goes before it.
+  if (says.length === 0) return statedInstead(program.slug, everyone).map(({ instead }) => instead).join(" ") || null;
   return SENTENCES[says.includes("cannot_tell") ? "cannot_tell" : says[0]];
 }
 
@@ -341,7 +344,8 @@ export async function memberRefusal(options: BuildOptions): Promise<MemberRefusa
   if (onSnap && !(stopped && size !== null && size > 1) && (everyone.some(agesDiffer) || statedFacts({ facts, members }).some((stated) => hasUnlistedFact(program, stated, size, outputsOverride?.length === 1 ? outputsOverride[0] : undefined)))) return open;
   if (size === 1) {
     // The refusal doesn't hang on this run: only a $0 that the rules give goes before it.
-    if (stopped && (await fullMonth(options).catch(() => null))?.benefit !== 0) {
+    const canRaise = statedInstead(program.slug, everyone).some(({ can_raise }) => can_raise);
+    if (stopped && (canRaise || (await fullMonth(options).catch(() => null))?.benefit !== 0)) {
       return {
         error: stopped,
         kind: "member_cannot_get_snap",

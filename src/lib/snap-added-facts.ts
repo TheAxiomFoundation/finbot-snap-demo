@@ -1,0 +1,77 @@
+/**
+ * Yes-or-no facts about a household that no SNAP rule here reads.
+ *
+ * The app takes them all the same, so that somebody who states one gets no
+ * amount that leaves it out. The assistant sees them among the program's
+ * inputs (describe.ts). They never reach the rules engine: the request is
+ * built without them (request-builder.ts).
+ */
+import type { Facts } from "./request-builder";
+
+export interface AddedFact {
+  name: string;
+  /** What a yes means, for the assistant. */
+  means: string;
+  /** What stands in place of the amount beside a yes. Without it another place decides (snap-allowance.ts). */
+  instead?: string;
+  /** The amount can be higher than the rules' result, so their $0 doesn't stand either. */
+  can_raise?: true;
+}
+
+/** California's energy assistance (snap-allowance.ts). */
+export const ENERGY_AID = "household_received_energy_assistance_payment_over_20_dollars";
+
+const STRIKE: AddedFact = {
+  // 7 CFR 273.1(e): what counts is eligibility the day before the strike, and the higher income.
+  name: "household_contains_striking_member",
+  means: "Somebody in the household is on strike this month. A lockout isn't a strike.",
+  instead: "With somebody on strike, SNAP depends on the household's income from before the strike, which this calculation doesn't have. The local SNAP office can work it out.",
+};
+const WIN: AddedFact = {
+  // 7 CFR 273.11(r)
+  name: "substantial_lottery_or_gambling_winnings_received",
+  means: "Somebody in the household won a cash prize in a single game, before taxes, of at least the resource limit for households with somebody 60 or over or disabled.",
+  instead: "After a large cash lottery or gambling win, a household can't get SNAP until it meets the income and resource limits again. The local SNAP office can say whether it does.",
+};
+
+export const ADDED_FACTS: Readonly<Record<string, readonly AddedFact[]>> = {
+  "us-ny-snap": [STRIKE, WIN],
+  "us-ca-snap": [
+    STRIKE,
+    WIN,
+    {
+      // 7 CFR 273.26 and 273.27
+      name: "calworks_ended_within_last_five_months",
+      means: "CalWORKs ended within the five months before the month asked about.",
+      instead: "After CalWORKs ends, the county may continue the last CalFresh amount for up to five months, adjusted for the cash aid that ended. This calculation doesn't include that. The county can say which amount applies.",
+      can_raise: true,
+    },
+    {
+      // 7 CFR 273.11(j)
+      name: "calworks_reduced_as_penalty",
+      means: "CalWORKs was cut as a penalty.",
+      instead: "CalFresh doesn't go up when CalWORKs is cut as a penalty. This calculation doesn't have the cash aid from before the cut. The county can say which amount applies.",
+    },
+    {
+      // 7 U.S.C. 2014(e)(6)(C)(iv)(I). A payment for a whole season counts for each of its months.
+      name: ENERGY_AID,
+      means:
+        "In this month or in the 12 months before, an energy assistance program for low-income households paid more than $20 a year to the household or on its behalf. " +
+        "State it, true or false, only if the user said so. The app asks for it where the amount depends on it.",
+    },
+  ],
+};
+
+export const addedFacts = (slug: string): readonly AddedFact[] => (Object.hasOwn(ADDED_FACTS, slug) ? ADDED_FACTS[slug] : []);
+
+/** The facts stated in one place, apart: those that go to the rules, and those that don't. */
+export function apart(slug: string, facts: Facts = {}): { rules: Facts; added: Facts } {
+  const names = new Set(addedFacts(slug).map(({ name }) => name));
+  const pick = (own: boolean) => Object.fromEntries(Object.entries(facts).filter(([name]) => names.has(name) === own)) as Facts;
+  return { rules: pick(false), added: pick(true) };
+}
+
+/** The added facts to which somebody's or the household's facts say yes and
+ *  that stand in place of an amount by themselves. */
+export const statedInstead = (slug: string, everyone: readonly Facts[]): AddedFact[] =>
+  addedFacts(slug).filter(({ name, instead }) => instead && everyone.some((own) => own[name] === true));

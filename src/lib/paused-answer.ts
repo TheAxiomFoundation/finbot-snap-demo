@@ -262,11 +262,11 @@ function holdsNote(text: string, words: string): boolean {
 /** What the tools return in place of a SNAP result for the other States
  *  (snap-household.ts, snap-members.ts, snap-undetermined.ts). */
 const SNAP_REFUSALS = new Set([
-  "household_facts_missing", "age_contradicts_answer", "care_costs_contradict_answer", "student_facts_missing", "members_missing", "snap_not_determined",
+  "household_facts_missing", "age_contradicts_answer", "care_costs_contradict_answer", "energy_aid_missing", "student_facts_missing", "members_missing", "snap_not_determined",
 ]);
 const MEMBER_REFUSAL = "member_cannot_get_snap";
-/** New York's question on care costs: no amount of that program stands beside it in its answer. */
-const WHO_PAYS = "care_costs_contradict_answer";
+/** New York's question on care costs and California's on energy assistance: no amount of that program stands beside it in its answer. */
+const WAITS = new Set(["care_costs_contradict_answer", "energy_aid_missing"]);
 
 /** For streamText's experimental_transform. In a chat that speaks of SNAP the
  *  text of a step is held until the step is complete, as long as the tools may
@@ -280,7 +280,7 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
      *  SNAP. */
     const refusals = new Map<string, string>();
     const barred = new Map<string, string>();
-    /** Programs whose question on care costs stands for the rest of the answer. */
+    /** Programs whose question (WAITS) stands for the rest of the answer. */
     const asked = new Set<string>();
     /** Refusals that a later call of the answer can correct, until it gives a result. */
     const uncorrected = new Map<string, string>();
@@ -311,8 +311,8 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
       if (question) refusals.set(tax, String(question));
       else if ([{ name }, ...list(outputs)].some((one) => restsOnTaxableIncome(tax, String(one.name)))) calculated.add(tax);
       // The tools wait for this question, so it's shown after a result too.
-      if (kind === "household_facts_missing" || kind === WHO_PAYS) calculated.delete(String(program));
-      if (kind === WHO_PAYS) {
+      if (kind === "household_facts_missing" || WAITS.has(String(kind))) calculated.delete(String(program));
+      if (WAITS.has(String(kind))) {
         asked.add(String(program));
         given.splice(0, given.length, ...given.filter((one) => one.program !== program));
       }

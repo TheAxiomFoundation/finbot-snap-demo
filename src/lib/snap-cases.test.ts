@@ -8,6 +8,7 @@ import { describeProgramPayload } from "./describe";
 import { checkGrounding } from "./grounding";
 import { answerStream } from "./paused-answer";
 import { computeProgram, type Facts } from "./request-builder";
+import { ADDED_FACTS, ENERGY_AID } from "./snap-added-facts";
 import { withLines } from "./snap-cases";
 import households from "./snap-cases.households.json";
 import { givenLines, type Given } from "./snap-given";
@@ -91,6 +92,8 @@ const NOT_ASKED: Record<string, string> = {
   [CA]: "nobody is on strike, nobody had a large cash lottery or gambling win, and CalWORKs wasn't cut or ended",
   [NY]: "nobody is on strike, nobody had a large cash lottery or gambling win",
 };
+/** What is taken as given after a no to energy assistance, in the cases that turn on it. */
+const NO_AID = `no energy assistance of more than $20 this month or in the 12 months before, ${NOT_ASKED[CA]}`;
 
 describe.skipIf(!engineAvailable())("what goes with a benefit in California and New York, on the compiled rules", () => {
   const tools = createTools();
@@ -111,13 +114,18 @@ describe.skipIf(!engineAvailable())("what goes with a benefit in California and 
   it("stands with each household that it fits and with no other, and changes nothing else", async () => {
     for (const { members, benefit, lines, ...rest } of households as unknown as Array<Omit<Call, "members"> & { members: Facts[]; benefit: number | null; lines: string[] }>) {
       const call = { ...rest, members: members.map((facts) => ({ facts })) };
-      const result = await compute(call);
+      const first = await compute(call);
+      // Asked wherever the sentence on energy assistance could stand under an amount.
+      const asked = first.kind === "energy_aid_missing";
+      if (asked) expect([call.program, benefit !== null, lines.includes("older") || lines.length === 3], JSON.stringify(call)).toEqual([CA, true, true]);
+      if (asked) call.facts = { ...call.facts, [ENERGY_AID]: false };
+      const result = asked ? await compute(call) : first;
       if (benefit === null) {
         expect([result.error, result.taken_as_given], JSON.stringify(call)).toEqual([members.length === 1 ? CANNOT_TELL : MEMBER_CANNOT_GET_SNAP, undefined]);
         continue;
       }
-      const piece = lines.includes("given") ? `, ${NOT_ASKED[call.program]}` : "";
-      const sentences = lines.flatMap((line) => LINES[line] ?? []).join(" ");
+      const piece = lines.includes("given") ? `, ${asked ? NO_AID : NOT_ASKED[call.program]}` : "";
+      const sentences = [...lines.flatMap((line) => LINES[line] ?? []), ...(call.program === CO && benefit > 0 ? [CLOSING] : [])].join(" ");
       expect([benefitOf(result), givenLines([result.taken_as_given!])], JSON.stringify(call))
         .toEqual([benefit, `This takes as given: ${result.taken_as_given!.facts}${piece}. If one of these is wrong, tell me.${sentences && `\n\n${sentences}`}`]);
       const { outputs, applied } = await computeProgram({ ...call, program: getProgram(call.program)! });
@@ -127,22 +135,74 @@ describe.skipIf(!engineAvailable())("what goes with a benefit in California and 
 
   it("stands with a looked-up benefit or a yes or no on it; a figure behind it has what is taken as given only", async () => {
     for (const [call, values, notes] of [
-      [one(CA, RENT, OLDER), [88, 88, 88, "holds"], [LINES.bills, LINES.older]],
+      [one(CA, { ...RENT, [ENERGY_AID]: false }, OLDER), [88, 88, 88, "holds"], [LINES.bills, LINES.older]],
       [one(CA, RENT), [88, 88, 88, "holds"], [LINES.bills]],
       [one(CA, { ...RENT, snap_countable_financial_resources: 9000, household_was_issued_pub_275: false }), [0, 88, 0, "not_holds"], [LINES.bills]],
       [one(CA, { ...RENT, [HEATING]: true }), [221, 221, 221, "holds"], []],
       [one(CA, { snap_claimed_homeless_shelter_deduction: 199 }), [298, 298, 298, "holds"], []],
     ] as Array<[Call, unknown[], string[]]>) {
+      const given = ENERGY_AID in call.facts ? NO_AID : NOT_ASKED[CA];
       for (const [i, output] of ["snap_benefit", "snap_monthly_allotment", "snap_regular_month_allotment", "snap_eligible"].entries()) {
         const result = await lookup(output, call);
-        expect([result.value, ...added(result)], `${output} ${JSON.stringify(call)}`).toEqual([values[i], NOT_ASKED[CA], notes]);
+        expect([result.value, ...added(result)], `${output} ${JSON.stringify(call)}`).toEqual([values[i], given, notes]);
       }
-      for (const output of ["snap_net_income", "snap_excess_shelter_deduction"]) expect(added(await lookup(output, call)), output).toEqual([NOT_ASKED[CA], []]);
+      for (const output of ["snap_net_income", "snap_excess_shelter_deduction"]) expect(added(await lookup(output, call)), output).toEqual([given, []]);
       expect(await lookup("snap_maximum_allotment", call)).not.toHaveProperty("taken_as_given");
     }
     expect(added(await lookup("snap_eligible", one(NY, {})))).toEqual([NOT_ASKED[NY], []]);
     expect(added(await lookup("snap_eligible", one(NY, { snap_total_monthly_unearned_income: 9000 })))).toEqual([NOT_ASKED[NY], []]);
     expect(added(await compute(one(CO, { liquid_resource_current_redemption_rate: 0 })))).toEqual([undefined, []]);
+  }, 60_000);
+
+  const CLOSING = "Rent for a home that your household has left for good isn't a shelter cost. A strike may also affect your SNAP.";
+  const SAYS: Record<string, string> = {
+    deduction: "Ask your local SNAP office whether the fixed deduction for homeless households or your actual shelter costs would give you more SNAP. This calculation doesn't include the fixed deduction.",
+    compare: "Ask your county to compare the fixed deduction for homeless households with your actual shelter costs. This calculation may leave out both.",
+    care: "If you owe an outside provider for dependent care billed or due this month, ask your county to count it even before you pay.",
+    support: "If your child support order has changed, ask your county which amount counts from now on.",
+    heater: "A space heater used for extra heat doesn't qualify you for the heating allowance by itself. If it's your main heat, ask your county.",
+    rentals: "If you rent out more than one property, ask your county whether the 20 hours a week are needed for each one. That can change your SNAP.",
+    gifts: "Some cash gifts count even if they're unexpected. Tell your county who gave them, how much and how often.",
+    medical: "If someone is 60 or older or has a disability, ask your county office about medical costs you pay yourself. Verified costs over $35 a month may increase your SNAP.",
+  };
+  const WAGES = { [NY]: { snap_gross_monthly_earned_income: 900 }, [CO]: { snap_countable_earned_income: 1000 } };
+  const HOMELESS = { all_household_members_experiencing_homelessness: true, household_shelter_costs_incurred: 300 };
+  const HEATER = { household_incurred_or_anticipated_heating_or_cooling_costs_separate_from_rent_or_mortgage: true, household_pays_electricity_utility_cost: true };
+  const CARE = { dependent_care_expense_necessary_for_work_or_training: true };
+  const SUPPORT = { average_monthly_child_support_paid: 200, estimated_monthly_child_support_paid: 350 };
+  it.each([
+    [NY, WAGES[NY], { ...HOMELESS, homeless_household_has_shelter_costs: true }, ["deduction"]], [NY, WAGES[NY], HOMELESS, []], [NY, WAGES[NY], { homeless_household_has_shelter_costs: true }, []],
+    [NY, {}, { ...HOMELESS, homeless_household_has_shelter_costs: true }, []],
+    [CO, WAGES[CO], { ...HOMELESS, verified_higher_homeless_shelter_costs: true }, ["compare"]], [CO, WAGES[CO], { verified_higher_homeless_shelter_costs: true }, []], [CO, WAGES[CO], HOMELESS, []],
+    [CO, {}, { ...HOMELESS, verified_higher_homeless_shelter_costs: true }, []],
+    [CO, WAGES[CO], CARE, ["care"]], [CO, WAGES[CO], { ...CARE, dependent_care_expenses_paid: 50 }, []], [CO, WAGES[CO], { dependent_care_expenses_paid: 0 }, []], [CO, {}, CARE, []],
+    [CO, WAGES[CO], SUPPORT, ["support"]], [CO, {}, SUPPORT, ["support"]], [CO, WAGES[CO], { ...SUPPORT, estimated_monthly_child_support_paid: 0 }, ["support"]],
+    [CO, WAGES[CO], { ...SUPPORT, estimated_monthly_child_support_paid: 200 }, []], [CO, WAGES[CO], { average_monthly_child_support_paid: 200 }, []], [CO, WAGES[CO], { estimated_monthly_child_support_paid: 200 }, []],
+    [CO, WAGES[CO], HEATER, ["heater"]], [CO, {}, HEATER, ["heater"]], [CO, WAGES[CO], { ...HEATER, household_pays_electricity_utility_cost: false }, []], [CO, WAGES[CO], { household_pays_electricity_utility_cost: true }, []],
+    [CO, WAGES[CO], { average_rental_property_management_hours_per_week: 20 }, ["rentals"]], [CO, {}, { average_rental_property_management_hours_per_week: 25 }, ["rentals"]], [CO, WAGES[CO], { average_rental_property_management_hours_per_week: 19 }, []],
+    [CO, WAGES[CO], { gifts_from_other_sources: 50 }, ["gifts"]], [CO, WAGES[CO], { gifts_from_other_sources: 0 }, []],
+    // In their order, and at most two.
+    [CO, WAGES[CO], { gifts_from_other_sources: 50, average_rental_property_management_hours_per_week: 25, ...SUPPORT }, ["support", "rentals"]],
+    [CO, WAGES[CO], { total_medical_expenses: 200, gifts_from_other_sources: 50, ...CARE }, ["medical", "care"]],
+  ] as Array<[string, Facts, Facts, string[]]>)("%s, %o and %o: %o", async (program, income, facts, wanted) => {
+    const call = one(program, { ...income, ...facts });
+    const result = await compute(call);
+    expect(benefitOf(result)).toBeGreaterThan(0);
+    expect(result.outputs).toEqual((await computeProgram({ ...call, program: getProgram(program)! })).outputs);
+    const words = [...wanted.map((name) => SAYS[name]), ...(program === CO ? [CLOSING] : [])].join(" ");
+    const [, under = ""] = givenLines([result.taken_as_given!]).split("tell me.\n\n");
+    expect(under).toBe(words);
+  }, 60_000);
+
+  it("Colorado: the closing sentence goes with an amount only, comes last, and stands once", async () => {
+    const [low, more] = [await compute(one(CO, WAGES[CO])), await compute(one(CO, { ...WAGES[CO], gifts_from_other_sources: 50 }))].map((result) => result.taken_as_given!);
+    expect([low.closing, more.closing]).toEqual([CLOSING, CLOSING]);
+    expect(givenLines([low, more])).toBe(`$120 takes as given: ${low.facts}.\n\n${more.result} takes as given: ${more.facts}. ${SAYS.gifts} If one of these is wrong, tell me.\n\n${CLOSING}`);
+    expect(givenLines([low], (words) => words === CLOSING)).not.toContain(CLOSING);
+    expect((await lookup("snap_net_income", one(CO, WAGES[CO]))).taken_as_given).not.toHaveProperty("closing");
+    const nobody = await compute(one(CO, {}, { member_is_us_citizen: false }));
+    expect([benefitOf(nobody), nobody.taken_as_given?.closing]).toEqual([0, undefined]);
+    for (const program of [CA, NY]) expect((await compute(one(program, {}))).taken_as_given).not.toHaveProperty("closing");
   }, 60_000);
 
   it("goes by the full month in a first month, and has no sentence without an amount", async () => {
@@ -370,14 +430,14 @@ ${lines}`);
 
 describe("the hints at the inputs", () => {
   it("belong to inputs that the assistant is shown, and come with those only", () => {
-    for (const program of [NY, CO]) {
-      const hints = CATALOG_OVERLAY[program].hints!;
-      const shown = Object.values(getProgram(program)!.inputs).flat().filter((slot) => !slot.aux).map((slot) => slot.name);
-      expect(shown, program).toEqual(expect.arrayContaining(Object.keys(hints)));
-      expect(describeProgramPayload(getProgram(program)!)).toMatchObject({ input_hints: hints });
-    }
+    const hints = CATALOG_OVERLAY[CO].hints!;
+    const shown = Object.values(getProgram(CO)!.inputs).flat().filter((slot) => !slot.aux).map((slot) => slot.name);
+    expect(shown).toEqual(expect.arrayContaining(Object.keys(hints)));
+    expect(describeProgramPayload(getProgram(CO)!)).toMatchObject({ input_hints: hints });
+    // In California and New York they belong to the facts that no rule reads.
+    for (const program of [CA, NY]) expect(describeProgramPayload(getProgram(program)!)).toMatchObject({ input_hints: Object.fromEntries(ADDED_FACTS[program].map(({ name, means }) => [name, means])) });
     expect(describeProgramPayload(getProgram(CO)!, "sewer")).toMatchObject({ input_hints: { household_pays_sewer_utility_cost: "A septic tank counts like sewer." } });
     expect(Object.keys((describeProgramPayload(getProgram(CO)!, "sewer") as { input_hints: object }).input_hints)).toHaveLength(1);
-    for (const slug of ["us-ca-snap", "us-fiit"]) expect(describeProgramPayload(getProgram(slug)!)).not.toHaveProperty("input_hints");
+    expect(describeProgramPayload(getProgram("us-fiit")!)).not.toHaveProperty("input_hints");
   });
 });

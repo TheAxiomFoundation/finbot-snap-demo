@@ -40,6 +40,7 @@ import {
   type Stamps,
 } from "./request-builder";
 import { FIRST_MONTH, resultOf, takenAsGiven, type Given } from "./snap-given";
+import { openAllowance } from "./snap-allowance";
 import { linesFor, sentencesUnder, withLines, type Line } from "./snap-cases";
 import { ageContradiction, careContradiction, questionBefore, SNAP_TABLE_VALUES, type ChatTurn, type HouseholdQuestion } from "./snap-household";
 import { isNamed, isOtherResult, misnamedFacts, states, underReadNames, type Misnamed } from "./snap-member-facts";
@@ -401,30 +402,48 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
       hint: `Nothing was calculated. An earlier call holds a value for ${[...new Set(names)].map((name) => `\`${name}\``).join(" and ")}: send it under that name unchanged, for the same person, and call again. Otherwise reply with the sentences in \`error\`, word for word, and give no amount.`,
     };
   };
-  /** The question who pays for the care, once this answer has brought it up. No
-   *  later call of the answer takes it back: the visitor answers it. */
-  let whoPays: HouseholdQuestion | null = null;
+  /** The question who pays for the care, or on energy assistance, once this
+   *  answer has brought it up, by program. No later call of the answer takes it
+   *  back: the visitor answers it. */
+  const waiting = new Map<string, HouseholdQuestion>();
   /** What is asked for before anything is calculated, or null. */
   const askedFirst = async (options: BuildOptions, { tableValue = false, other = false } = {}) => {
     const { program } = options;
-    if (whoPays?.program === program.slug && !tableValue) return whoPays;
+    const waits = waiting.get(program.slug);
+    if (waits && !tableValue) return waits;
     const renamed = tableValue || other ? null : await otherName(options);
     if (renamed) return renamed;
     const question = beforeSnap(options, tableValue, chat);
-    if (chat && question?.kind === "care_costs_contradict_answer") whoPays = question;
+    if (chat && question?.kind === "care_costs_contradict_answer") waiting.set(program.slug, question);
     return question;
+  };
+  /** The results of a call that turn on a heating allowance which the rules
+   *  can't settle, and what stands in their place (snap-allowance.ts), or null. */
+  const allowanceFor = async (options: BuildOptions, names: readonly string[]) => {
+    const { program } = options;
+    const benefit = [program.primary_output, ...program.certified_outputs];
+    const found = await openAllowance(options, [...names, ...benefit], chat);
+    if (!found) return null;
+    const { answer, differ } = found;
+    // A figure behind a benefit that is the same either way is left out by itself.
+    if (!benefit.some((name) => differ.has(name))) return { differ, instead: { error: answer.error, hint: "This figure turns on it, so it isn't given. Say so with the sentences in `error`, word for word. What else was calculated stands." } };
+    if (names.some((name) => differ.has(name))) {
+      if (answer.kind === "energy_aid_missing") chat && waiting.set(program.slug, answer);
+      else if (answer.kind === "member_cannot_get_snap") noteBarred(answer as MemberRefusal, options);
+    }
+    return { differ, instead: answer };
   };
   /** What a SNAP result took as given, for the line under the answer. */
   const given = (options: BuildOptions, name: string, value: unknown, firstMonth = false, lines: readonly Line[] = []): { taken_as_given?: Given; after_refusal?: true } => {
     if (options.program.program_id !== "snap") return {};
-    const { sentences, not_asked, student } = withLines(lines, name, value);
+    const { sentences, not_asked, student, closing } = withLines(lines, name, value);
     const printed_notes = firstMonth ? [] : sentencesUnder(options, name, value);
     return {
       // Two calls of one step don't know of each other when they start.
       ...(barredHere.has(options.program.slug) && !barredFor(options) && { after_refusal: true }),
       taken_as_given: {
         result: firstMonth ? FIRST_MONTH : resultOf(name, value), facts: takenAsGiven(options),
-        ...(not_asked && { not_asked }), ...(student && { student }), ...(sentences.length > 0 && { sentences }), ...(printed_notes.length > 0 && { printed_notes }),
+        ...(not_asked && { not_asked }), ...(student && { student }), ...(sentences.length > 0 && { sentences }), ...(printed_notes.length > 0 && { printed_notes }), ...(closing && { closing }),
       },
     };
   };
@@ -567,11 +586,15 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           if (barred) return withOthers(barred);
           const undetermined = await open;
           if (undetermined) return undetermined;
-          const lines = await linesFor(options);
           const { provenance, stamps, ...shaped } = withoutWithheld(program, full);
+          const allowance = await allowanceFor(options, shaped.outputs.map(({ name }) => name));
+          const differs = ({ name }: { name: string }) => allowance?.differ.has(name) ?? false;
+          if (allowance && "kind" in allowance.instead) return allowance.instead;
+          const lines = await linesFor(options);
           const above = (one: { name: string; value: unknown }) => besideNothing(options, one.name, one.value);
-          const rest = { ...shaped, outputs: shaped.outputs.filter((one) => !above(one)) };
-          for (const { name } of shaped.outputs.filter(above)) extraErrors.push({ name, ...beforeDecided(name) });
+          const rest = { ...shaped, outputs: shaped.outputs.filter((one) => !above(one) && !differs(one)) };
+          for (const { name } of shaped.outputs.filter(differs)) extraErrors.push({ name, ...allowance!.instead });
+          for (const { name } of shaped.outputs.filter((one) => above(one) && !differs(one))) extraErrors.push({ name, ...beforeDecided(name) });
           const income = questionInstead(program.slug, rest);
           if (income) return extraErrors.length === 0 ? income : { ...income, extra_outputs_errors: extraErrors };
           const headline = rest.outputs.find((o) => o.name === program.primary_output);
@@ -627,6 +650,8 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           const [full, barred] = await Promise.all([computeProgram(options), tableValue ? null : refusalFor(options)]);
           const withheld = barred ?? (await open);
           if (withheld) return withheld;
+          const allowance = tableValue ? null : await allowanceFor(options, [meta.name]);
+          if (allowance?.differ.has(meta.name)) return allowance.instead;
           const lines = tableValue ? [] : await linesFor(options);
           const shaped = withoutWithheld(program, full);
           const income = questionInstead(program.slug, shaped);

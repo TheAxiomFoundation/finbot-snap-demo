@@ -23,9 +23,9 @@ export function numbersInResults(results: unknown[]): Set<number> {
     } else if (Array.isArray(v)) {
       v.forEach(visit);
     } else if (v && typeof v === "object") {
-      // The app prints these sentences itself (snap-cases.ts).
+      // The app prints these itself (snap-cases.ts, snap-allowance.ts).
       for (const [key, value] of Object.entries(v)) {
-        if (key === "sentences") dollarsIn(String(value)).forEach(visit);
+        if (["sentences", "not_asked", "error"].includes(key)) dollarsIn(String(value)).forEach(visit);
         else visit(value);
       }
     }
