@@ -281,7 +281,7 @@ describe.skipIf(!engineAvailable())("facts that count only together with another
   describe("one person's hours and pay", () => {
     const MONTHS = "snap_abawd_countable_months_in_three_year_period";
     const OWN = "student_self_employment_weekly_earnings";
-    const HOURS_OF_WORK = "How many hours a week does this person work, and is that in a job or in a business of their own? If it varies, an average week is enough.";
+    const HOURS_OF_WORK = "How many hours a week does this person work, and is that in a job or in a business of their own? If it varies, say how many hours it is in the whole month.";
     const adult: Facts = { member_age: 40, member_is_us_citizen: true, [MONTHS]: 5 };
     const student: Facts = { member_age: 21, member_is_us_citizen: true, enrolled_in_college_or_university_degree_program: true, enrolled_at_least_half_time: true };
     const month = (slug: string, pay: number): Facts => ({ [slug === CO ? EARNED : "snap_gross_monthly_earned_income"]: pay });
@@ -332,7 +332,7 @@ describe.skipIf(!engineAvailable())("facts that count only together with another
       const own = { ...student, student_self_employment_hours_per_week: 20, federal_minimum_wage: 7.25 };
       const args = january(NY, month(NY, 433), own);
       const first = await compute(args, createTools(undefined, ASKED));
-      const question = "How much does this person earn in a week from the business? If it varies, an average week is enough.";
+      const question = "How much does this person earn in a week from the business? If it varies, give an average week.";
       expect(first.error).toBe(question);
       const chat = unanswered(first.error!);
       const second = await lookup("snap_benefit", args, createTools(undefined, chat));
@@ -363,6 +363,50 @@ describe.skipIf(!engineAvailable())("facts that count only together with another
       for (const own of [{ ...adult, [OWN]: 100, [MONTHS]: 2 }, { ...adult, [OWN]: 100, member_is_pregnant: true }] as Facts[]) expect(said(await compute(call(slug, pay, own))), JSON.stringify(own)).toBeGreaterThan(200);
       expect(said(await compute(call(slug, pay, adult)))).toBe(0);
       expect(said(await compute(call(slug, pay, { ...adult, [OWN]: 100, member_voluntarily_quit_or_reduced_work_below_30_hours_without_good_cause: true })))).toBe(0);
+    }, 60_000);
+
+    it.each([CA, CO, NY])("%s: a disabled student who says that they can work isn't taken for unfit", async (slug) => {
+      const [UNFIT, ILL, CERTIFIED] = ["member_physically_or_mentally_unfit_for_employment", "member_receives_blindness_or_disability_benefits", "member_medically_certified_physically_or_mentally_unfit_for_employment"];
+      const brother: Facts = { member_age: 35, member_is_us_citizen: true };
+      for (const illness of [{ [ILL]: true, snap_member_is_elderly_or_disabled: true }, { [CERTIFIED]: true }] as Facts[]) {
+        const facts = { ...month(slug, 433), ...(slug === CA && { [ENERGY_AID]: false }) };
+        // By hand: $433 less 20% and $209 is $137.40, and 30% of it is $42: $546 and $298 less that.
+        expect(said(await compute(january(slug, facts, brother, { ...student, ...illness })))).toBe(504);
+        expect(said(await compute(january(slug, facts, { ...student, ...illness })))).toBe(256);
+        const able = { ...student, ...illness, [UNFIT]: false };
+        expect(said(await compute(january(slug, facts, brother, able))), JSON.stringify(illness)).toBe("member_cannot_get_snap");
+        expect(await compute(january(slug, facts, { ...able, member_weekly_work_hours: 10 })), JSON.stringify(illness)).toMatchObject({ kind: "snap_not_determined", error: expect.stringContaining("students who are disabled and can work") });
+      }
+    }, 60_000);
+
+    it.each([CA, CO, NY])("%s: a student's hours in a job are asked for beside those in the business", async (slug) => {
+      const [JOB, BUSINESS] = ["student_paid_employment_hours_per_week", "student_self_employment_hours_per_week"];
+      const JOB_HOURS = "How many hours a week does this person work in a job, not counting the business of their own?";
+      // By hand: $1,500 less 20% and $209 is $991. Rent of $1,000 over half of it is $504.50, and 30% of the rest is $146: $298 less that.
+      const facts = { ...month(slug, 1500), household_shelter_costs_incurred: 1000 };
+      for (const own of [{ [BUSINESS]: 20, [OWN]: 80, member_weekly_wages: 266 }, { [BUSINESS]: 20, [OWN]: 80 }, { [BUSINESS]: 5, [OWN]: 80, member_weekly_wages: 266 }, { [BUSINESS]: 5, member_weekly_wages: 266 }, { [BUSINESS]: 5 }] as Facts[]) {
+        const args = (more: Facts) => january(slug, facts, { ...student, ...own, ...more });
+        expect(await compute(args({})), JSON.stringify(own)).toMatchObject({ kind: "fact_missing", error: JOB_HOURS });
+        expect(said(await compute(args({ [JOB]: 20 }))), JSON.stringify(own)).toBe(152);
+        for (const hours of [10, 0]) expect(said(await compute(args({ [JOB]: hours }))), JSON.stringify(own)).toBe(0);
+      }
+      // A business that meets the rule by itself needs no question, and neither does one that brings all the earnings.
+      expect(said(await compute(january(slug, facts, { ...student, [BUSINESS]: 20, [OWN]: 145, member_weekly_wages: 201 })))).toBe(152);
+      expect(said(await compute(january(slug, month(slug, 433), { ...student, [BUSINESS]: 20, [OWN]: 100 })))).toBe(0);
+      expect(said(await compute(january(slug, month(slug, 400), { ...student, [BUSINESS]: 20, [OWN]: 80 })))).toBe(0);
+      // A small job beside a larger business: only its weekly pay shows it.
+      expect(await compute(january(slug, month(slug, 715), { ...student, [BUSINESS]: 5, [OWN]: 145, member_weekly_wages: 20 }))).toMatchObject({ kind: "fact_missing", error: JOB_HOURS });
+      // Somebody who is unfit for work isn't asked for them: after a job given up the week's pay decides.
+      const unfit = { ...student, member_medically_certified_physically_or_mentally_unfit_for_employment: true, [GAVE_UP]: true, [BUSINESS]: 20, [OWN]: 40 };
+      expect(await compute(january(slug, month(slug, 1300), unfit))).toMatchObject({ error: WEEKS_PAY });
+    }, 60_000);
+
+    it.each([CA, CO, NY])("%s: 80 hours in the month are enough for the time limit, whatever the average week is", async (slug) => {
+      const own = { ...adult, [OWN]: 100 };
+      const asked = await compute(january(slug, month(slug, 433), own));
+      expect(asked).toMatchObject({ kind: "fact_missing", error: HOURS_OF_WORK, hint: expect.stringContaining("`member_abawd_monthly_work_hours`") });
+      expect(said(await compute(january(slug, month(slug, 433), { ...own, member_weekly_work_hours: 18, member_abawd_monthly_work_hours: 80 })))).toBe(256);
+      expect(said(await compute(january(slug, month(slug, 433), { ...own, member_weekly_work_hours: 18, member_abawd_monthly_work_hours: 79 })))).toBe(0);
     }, 60_000);
 
     it.each([CA, CO, NY])("%s: the question stands until the visitor answers, and is the whole reply", async (slug) => {

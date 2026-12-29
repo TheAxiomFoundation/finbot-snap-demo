@@ -93,7 +93,7 @@ const NOT_ASKED: Record<string, string> = {
   [NY]: "no strike and no large cash lottery or gambling win that counts for SNAP",
 };
 /** What is taken as given after a no to energy assistance, in the cases that turn on it. */
-const NO_AID = `no energy assistance of more than $20 this month or in the 12 months before, ${NOT_ASKED[CA]}`;
+const NO_AID = `no help with heating or cooling costs of more than $20 from a program such as LIHEAP this month or in the 12 months before, ${NOT_ASKED[CA]}`;
 
 describe.skipIf(!engineAvailable())("what goes with a benefit in California and New York, on the compiled rules", () => {
   const tools = createTools();
@@ -112,12 +112,12 @@ describe.skipIf(!engineAvailable())("what goes with a benefit in California and 
   const RENT = { snap_total_monthly_unearned_income: 1209, household_shelter_costs_incurred: 800 };
 
   it("stands with each household that it fits and with no other, and changes nothing else", async () => {
-    for (const { members, benefit, lines, ...rest } of households as unknown as Array<Omit<Call, "members"> & { members: Facts[]; benefit: number | null; lines: string[] }>) {
+    for (const { members, benefit, lines, asks_first = false, ...rest } of households as unknown as Array<Omit<Call, "members"> & { members: Facts[]; benefit: number | null; lines: string[]; asks_first?: boolean }>) {
       const call = { ...rest, members: members.map((facts) => ({ facts })) };
       const first = await compute(call);
-      // Asked wherever the sentence on energy assistance could stand under an amount.
-      const asked = first.kind === "energy_aid_missing";
-      if (asked) expect([call.program, benefit !== null, lines.includes("older") || lines.length === 3], JSON.stringify(call)).toEqual([CA, true, true]);
+      // The stored households say which of them are asked for the energy assistance first.
+      const asked = asks_first;
+      expect(first.kind === "energy_aid_missing", JSON.stringify(call)).toBe(asked);
       if (asked) call.facts = { ...call.facts, [ENERGY_AID]: false };
       const result = asked ? await compute(call) : first;
       if (benefit === null) {

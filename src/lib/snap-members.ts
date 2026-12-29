@@ -104,12 +104,14 @@ const fullTimeStudent = (facts: Facts) => facts.member_is_full_time_student === 
 export const isNumber = (value: unknown) => typeof value !== "boolean" && String(value ?? "").trim() !== "" && Number.isFinite(Number(value));
 export const ageOf = (facts: Facts) => statedAge(Object.fromEntries(Object.entries(facts).filter(([, value]) => isNumber(value))));
 export const CERTIFIED_UNFIT = "member_medically_certified_physically_or_mentally_unfit_for_employment";
+const UNFIT = "member_physically_or_mentally_unfit_for_employment";
 /** "60 or over or disabled" means disabled for somebody whose stated age is under 60. */
 export const tooIll = (facts: Facts) =>
-  facts.member_physically_or_mentally_unfit_for_employment === true || facts.member_receives_blindness_or_disability_benefits === true ||
+  facts[UNFIT] === true || facts.member_receives_blindness_or_disability_benefits === true ||
   (facts.snap_member_is_elderly_or_disabled === true && (ageOf(facts) ?? 60) < 60);
 
-const [AGE, STUDENT_AGE, STUDENT_UNFIT] = ["member_age", "student_age", "student_physically_or_mentally_unfit"];
+const [AGE, STUDENT_AGE] = ["member_age", "student_age"];
+export const STUDENT_UNFIT = "student_physically_or_mentally_unfit";
 
 /** Whether the student rule has nothing to decide: the term hasn't begun, or it's said that the student rule is met. */
 const outsideStudentRule = (own: Facts) => meets("outside_the_student_rule", own);
@@ -165,8 +167,11 @@ export function withSettledFacts(given: BuildOptions): BuildOptions {
   return withStudentFacts(members?.length ? { ...options, members: members.map((member, i) => ({ ...member, facts: { ...member.facts, ...added[i] } })) } : { ...options, facts: { ...facts, ...added[0] } });
 }
 
-/** A student who is unfit for work is exempt at any age (7 CFR 273.5(b)(2)). */
-const unfitStudent = (own: Facts): Facts => ((tooIll(own) || own[CERTIFIED_UNFIT] === true) && own[STUDENT_UNFIT] === undefined ? { [STUDENT_UNFIT]: true } : {});
+const saysIll = (own: Facts) => (tooIll(own) || own[CERTIFIED_UNFIT] === true) && own[STUDENT_UNFIT] === undefined;
+/** A student who is unfit for work is exempt at any age (7 CFR 273.5(b)(2)). Who is said to be able to work isn't taken for unfit. */
+const unfitStudent = (own: Facts): Facts => (saysIll(own) && own[UNFIT] !== false ? { [STUDENT_UNFIT]: true } : {});
+/** An illness, a disability or benefits for one, and a word that the person can work. */
+export const illAndAble = (own: Facts) => saysIll(own) && own[UNFIT] === false;
 
 /** The age of a student who lives alone, under the name the student rule reads
  *  when it applies (7 CFR 273.5(b)(1), MPP 63-406.12, 10 CCR 2506-1, 4.306.1). */
@@ -241,8 +246,8 @@ export async function everybodyPasses(options: BuildOptions, size: number | null
   // The student rule compares weekly earnings with 20 times the federal minimum wage (7 CFR 273.5(b)(5)).
   const strict = (own: Facts): Facts => {
     const read = readStrictly(own), all = { ...own, ...read };
-    // An illness counts here too, unless it's stated that the person can work.
-    return { ...read, ...(inCollege(all) && own.member_physically_or_mentally_unfit_for_employment !== false && unfitStudent(own)), ...(wage !== null && ownBusiness(all) && { [FEDERAL_WAGE]: wage }) };
+    // An illness counts here too.
+    return { ...read, ...(inCollege(all) && unfitStudent(own)), ...(wage !== null && ownBusiness(all) && { [FEDERAL_WAGE]: wage }) };
   };
   const members = listed.map((member, i) => ({
     ...member,
@@ -350,7 +355,7 @@ export const liftedCauses = ({ program, facts, members }: BuildOptions, size: nu
 
 /** What lets somebody pass a rule about the person, whatever else is stated. */
 const LETS_IN: Record<string, Facts> = {
-  work_rules: { member_physically_or_mentally_unfit_for_employment: true },
+  work_rules: { [UNFIT]: true },
   time_limit: { [CERTIFIED_UNFIT]: true },
   student_rule: { [STUDENT_UNFIT]: true },
   status_rule: { member_is_us_citizen: true },

@@ -28,6 +28,8 @@ export interface Need {
   kind?: HouseholdQuestion["kind"];
   /** The question or the sentence, word for word. */
   says: string;
+  /** The same where only a figure behind the benefit turns on it, and the benefit is given. */
+  figure?: string;
   /** How a call states the second one. */
   hint?: string;
 }
@@ -101,7 +103,7 @@ const NEEDS: readonly Need[] = [...HEATING, ...[CA, CO, NY].map(weeklyPay), rent
  *  names; null where none of these does. A rule about one person is compared for
  *  somebody who lives alone. `main` are the program's own results: what decides on them
  *  goes first. */
-export async function openNeeds(given: BuildOptions, names: readonly string[], main: readonly string[], chat?: readonly ChatTurn[]): Promise<{ answer: HouseholdQuestion | MemberRefusal; differ: ReadonlySet<string> } | null> {
+export async function openNeeds(given: BuildOptions, names: readonly string[], main: readonly string[], chat?: readonly ChatTurn[]): Promise<{ answer: HouseholdQuestion | MemberRefusal; figure: string; differ: ReadonlySet<string> } | null> {
   const { program } = given;
   // In a chat that hasn't come to energy assistance yet, a "no" on it isn't the visitor's, so the app asks all the same.
   const options = withoutUnaskedNo(given, chat);
@@ -133,6 +135,7 @@ export async function openNeeds(given: BuildOptions, names: readonly string[], m
   const same = [first, ...more.filter(({ answer }) => answer === first.answer)];
   return {
     differ: new Set(differ.flat()),
+    figure: [...new Set(same.map(({ says, figure }) => figure ?? says))].join(" "),
     answer:
       first.answer === "ask"
         ? askFor(program.slug, same)

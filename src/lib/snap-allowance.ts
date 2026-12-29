@@ -17,11 +17,16 @@ import { memberFacts, type ChatTurn } from "./snap-household";
 import type { Need } from "./snap-needs";
 
 export const ENERGY_AID_QUESTION =
-  "This month or in the 12 months before, did an energy assistance program for low-income households pay more than $20 to you or on your behalf? Your county may have put it on your EBT card.";
+  "This month or in the 12 months before, did LIHEAP, or a similar program that helps low-income households with heating or cooling, pay more than $20 to you or on your behalf? Your county may have put it on your EBT card. A discount on electricity for light and appliances doesn't count.";
 export const WITH_ENERGY_AID =
   "With that help California counts its full utility allowance, even if heat is in your rent. I can't calculate that yet, so I can't give you an amount. Your county can.";
 export const EXCESS_HEAT =
   "This calculation counts no heating allowance for a household that pays only for excess heating or cooling. In public housing the allowance counts, so no amount is given here. Your local SNAP office can tell you the amount.";
+/** The same where the amount of SNAP is the same either way, and only a figure behind it turns on the allowance. */
+export const FIGURE_WITH_ENERGY_AID =
+  "With that help California counts its full utility allowance, even if heat is in your rent. I can't calculate that yet, so I leave out the figures that rest on it, such as the shelter deduction. The amount of CalFresh is the same either way.";
+export const FIGURE_WITH_EXCESS_HEAT =
+  "This calculation counts no heating allowance for a household that pays only for excess heating or cooling. In public housing the allowance counts, so the figures that rest on it, such as the shelter deduction, are left out here. The amount of SNAP is the same either way.";
 
 const CA_HEATING = "household_has_heating_and_cooling_costs_separate_from_rent_or_mortgage";
 const NY_HEATING = "household_incurred_or_anticipated_heating_or_cooling_costs_separate_from_rent_or_mortgage";
@@ -77,6 +82,7 @@ export const HEATING: readonly Need[] = [
     other: (options) => withFacts(options, { [CA_HEATING]: true }),
     answer: "withhold",
     says: WITH_ENERGY_AID,
+    figure: FIGURE_WITH_ENERGY_AID,
   },
   {
     // 7 CFR 273.9(d)(6)(iii)(G)(2)
@@ -85,5 +91,6 @@ export const HEATING: readonly Need[] = [
     other: (options) => withFacts(options, { [NY_EXCESS]: false, [NY_HEATING]: true }),
     answer: "withhold",
     says: EXCESS_HEAT,
+    figure: FIGURE_WITH_EXCESS_HEAT,
   },
 ];

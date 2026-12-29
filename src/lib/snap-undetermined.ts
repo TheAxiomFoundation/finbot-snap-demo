@@ -15,7 +15,7 @@ import { memberFacts, statedAge, type HouseholdQuestion } from "./snap-household
 import { settlesTimeLimit } from "./snap-member-facts";
 import type { Need } from "./snap-needs";
 import {
-  ABAWD_HOURS, ageOf, CERTIFIED_UNFIT, everybodyPasses, householdSize, inCollege, isNumber, letIn, monthsUsed, MONTHS_USED, OWN_PAY, ownPayOpen, readResults, tooIll, UNDER_18, underStudentRule, WEEKLY_PAY, WORK_HOURS,
+  ABAWD_HOURS, ageOf, CERTIFIED_UNFIT, everybodyPasses, householdSize, illAndAble, inCollege, isNumber, letIn, monthsUsed, MONTHS_USED, OWN_PAY, ownPayOpen, readResults, STUDENT_UNFIT, tooIll, UNDER_18, underStudentRule, WEEKLY_PAY, WORK_HOURS,
 } from "./snap-members";
 
 /** What the visitor reads in place of the result, by program. */
@@ -52,14 +52,21 @@ export const withWeeksPay = ({ members, ...call }: BuildOptions): BuildOptions =
 
 /** A student's business requires 20 hours and 20 times the federal minimum wage (7 CFR 273.5(b)(5)). */
 const studentPay = { [OWN_PAY]: 145, [FEDERAL_WAGE]: 7.25 };
+/** Whether somebody with a business of their own may have a job too: its weekly pay is stated, or the month's earnings
+ *  are more than what the business is said to bring. A month has at most five paydays. From 20 hours on the business's
+ *  pay is asked for first. */
+const jobBeside = (facts: Facts, household: Facts) =>
+  Number(facts[WEEKLY_PAY[0]] ?? 0) > 0 || (!ownPayOpen(facts) && EARNINGS.some((name) => Number(household[name] ?? 0) > 5 * Number(facts[OWN_PAY] ?? 0)));
 const maybeTwentyHours = (facts: Facts, household: Facts) => {
   const [all, job, business] = WORK_HOURS.map((name) => (isNumber(facts[name]) ? Number(facts[name]) : null));
   const told = (job ?? 0) + (business ?? 0);
   if ((job !== null && business !== null) || (all !== null && all - told < 20)) return false;
   if (job !== null && isNumber(facts[OWN_PAY])) return Number(facts[OWN_PAY]) >= studentPay[OWN_PAY];
   const earns = [...EARNINGS.map((name) => household[name]), ...WEEKLY_PAY.map((name) => facts[name])].some((value) => isNumber(value) && Number(value) > 0);
-  return all !== null || (earns && told === 0);
+  return all !== null || (earns && told === 0) || (job === null && facts[STUDENT_UNFIT] !== true && jobBeside(facts, household));
 };
+/** Whether only the hours in a job are missing beside those in the business. */
+const onlyJobHours = (facts: Facts) => Number(facts[WORK_HOURS[2]] ?? 0) > 0 && !isNumber(facts[WORK_HOURS[1]]);
 
 const STUDENT_TANF = "student_receives_tanf";
 const CASH_ASSISTANCE = [
@@ -88,8 +95,9 @@ const NOT_ILL = [CERTIFIED_UNFIT, "member_physically_or_mentally_unfit_for_emplo
 /** What decides beside a month's earnings: 30 times the federal minimum wage a week. */
 export const WEEKS_PAY = "How much does this person earn in a week, before taxes and payroll deductions? If it varies, an average week is enough.";
 export const WEEKS_PAY_HINT = "After the user's next message call again with it as `member_weekly_wages` for this person.";
-const HOURS = "How many hours a week does this person work, and is that in a job or in a business of their own? If it varies, an average week is enough.";
-const HOURS_HINT = `After the user's next message call again with all of them as \`${WORK_HOURS[0]}\`, and for a student those in a job as \`${WORK_HOURS[1]}\` and those in the business as \`${WORK_HOURS[2]}\`.`;
+// 80 hours a month are 20 a week for the time limit (7 CFR 273.24(a)(1)(i)). For students the State chooses over what time it averages (7 CFR 273.5(b)(5)).
+const HOURS = "How many hours a week does this person work, and is that in a job or in a business of their own? If it varies, say how many hours it is in the whole month.";
+const HOURS_HINT = `After the user's next message call again with all of them as \`${WORK_HOURS[0]}\`, and for a student those in a job as \`${WORK_HOURS[1]}\` and those in the business as \`${WORK_HOURS[2]}\`. If the user gives the hours of a whole month, send them as \`${ABAWD_HOURS[1]}\`, and the average week under the other names.`;
 
 type Addition = Facts | ((facts: Facts) => Facts);
 /** What a person's facts can say, and the facts that the rules would need beside
@@ -159,11 +167,20 @@ const OPEN_CASES: ReadonlyArray<{ about: string; work?: true; against?: true; st
     // names of its own, and earnings without any hours leave open how many they are.
     about: "students who work 20 hours a week",
     student: true,
-    when: (facts, household) => inCollege(facts) && maybeTwentyHours(facts, household),
+    when: (facts, household) => inCollege(facts) && maybeTwentyHours(facts, household) && !onlyJobHours(facts),
     add: (facts) => exempt(facts, isNumber(facts[WORK_HOURS[1]])
       ? { [WORK_HOURS[2]]: 20, ...(!isNumber(facts[OWN_PAY]) && studentPay) } : { [WORK_HOURS[1]]: 20 }),
     asks: HOURS,
     hint: HOURS_HINT,
+  },
+  {
+    // The same for the hours in a job beside the business.
+    about: "students who work 20 hours a week",
+    student: true,
+    when: (facts, household) => inCollege(facts) && maybeTwentyHours(facts, household) && onlyJobHours(facts),
+    add: (facts) => exempt(facts, { [WORK_HOURS[1]]: 20 }),
+    asks: "How many hours a week does this person work in a job, not counting the business of their own?",
+    hint: `After the user's next message call again with them as \`${WORK_HOURS[1]}\` for this person, 0 if there is no job.`,
   },
   {
     about: "students with a business of their own",
@@ -173,7 +190,7 @@ const OPEN_CASES: ReadonlyArray<{ about: string; work?: true; against?: true; st
     add: { [WORK_HOURS[2]]: 0 },
     // Nothing, and 20 times the federal minimum wage: each decides by itself, whatever the hours in a job are.
     ends: [{ ...studentPay, [OWN_PAY]: 0 }, (facts) => facts[GAVE_UP_WORK] === true ? exempt(facts, studentPay) : studentPay],
-    asks: "How much does this person earn in a week from the business? If it varies, an average week is enough.",
+    asks: "How much does this person earn in a week from the business? If it varies, give an average week.",
     hint: `After the user's next message call again with it as \`${OWN_PAY}\` for this person.`,
   },
   {
@@ -182,6 +199,13 @@ const OPEN_CASES: ReadonlyArray<{ about: string; work?: true; against?: true; st
     about: "students who gave up a job or cut their hours",
     when: (facts) => inCollege(facts) && facts[GAVE_UP_WORK] === true && !weeksPayOpen([facts]),
     add: (facts) => exempt(facts, {}),
+  },
+  {
+    // Unfit for work exempts (7 CFR 273.5(b)(2)). Benefits for a disability can mean that, also for somebody who says that they can work.
+    about: "students who are disabled and can work",
+    student: true,
+    when: (facts) => inCollege(facts) && illAndAble(facts),
+    add: (facts) => exempt(facts, { [STUDENT_UNFIT]: true }),
   },
   {
     // Cash assistance for families exempts (7 CFR 273.5(b)(3)). The general rules read it together with other benefits.

@@ -425,16 +425,15 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
     const benefit = [program.primary_output, ...program.certified_outputs];
     const open = await openNeeds(options, names, benefit, chat);
     // A question about the person leaves every result open. It's put together with what else is missing.
-    const found = question ? { answer: open && benefit.some((name) => open.differ.has(name)) ? open.answer : question, differ: new Set([...names, ...benefit]) } : open;
+    const found = question ? { figure: question.error, answer: open && benefit.some((name) => open.differ.has(name)) ? open.answer : question, differ: new Set([...names, ...benefit]) } : open;
     if (!found) return null;
-    const { answer: original, differ } = found;
+    const { answer: original, figure, differ } = found;
     const { questions, ...answer } = { questions: [] as string[], ...original };
     const asked = questions.filter((q) => chat?.some(({ role, text }) => role === "assistant" && text.includes(q)));
-    if (asked.length) {
-      answer.error = questions.map((q) => asked.includes(q) ? `Axiom can't give an amount without this: ${q}` : q).join(" ") + " If you don't know, your State's SNAP office can work it out.";
-    }
+    const again = (what: string) => questions.map((q) => asked.includes(q) ? `Axiom can't give ${what} without this: ${q}` : q).join(" ") + " If you don't know, your State's SNAP office can work it out.";
+    if (asked.length) answer.error = again("an amount");
     // A figure behind a benefit that is the same either way is left out by itself.
-    if (!benefit.some((name) => differ.has(name))) return { differ, instead: { error: answer.error, hint: "This figure turns on it, so it isn't given. Say so with the sentences in `error`, word for word. What else was calculated stands." } };
+    if (!benefit.some((name) => differ.has(name))) return { differ, instead: { error: asked.length ? again("that figure") : figure, hint: "This figure turns on it, so it isn't given. Say so with the sentences in `error`, word for word. What else was calculated stands." } };
     if (names.some((name) => differ.has(name))) {
       if (answer.kind === "member_cannot_get_snap") noteBarred(answer as MemberRefusal, options);
       else if (chat) waiting.set(program.slug, answer as HouseholdQuestion);

@@ -17,7 +17,8 @@ const INSTEAD: Record<string, string> = {
   [STRIKE]: "With somebody on strike, SNAP can depend on the household's income from before the strike, which this calculation doesn't have. The local SNAP office can work it out.",
   [WIN]: "After a large cash lottery or gambling prize received while getting SNAP, a household can't get SNAP until it meets the income and resource limits again. The local SNAP office can say whether it does.",
   [ENDED]: "After CalWORKs ends, the county may continue the last CalFresh amount for up to five months, adjusted for the cash aid that ended. This calculation doesn't include that. The county can say which amount applies.",
-  [CUT]: "CalFresh doesn't go up when CalWORKs is cut as a penalty. This calculation doesn't have the cash aid from before the cut. The county can say which amount applies.",
+  // 7 CFR 273.11(j): not for a paper, nor for what somebody can't do.
+  [CUT]: "When CalWORKs is cut as a penalty, the cut alone doesn't raise CalFresh. This calculation doesn't have the cash aid from before the cut. The county can say which amount applies.",
 };
 const STOPS = [[CA, STRIKE], [CA, WIN], [CA, ENDED], [CA, CUT], [NY, STRIKE], [NY, WIN]];
 const adult = { member_age: 40 };
@@ -47,7 +48,7 @@ describe("facts that the app takes and no rule reads", () => {
     const means = Object.fromEntries(addedFacts(CA).map((one) => [one.name, one.means]));
     for (const words of ["a lockout", "can't work because of one", "60 or over", "unfit for work", "responsible for the care of a child under 6", "at least half time in a recognized school, training program or college", "unemployment benefits", "took part regularly in", "Having a job isn't such a reason"]) expect(means[STRIKE]).toContain(words);
     for (const words of ["was getting SNAP on the day somebody in it received a cash prize", "hasn't been approved again since", "wasn't getting SNAP when the money came"]) expect(means[WIN]).toContain(words);
-    for (const words of ["still open", "was getting CalFresh when they didn't do what was required", "Don't send it if that person has since become ineligible for CalWORKs for another reason", "their case is closed", "only on a move to another household within California"]) expect(means[CUT]).toContain(words);
+    for (const words of ["though they could and had no good reason", "because of fraud", "still open", "was getting CalFresh when it happened", "Don't send it for a late or missing paper, for something that the person wasn't able to do, for a time limit or a child who isn't counted", "nor if that person has since become ineligible for CalWORKs for another reason", "their case is closed", "only on a move to another household within California"]) expect(means[CUT]).toContain(words);
     expect(addedFacts(CO)).toEqual([]);
     expect(addedFacts("constructor")).toEqual([]);
   });

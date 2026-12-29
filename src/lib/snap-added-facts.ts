@@ -56,17 +56,18 @@ export const ADDED_FACTS: Readonly<Record<string, readonly AddedFact[]>> = {
       can_raise: true,
     },
     {
-      // 7 CFR 273.11(j)(5) and (6)
+      // 7 CFR 273.11(j), (j)(5), (6) and (8)
       name: "calworks_reduced_as_penalty",
-      means: "CalWORKs is cut as a penalty, the cash aid case is still open, and the person whom the penalty is for was getting CalFresh when they didn't do what was required, whenever the penalty began. " +
-        "Don't send it if that person has since become ineligible for CalWORKs for another reason or their case is closed. It follows the person only on a move to another household within California.",
-      instead: "CalFresh doesn't go up when CalWORKs is cut as a penalty. This calculation doesn't have the cash aid from before the cut. The county can say which amount applies.",
+      means: "CalWORKs is cut because somebody didn't do what it requires, such as going to work activities, though they could and had no good reason, or because of fraud. The cash aid case is still open, and that person was getting CalFresh when it happened, whenever the cut began. " +
+        "Don't send it for a late or missing paper, for something that the person wasn't able to do, for a time limit or a child who isn't counted, " +
+        "nor if that person has since become ineligible for CalWORKs for another reason or their case is closed. It follows the person only on a move to another household within California.",
+      instead: "When CalWORKs is cut as a penalty, the cut alone doesn't raise CalFresh. This calculation doesn't have the cash aid from before the cut. The county can say which amount applies.",
     },
     {
       // 7 U.S.C. 2014(e)(6)(C)(iv)(I). A payment for a whole season counts for each of its months.
       name: ENERGY_AID,
       means:
-        "In this month or in the 12 months before, an energy assistance program for low-income households paid more than $20 a year to the household or on its behalf. " +
+        "In this month or in the 12 months before, LIHEAP, or a similar program that helps low-income households with heating or cooling, paid more than $20 a year to the household or on its behalf. A discount on electricity for light and appliances isn't one. " +
         "State it, true or false, only if the user said so. The app asks for it where the amount depends on it.",
     },
   ],

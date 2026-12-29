@@ -74,7 +74,7 @@ beforeEach(() => {
 });
 
 const WEEKLY_PAY = "How much does this person earn in a week, before taxes and payroll deductions? If it varies, an average week is enough.";
-const HOURS_OF_WORK = "How many hours a week does this person work, and is that in a job or in a business of their own? If it varies, an average week is enough.";
+const HOURS_OF_WORK = "How many hours a week does this person work, and is that in a job or in a business of their own? If it varies, say how many hours it is in the whole month.";
 
 describe("Colorado SNAP without a $0 or \"not eligible\"", () => {
   it("withholds the result, and every looked-up one, unless the household qualifies", async () => {
@@ -169,7 +169,7 @@ describe("Colorado SNAP without a $0 or \"not eligible\"", () => {
       return mockRun((name) => name === "snap_eligible" ? eligible : passing(name))(slug, request);
     });
     const student = { member_age: 21, enrolled_in_college_or_university_degree_program: true, enrolled_at_least_half_time: true, student_self_employment_hours_per_week: 20 };
-    expect(await compute("us-ny-snap", {}, [student])).toMatchObject({ kind: "fact_missing", error: "How much does this person earn in a week from the business? If it varies, an average week is enough." });
+    expect(await compute("us-ny-snap", {}, [student])).toMatchObject({ kind: "fact_missing", error: "How much does this person earn in a week from the business? If it varies, give an average week." });
   }, 60_000);
 
   it("gives no answer where a person's case is open and the comparison fails", async () => {
@@ -293,7 +293,7 @@ describe.skipIf(!engineAvailable())("on the real engine", () => {
       for (const [hours, expected] of [
         [{}, "fact_missing"], [{ [ALL]: 20 }, "fact_missing"], [{ [ALL]: 19 }, 0],
         [{ [ALL]: 20, [OWN]: 0 }, "fact_missing"], [{ [OWN]: 0 }, "fact_missing"], [{ [ALL]: 25, [OWN]: 10 }, 0], [{ [ALL]: 25, [PAID]: 0 }, "fact_missing"], [{ [PAID]: 0 }, "fact_missing"],
-        [{ [PAID]: 10 }, 0], [{ [OWN]: 10 }, 0], [{ [PAID]: 0, [OWN]: 0 }, 0], [{ [ALL]: 25, [PAID]: 10, [OWN]: 10 }, 0], [{ [PAID]: 20, [OWN]: 0 }, "amount"], [{ [ALL]: 25, [OWN]: 25, [WEEKLY]: 300 }, "amount"],
+        [{ [PAID]: 10 }, 0], [{ [OWN]: 10 }, "fact_missing"], [{ [OWN]: 10, [WEEKLY]: 208 }, 0], [{ [PAID]: 0, [OWN]: 0 }, 0], [{ [ALL]: 25, [PAID]: 10, [OWN]: 10 }, 0], [{ [PAID]: 20, [OWN]: 0 }, "amount"], [{ [ALL]: 25, [OWN]: 25, [WEEKLY]: 300 }, "amount"],
       ] as Array<[Facts, string | number]>) expect(await answer(hours), `${slug} ${JSON.stringify(hours)}`).toBe(expected);
       expect(await answer({ [OWN]: 0 }, {}), slug).toBe(0);
     }
@@ -315,7 +315,9 @@ describe.skipIf(!engineAvailable())("on the real engine", () => {
     }
   }, 60_000);
 
-  it.each(["us-ca-snap", "us-ny-snap", COLORADO])("keeps the rules' answer beside a fact that exempts from the three months by itself, and beside no other, in %s", async (slug) => {
+  // Colorado's program has about 500 such facts, so they run in three parts: each part takes every third one.
+  it.each([["us-ca-snap", 1, 1], ["us-ny-snap", 1, 1], [COLORADO, 1, 3], [COLORADO, 2, 3], [COLORADO, 3, 3]] as Array<[string, number, number]>)("keeps the rules' answer beside a fact that exempts from the three months by itself, and beside no other, in %s, part %i of %i", async (slug, part, parts) => {
+    const mine = <T,>(list: T[]) => list.filter((_, i) => i % parts === part - 1);
     const { harmless } = MEMBER_FACTS.programs[slug];
     const own = getProgram(slug)!.inputs.Person.map(({ name }) => name);
     const answer = async (fact: string) => {
@@ -327,9 +329,9 @@ describe.skipIf(!engineAvailable())("on the real engine", () => {
     const [settling, others] = [alone.filter((one) => one.settles_time_limit), alone.filter((one) => !one.settles_time_limit)];
     expect(settling.length).toBeGreaterThan(0);
     expect(others.map(({ fact }) => fact)).toContain("spouse_is_deceased");
-    for (const { fact } of settling) expect(await answer(fact), `${slug} ${fact}`).toBe(298);
+    for (const { fact } of mine(settling)) expect(await answer(fact), `${slug} ${fact}`).toBe(298);
     // A fact on college brings the question about it first.
-    for (const { fact } of others) expect(["snap_not_determined", "student_facts_missing"], `${slug} ${fact}`).toContain(await answer(fact));
+    for (const { fact } of mine(others)) expect(["snap_not_determined", "student_facts_missing"], `${slug} ${fact}`).toContain(await answer(fact));
   }, 120_000);
 
   it("keeps the rules' answer beside an age that isn't a number, and a looked-up rule that is settled", async () => {

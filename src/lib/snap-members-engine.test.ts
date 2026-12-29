@@ -746,12 +746,12 @@ describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real en
     const paid = benefitOf(await tools.compute.execute!(alone({ [PAY]: 200 }), context));
     expect(paid).toBeGreaterThan(0);
     // By hand: 20 x $7.25 is $145. Without a stated pay (null) the app asks for it.
-    const OPEN = "How much does this person earn in a week from the business? If it varies, an average week is enough.";
+    const OPEN = "How much does this person earn in a week from the business? If it varies, give an average week.";
     for (const [own, right] of [
-      [{ [PAY]: 100 }, 0], [{ [PAY]: "100" }, 0], [{ [PAY]: 144.99 }, 0], [{ [PAY]: 0 }, 0], [{ [PAY]: 145 }, paid], [{}, null], [{ [PAY]: "" }, null], [{ federal_minimum_wage: 16.5 }, null], [{ federal_minimum_wage: 7.25 }, null],
+      [{ [PAY]: 100 }, 0], [{ [PAY]: "100" }, 0], [{ [PAY]: 144.99 }, 0], [{ [PAY]: 0, student_paid_employment_hours_per_week: 0 }, 0], [{ [PAY]: 145 }, paid], [{}, null], [{ [PAY]: "" }, null], [{ federal_minimum_wage: 16.5 }, null], [{ federal_minimum_wage: 7.25 }, null],
       // Another exemption settles it, and so does what puts the person outside the rule.
       [{ student_paid_employment_hours_per_week: 20 }, paid], [{ member_age: 50 }, paid], [{ member_age: 17 }, paid], [{ enrolled_at_least_half_time: false }, paid], [{ responsible_for_care_of_dependent_household_member_under_age_six: true }, paid],
-      [{ student_participating_in_state_or_federally_financed_work_study: true, work_study_approved_at_snap_application: true, work_study_approved_for_school_term: true, student_anticipates_working_in_work_study: true, work_study_exemption_period_active: true }, paid], [{ enrolled_in_college_or_university_degree_program: false }, paid], [{ student_self_employment_hours_per_week: 19 }, 0],
+      [{ student_participating_in_state_or_federally_financed_work_study: true, work_study_approved_at_snap_application: true, work_study_approved_for_school_term: true, student_anticipates_working_in_work_study: true, work_study_exemption_period_active: true }, paid], [{ enrolled_in_college_or_university_degree_program: false }, paid], [{ student_self_employment_hours_per_week: 19, [PAY]: 100 }, 0],
       // Whatever wage a call states beside it.
       [{ [PAY]: 300, federal_minimum_wage: 16.5 }, paid], [{ [PAY]: 300, federal_or_state_minimum_wage: 16.5 }, paid], [{ [PAY]: 100, federal_minimum_wage: 7.25 }, 0], [{ [PAY]: 100, federal_minimum_wage: 0 }, 0],
     ] as Array<[Facts, number | null]>) {

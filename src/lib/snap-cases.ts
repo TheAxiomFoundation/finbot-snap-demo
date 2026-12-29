@@ -125,7 +125,7 @@ const LINES: Record<string, readonly Line[]> = {
       when: (one) => one.older && !one.heating && !one.homeless && belowMaximum(one),
       under: "If someone is 60 or older or has a disability, ask your county about energy assistance. It may increase your CalFresh even when heat is included in rent.",
     },
-    { when: (one) => one.without_aid && !one.homeless && belowMaximum(one), given: "no energy assistance of more than $20 this month or in the 12 months before" },
+    { when: (one) => one.without_aid && !one.homeless && belowMaximum(one), given: "no help with heating or cooling costs of more than $20 from a program such as LIHEAP this month or in the 12 months before" },
     {
       // 7 CFR 273.1(e), 273.11(j) and (r); MPP 63-402.82, 63-503.71 and 63-504.13.
       when: () => true,

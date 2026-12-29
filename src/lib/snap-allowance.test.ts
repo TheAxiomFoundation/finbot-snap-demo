@@ -14,11 +14,14 @@ import { createTools } from "./tools";
 
 const [CA, NY] = ["us-ca-snap", "us-ny-snap"];
 const QUESTION =
-  "This month or in the 12 months before, did an energy assistance program for low-income households pay more than $20 to you or on your behalf? Your county may have put it on your EBT card.";
+  "This month or in the 12 months before, did LIHEAP, or a similar program that helps low-income households with heating or cooling, pay more than $20 to you or on your behalf? Your county may have put it on your EBT card. A discount on electricity for light and appliances doesn't count.";
 const YES = "With that help California counts its full utility allowance, even if heat is in your rent. I can't calculate that yet, so I can't give you an amount. Your county can.";
 const EXCESS =
   "This calculation counts no heating allowance for a household that pays only for excess heating or cooling. In public housing the allowance counts, so no amount is given here. Your local SNAP office can tell you the amount.";
-const NO_AID = "no energy assistance of more than $20 this month or in the 12 months before";
+const FIGURE_YES = "With that help California counts its full utility allowance, even if heat is in your rent. I can't calculate that yet, so I leave out the figures that rest on it, such as the shelter deduction. The amount of CalFresh is the same either way.";
+const FIGURE_EXCESS =
+  "This calculation counts no heating allowance for a household that pays only for excess heating or cooling. In public housing the allowance counts, so the figures that rest on it, such as the shelter deduction, are left out here. The amount of SNAP is the same either way.";
+const NO_AID = "no help with heating or cooling costs of more than $20 from a program such as LIHEAP this month or in the 12 months before";
 const HEAT_CA = "household_has_heating_and_cooling_costs_separate_from_rent_or_mortgage";
 const HEAT_NY = "household_incurred_or_anticipated_heating_or_cooling_costs_separate_from_rent_or_mortgage";
 const EXCESS_NY = "household_in_central_meter_housing_charged_only_for_excess_heating_or_cooling";
@@ -76,7 +79,7 @@ describe.skipIf(!engineAvailable())("results that turn on a heating allowance, o
     expect(result.taken_as_given?.not_asked).toContain(NO_AID);
     expect(result.taken_as_given?.sentences?.join(" ")).toContain("ask your county about energy assistance");
     for (const [facts, person] of [[{ ...RENT, [ENERGY_AID]: false }, adult], [{ ...RENT, [HEAT_CA]: true, [ENERGY_AID]: false }, old], [{ ...RENT, snap_claimed_homeless_shelter_deduction: 198, [ENERGY_AID]: false }, old], [{ [ENERGY_AID]: false }, old]] as Facts[][]) {
-      expect((await compute(call(CA, facts, person))).taken_as_given?.not_asked).not.toContain("energy assistance");
+      expect((await compute(call(CA, facts, person))).taken_as_given?.not_asked).not.toContain("LIHEAP");
     }
   }, 60_000);
 
@@ -94,9 +97,12 @@ describe.skipIf(!engineAvailable())("results that turn on a heating allowance, o
 
   it("leaves out a figure that differs behind a benefit that doesn't, and only that one", async () => {
     const figure = "snap_excess_shelter_deduction";
-    const households: Array<[string, Facts, Facts, string]> = [[CA, { household_shelter_costs_incurred: 300 }, old, QUESTION], [NY, { household_shelter_costs_incurred: 300, [EXCESS_NY]: true }, adult, EXCESS]];
-    for (const [program, facts, person, sentence] of households) {
-      const tools = createTools(undefined, SAID);
+    const households: Array<[string, Facts, Facts, string, ChatTurn[]?]> = [
+      [CA, { household_shelter_costs_incurred: 300 }, old, QUESTION], [CA, { household_shelter_costs_incurred: 300 }, old, `Axiom can't give that figure without this: ${QUESTION} If you don't know, your State's SNAP office can work it out.`, ASKED],
+      [CA, { household_shelter_costs_incurred: 300, [ENERGY_AID]: true }, old, FIGURE_YES], [NY, { household_shelter_costs_incurred: 300, [EXCESS_NY]: true }, adult, FIGURE_EXCESS],
+    ];
+    for (const [program, facts, person, sentence, chat = SAID] of households) {
+      const tools = createTools(undefined, chat);
       const args = call(program, facts, person);
       const result = await compute({ ...args, extra_outputs: [figure, "snap_net_income"] }, tools);
       expect([benefit(result), valueOf(figure, result), valueOf("snap_net_income", result)]).toEqual([298, undefined, 0]);
@@ -135,7 +141,7 @@ describe.skipIf(!engineAvailable())("results that turn on a heating allowance, o
       for (const result of [await compute(no, createTools(undefined, chat)), await lookup("snap_benefit", no, createTools(undefined, chat))]) {
         // The least that two people get, with and without the allowance.
         expect(result.value ?? benefit(result)).toBe(24);
-        expect(result.taken_as_given!.not_asked!.includes("no energy assistance")).toBe(named);
+        expect(result.taken_as_given!.not_asked!.includes(NO_AID)).toBe(named);
       }
     }
   }, 60_000);
