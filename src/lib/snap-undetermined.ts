@@ -148,7 +148,7 @@ const OPEN_CASES: ReadonlyArray<{ about: string; work?: true; against?: true; st
   },
   {
     // Three months are the limit (7 CFR 273.24(b)). The rules refuse only more than three.
-    about: "the three months that adults without enough work can get",
+    about: "the three months that adults can get without 20 hours of work a week or an exemption",
     work: true,
     against: true,
     when: (facts, household) => monthsUsed(facts) >= 3 && Number(facts[MONTHS_USED] ?? 0) <= 3 && !earnsEnough(facts, household),

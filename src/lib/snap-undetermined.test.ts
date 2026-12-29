@@ -64,7 +64,7 @@ const OPEN: Array<[Facts, string, Facts, "holds" | "not_holds"]> = [
   // Two numbers that don't fit together.
   [{ member_age: 40, [HOURS[0]]: 5, [HOURS[1]]: 25, [MONTHS]: 5 }, "adults who work 20 hours a week", { member_abawd_weekly_work_hours: 20 }, "holds"],
   [{ member_age: 40, [HOURS[0]]: 24, member_abawd_weekly_work_hours: true, [MONTHS]: 5 }, "adults who work 20 hours a week", { member_abawd_weekly_work_hours: 20 }, "holds"],
-  ...([{ member_age: 40 }, { member_age: 62, [FLAG]: true }] as Facts[]).map((person): (typeof OPEN)[number] => [{ ...person, [MONTHS]: 3 }, "the three months that adults without enough work can get", { [MONTHS]: 4 }, "not_holds"]),
+  ...([{ member_age: 40 }, { member_age: 62, [FLAG]: true }] as Facts[]).map((person): (typeof OPEN)[number] => [{ ...person, [MONTHS]: 3 }, "the three months that adults can get without 20 hours of work a week or an exemption", { [MONTHS]: 4 }, "not_holds"]),
 ];
 const notEligible = mockRun((rule) => (rule === "snap_eligible" ? "not_holds" : passing(rule)));
 
