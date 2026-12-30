@@ -4,6 +4,7 @@ import { answers, engineAvailable, numericOutput, SNAP_TEST_PERIOD } from "../..
 import { getProgram } from "./catalog";
 import { describeProgramPayload } from "./describe";
 import { computeProgram, type Facts, type ShapedResult } from "./request-builder";
+import { ENERGY_AID } from "./snap-added-facts";
 import { CITY_QUESTION, SNAP_QUESTION, STATE_QUESTION } from "./snap-household";
 import { hasUnlistedFact, MEMBER_FACTS, statedFacts, stoppedBy, unusedInputs } from "./snap-member-facts";
 import expected from "./snap-member-facts.expected.json";
@@ -732,6 +733,24 @@ describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real en
       expect(await tools.lookup_value.execute!({ ...household(true), output: "snap_member_student_eligible" }, context)).toMatchObject({ value: "holds" });
       expect(await tools.compute.execute!(household(false), context)).toMatchObject(refusal(slug, "member"));
     }
+    // With others in the household a disability or benefits for one don't say that a student can't work. A word on that, 20 paid hours or enough pay from a business do.
+    const [WORK, BUSINESS, WEEKLY] = ["student_paid_employment_hours_per_week", "student_self_employment_hours_per_week", "student_self_employment_weekly_earnings"];
+    const disabled = [{ snap_member_is_elderly_or_disabled: true }, { member_receives_blindness_or_disability_benefits: true, snap_member_is_elderly_or_disabled: true }] as Facts[];
+    for (const [facts, counts] of [
+      ...disabled.flatMap((one): Array<[Facts, boolean]> => [
+        [one, false], [{ ...one, member_weekly_work_hours: 25 }, false], [{ ...one, [WORK]: 19 }, false], [{ ...one, [BUSINESS]: 20, [WEEKLY]: 144 }, false], [{ ...one, [BUSINESS]: 19, [WEEKLY]: 200 }, false],
+        [{ ...one, [WORK]: 20 }, true], [{ ...one, [BUSINESS]: 20, [WEEKLY]: 145 }, true], [{ ...one, student_receives_tanf: true }, true],
+        ...["member_physically_or_mentally_unfit_for_employment", "member_medically_certified_physically_or_mentally_unfit_for_employment", "student_physically_or_mentally_unfit"].map((name): [Facts, boolean] => [{ ...one, [name]: true }, true]),
+      ]),
+    ] as Array<[Facts, boolean]>) {
+      for (const own of [student, halfTime]) {
+        const args = call(slug, [{ ...own, ...facts }, { member_age: 35, member_is_us_citizen: true }]);
+        const household = { ...args, period: "2026-01", facts: { ...args.facts, [EARNED[slug]]: 433, ...(slug === "us-ca-snap" && { [ENERGY_AID]: false }) } };
+        const result = await tools.compute.execute!(household, context);
+        if (counts) expect(benefitOf(result), JSON.stringify(facts)).toBe(504);
+        else expect(result, JSON.stringify(facts)).toMatchObject(refusal(slug, "member"));
+      }
+    }
     // Disabled, but stated as able to work, and nothing said about college: no amount.
     const able = call(slug, [{ ...halfTime, snap_member_is_elderly_or_disabled: true, member_physically_or_mentally_unfit_for_employment: false }, { member_age: 35, member_is_us_citizen: true }]);
     expect(await tools.compute.execute!({ ...able, period: "2026-01" }, context)).toMatchObject(refusal(slug, "member"));
@@ -746,7 +765,7 @@ describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real en
     const paid = benefitOf(await tools.compute.execute!(alone({ [PAY]: 200 }), context));
     expect(paid).toBeGreaterThan(0);
     // By hand: 20 x $7.25 is $145. Without a stated pay (null) the app asks for it.
-    const OPEN = "How much does this person earn in a week from the business? If it varies, give an average week.";
+    const OPEN = "How much does this person really earn in a week from the business, after its costs? If that varies, say how much it is in the whole month.";
     for (const [own, right] of [
       [{ [PAY]: 100 }, 0], [{ [PAY]: "100" }, 0], [{ [PAY]: 144.99 }, 0], [{ [PAY]: 0, student_paid_employment_hours_per_week: 0 }, 0], [{ [PAY]: 145 }, paid], [{}, null], [{ [PAY]: "" }, null], [{ federal_minimum_wage: 16.5 }, null], [{ federal_minimum_wage: 7.25 }, null],
       // Another exemption settles it, and so does what puts the person outside the rule.
@@ -768,7 +787,7 @@ describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real en
     const two = benefitOf(await tools.compute.execute!(both({ [PAY]: 200 }, { [PAY]: 145 }), context));
     expect(two).toBeGreaterThan(paid);
     // The business doesn't matter for a student who can't work: 7 CFR 273.5(b)(2).
-    for (const unfit of ["member_medically_certified_physically_or_mentally_unfit_for_employment", "member_physically_or_mentally_unfit_for_employment", "member_receives_blindness_or_disability_benefits"]) for (const pay of [100, ""]) {
+    for (const unfit of ["member_medically_certified_physically_or_mentally_unfit_for_employment", "member_physically_or_mentally_unfit_for_employment"]) for (const pay of [100, ""]) {
       expect(benefitOf(await tools.compute.execute!(both({ [PAY]: 200 }, { student_age: 21, [PAY]: pay, [unfit]: true }), context)), `${unfit} ${pay}`).toBe(two);
     }
     // Nor does it settle the pay that something else, not settled either, may exempt.
@@ -876,7 +895,8 @@ describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real en
     for (const ill of [{ snap_member_is_elderly_or_disabled: true }, { member_receives_blindness_or_disability_benefits: true, snap_member_is_elderly_or_disabled: false }, { member_physically_or_mentally_unfit_for_employment: true }, { member_medically_certified_physically_or_mentally_unfit_for_employment: true }, { student_physically_or_mentally_unfit: true }] as Facts[]) {
       for (const more of [{}, { student_age: 30 }] as Facts[]) expect(benefitOf(await one(student(30, { ...ill, ...more }))), JSON.stringify([ill, more])).toBe(298);
     }
-    expect(benefitOf(await one(student(30, { snap_member_is_elderly_or_disabled: true, student_physically_or_mentally_unfit: false })))).toBe(0);
+    // A no to being unfit beside a disability leaves it open.
+    expect(await one(student(30, { snap_member_is_elderly_or_disabled: true, student_physically_or_mentally_unfit: false }))).toMatchObject({ kind: "snap_not_determined" });
     for (const [ill, named] of [["member_physically_or_mentally_unfit_for_employment", true], ["snap_member_is_elderly_or_disabled", false]] as const) {
       const { taken_as_given } = (await one(student(30, { [ill]: true }))) as unknown as { taken_as_given: { facts: string } };
       expect(taken_as_given.facts.includes("the person is disabled or too ill to work"), ill).toBe(named);

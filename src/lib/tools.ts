@@ -347,8 +347,8 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
   const noteBarred = (refusal: MemberRefusal, options: BuildOptions) => {
     if (chat && refusal.kind === "member_cannot_get_snap" && (!refusal.other_results_stand || isBuilt(options)) && !stillBarred(options)) barredHere.set(refusal.program, { refusal, calls: [options] });
   };
-  const refusalFor = async (options: BuildOptions) => {
-    const barred = await memberRefusal(options);
+  const refusalFor = async (options: BuildOptions, sent: BuildOptions) => {
+    const barred = await memberRefusal(options, sent);
     if (barred) noteBarred(barred, options);
     return barred;
   };
@@ -373,7 +373,8 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
       }
       misnamedHere.set(program.slug, asked);
       // What else in the call stops SNAP does so as beside the right name: its sentence goes out at once.
-      const barred = await memberRefusal(withSettledFacts(underReadNames(options, householdSize(options)))).catch(() => null);
+      const named = underReadNames(options, householdSize(options));
+      const barred = await memberRefusal(withSettledFacts(named), named).catch(() => null);
       if (barred) noteBarred(barred, options);
       if (barredFor(options)) return null;
     }
@@ -430,10 +431,11 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
     const { answer: original, figure, differ } = found;
     const { questions, ...answer } = { questions: [] as string[], ...original };
     const asked = questions.filter((q) => chat?.some(({ role, text }) => role === "assistant" && text.includes(q)));
-    const again = (what: string) => questions.map((q) => asked.includes(q) ? `Axiom can't give ${what} without this: ${q}` : q).join(" ") + " If you don't know, your State's SNAP office can work it out.";
+    const OFFICE = " If you don't know, your State's SNAP office can work it out.";
+    const again = (what: string) => questions.map((q) => asked.includes(q) ? `Axiom can't give ${what} without this: ${q}` : q).join(" ") + OFFICE;
     if (asked.length) answer.error = again("an amount");
     // A figure behind a benefit that is the same either way is left out by itself.
-    if (!benefit.some((name) => differ.has(name))) return { differ, instead: { error: asked.length ? again("that figure") : figure, hint: "This figure turns on it, so it isn't given. Say so with the sentences in `error`, word for word. What else was calculated stands." } };
+    if (!benefit.some((name) => differ.has(name))) return { differ, instead: { error: !asked.length ? figure : figure === questions.join(" ") ? again("that figure") : figure + OFFICE, hint: "This figure turns on it, so it isn't given. Say so with the sentences in `error`, word for word. What else was calculated stands." } };
     if (names.some((name) => differ.has(name))) {
       if (answer.kind === "member_cannot_get_snap") noteBarred(answer as MemberRefusal, options);
       else if (chat) waiting.set(program.slug, answer as HouseholdQuestion);
@@ -573,7 +575,8 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
               throw err;
             }
           });
-          const options = withSettledFacts({ program, period, facts, members, extraOutputs: validExtras });
+          const sent = { program, period, facts, members };
+          const options = withSettledFacts({ ...sent, extraOutputs: validExtras });
           // What was asked besides on how the office handles a case stands beside
           // an amount that is withheld for a fact that the calculation doesn't use.
           const others = (validExtras ?? []).map((name) => resolveOutput(program, name).name).filter((name) => isOtherResult(program, name));
@@ -589,7 +592,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           if (before) return withOthers(before);
           const open = undeterminedSnap(options);
           open.catch(() => {}); // It's read below; the refusal doesn't hang on its run, nor on the one for the lines.
-          const [full, barred] = await Promise.all([computeProgram(options), refusalFor(options)]);
+          const [full, barred] = await Promise.all([computeProgram(options), refusalFor(options, sent)]);
           if (barred) return withOthers(barred);
           const undetermined = await open;
           if (undetermined?.kind === "snap_not_determined") return undetermined;
@@ -644,7 +647,8 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           if (paused) return pausedProgram(paused);
           const reason = withheldFor(program.slug, meta.name);
           if (reason) return withheldReply(program.slug, reason);
-          const options = withSettledFacts({ program, period, facts, members, outputsOverride: [meta.name] });
+          const sent = { program, period, facts, members };
+          const options = withSettledFacts({ ...sent, outputsOverride: [meta.name] });
           const tableValue = SNAP_TABLE_VALUES.has(meta.name);
           const other = isOtherResult(program, meta.name);
           const question = await askedFirst(options, { tableValue, other });
@@ -654,7 +658,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           const personal = memberRules(program).some((rule) => rule.name === meta.name);
           const open = tableValue ? Promise.resolve(null) : undeterminedSnap(options, personal);
           open.catch(() => {}); // As in compute.
-          const [full, barred] = await Promise.all([computeProgram(options), tableValue ? null : refusalFor(options)]);
+          const [full, barred] = await Promise.all([computeProgram(options), tableValue ? null : refusalFor(options, sent)]);
           if (barred) return barred;
           const undetermined = await open;
           if (undetermined?.kind === "snap_not_determined") return undetermined;

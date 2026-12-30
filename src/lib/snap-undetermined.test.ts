@@ -169,7 +169,7 @@ describe("Colorado SNAP without a $0 or \"not eligible\"", () => {
       return mockRun((name) => name === "snap_eligible" ? eligible : passing(name))(slug, request);
     });
     const student = { member_age: 21, enrolled_in_college_or_university_degree_program: true, enrolled_at_least_half_time: true, student_self_employment_hours_per_week: 20 };
-    expect(await compute("us-ny-snap", {}, [student])).toMatchObject({ kind: "fact_missing", error: "How much does this person earn in a week from the business? If it varies, give an average week." });
+    expect(await compute("us-ny-snap", {}, [student])).toMatchObject({ kind: "fact_missing", error: "How much does this person really earn in a week from the business, after its costs? If that varies, say how much it is in the whole month." });
   }, 60_000);
 
   it("gives no answer where a person's case is open and the comparison fails", async () => {

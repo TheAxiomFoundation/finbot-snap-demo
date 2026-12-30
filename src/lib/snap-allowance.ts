@@ -23,6 +23,8 @@ export const WITH_ENERGY_AID =
 export const EXCESS_HEAT =
   "This calculation counts no heating allowance for a household that pays only for excess heating or cooling. In public housing the allowance counts, so no amount is given here. Your local SNAP office can tell you the amount.";
 /** The same where the amount of SNAP is the same either way, and only a figure behind it turns on the allowance. */
+export const FIGURE_ASKS_ENERGY_AID =
+  `I leave out the figures that rest on one more answer, such as the shelter deduction. The amount of CalFresh is the same either way. ${ENERGY_AID_QUESTION}`;
 export const FIGURE_WITH_ENERGY_AID =
   "With that help California counts its full utility allowance, even if heat is in your rent. I can't calculate that yet, so I leave out the figures that rest on it, such as the shelter deduction. The amount of CalFresh is the same either way.";
 export const FIGURE_WITH_EXCESS_HEAT =
@@ -74,6 +76,7 @@ export const HEATING: readonly Need[] = [
     answer: "ask",
     kind: "energy_aid_missing",
     says: ENERGY_AID_QUESTION,
+    figure: FIGURE_ASKS_ENERGY_AID,
     hint: `After the user's next message call again with ${ENERGY_AID} true or false among the household's facts.`,
   },
   {

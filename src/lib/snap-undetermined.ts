@@ -179,8 +179,8 @@ const OPEN_CASES: ReadonlyArray<{ about: string; work?: true; against?: true; st
     student: true,
     when: (facts, household) => inCollege(facts) && maybeTwentyHours(facts, household) && onlyJobHours(facts),
     add: (facts) => exempt(facts, { [WORK_HOURS[1]]: 20 }),
-    asks: "How many hours a week does this person work in a job, not counting the business of their own?",
-    hint: `After the user's next message call again with them as \`${WORK_HOURS[1]}\` for this person, 0 if there is no job.`,
+    asks: "How many hours a week does this person work in a job, not counting the business of their own? If it varies, say how many hours it is in the whole month.",
+    hint: `After the user's next message call again with them as \`${WORK_HOURS[1]}\` for this person, 0 if there is no job. If the user gives the hours of a whole month, send the average week under that name, and all hours of the month, with those in the business, as \`${ABAWD_HOURS[1]}\`.`,
   },
   {
     about: "students with a business of their own",
@@ -190,8 +190,8 @@ const OPEN_CASES: ReadonlyArray<{ about: string; work?: true; against?: true; st
     add: { [WORK_HOURS[2]]: 0 },
     // Nothing, and 20 times the federal minimum wage: each decides by itself, whatever the hours in a job are.
     ends: [{ ...studentPay, [OWN_PAY]: 0 }, (facts) => facts[GAVE_UP_WORK] === true ? exempt(facts, studentPay) : studentPay],
-    asks: "How much does this person earn in a week from the business? If it varies, give an average week.",
-    hint: `After the user's next message call again with it as \`${OWN_PAY}\` for this person.`,
+    asks: "How much does this person really earn in a week from the business, after its costs? If that varies, say how much it is in the whole month.",
+    hint: `After the user's next message call again with it as \`${OWN_PAY}\` for this person. If the user gives a whole month, send that divided by 4.3.`,
   },
   {
     // Whom the student rule lets in is exempt from the work rules, also after giving up a job (7 CFR 273.7(b)(1)(viii)).

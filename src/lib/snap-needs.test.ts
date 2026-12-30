@@ -332,13 +332,14 @@ describe.skipIf(!engineAvailable())("facts that count only together with another
       const own = { ...student, student_self_employment_hours_per_week: 20, federal_minimum_wage: 7.25 };
       const args = january(NY, month(NY, 433), own);
       const first = await compute(args, createTools(undefined, ASKED));
-      const question = "How much does this person earn in a week from the business? If it varies, give an average week.";
+      const question = "How much does this person really earn in a week from the business, after its costs? If that varies, say how much it is in the whole month.";
       expect(first.error).toBe(question);
       const chat = unanswered(first.error!);
       const second = await lookup("snap_benefit", args, createTools(undefined, chat));
       expect(second).toMatchObject({ kind: "fact_missing", error: `${missing(question)} ${office}` });
       // The hint still names the fact, and leaves the answer to the visitor.
       expect(second.hint).toContain(`call again with it as \`${OWN}\``);
+      expect(second.hint).toContain("If the user gives a whole month, send that divided by 4.3.");
       expect(second.hint).toContain("Don't answer it yourself");
       const answered = createTools(undefined, [...chat, { role: "assistant", text: second.error! }, { role: "user", text: "It's $145 a week." }]);
       expect(said(await compute(january(NY, month(NY, 433), { ...own, [OWN]: 145 }), answered))).toBe(256);
@@ -366,27 +367,31 @@ describe.skipIf(!engineAvailable())("facts that count only together with another
     }, 60_000);
 
     it.each([CA, CO, NY])("%s: a disabled student who says that they can work isn't taken for unfit", async (slug) => {
-      const [UNFIT, ILL, CERTIFIED] = ["member_physically_or_mentally_unfit_for_employment", "member_receives_blindness_or_disability_benefits", "member_medically_certified_physically_or_mentally_unfit_for_employment"];
+      const [UNFIT, STUDENT, ILL, CERTIFIED] = ["member_physically_or_mentally_unfit_for_employment", "student_physically_or_mentally_unfit", "member_receives_blindness_or_disability_benefits", "member_medically_certified_physically_or_mentally_unfit_for_employment"];
       const brother: Facts = { member_age: 35, member_is_us_citizen: true };
       for (const illness of [{ [ILL]: true, snap_member_is_elderly_or_disabled: true }, { [CERTIFIED]: true }] as Facts[]) {
         const facts = { ...month(slug, 433), ...(slug === CA && { [ENERGY_AID]: false }) };
         // By hand: $433 less 20% and $209 is $137.40, and 30% of it is $42: $546 and $298 less that.
-        expect(said(await compute(january(slug, facts, brother, { ...student, ...illness })))).toBe(504);
+        // For one of several a disability doesn't say it, and a doctor's paper does.
+        expect(said(await compute(january(slug, facts, brother, { ...student, ...illness })))).toBe(illness[CERTIFIED] ? 504 : "member_cannot_get_snap");
         expect(said(await compute(january(slug, facts, { ...student, ...illness })))).toBe(256);
-        const able = { ...student, ...illness, [UNFIT]: false };
-        expect(said(await compute(january(slug, facts, brother, able))), JSON.stringify(illness)).toBe("member_cannot_get_snap");
-        expect(await compute(january(slug, facts, { ...able, member_weekly_work_hours: 10 })), JSON.stringify(illness)).toMatchObject({ kind: "snap_not_determined", error: expect.stringContaining("students who are disabled and can work") });
+        // The general rule and the students' rule have a name each for being unfit. A no to either says that the person can work.
+        for (const no of [{ [UNFIT]: false }, { [STUDENT]: false }, { [UNFIT]: false, [STUDENT]: false }] as Facts[]) {
+          const able = { ...student, ...illness, ...no };
+          expect(said(await compute(january(slug, facts, brother, able))), JSON.stringify([illness, no])).toBe("member_cannot_get_snap");
+          expect(await compute(january(slug, facts, { ...able, member_weekly_work_hours: 10 })), JSON.stringify([illness, no])).toMatchObject({ kind: "snap_not_determined", error: expect.stringContaining("students who are disabled and can work") });
+        }
       }
     }, 60_000);
 
     it.each([CA, CO, NY])("%s: a student's hours in a job are asked for beside those in the business", async (slug) => {
       const [JOB, BUSINESS] = ["student_paid_employment_hours_per_week", "student_self_employment_hours_per_week"];
-      const JOB_HOURS = "How many hours a week does this person work in a job, not counting the business of their own?";
+      const JOB_HOURS = "How many hours a week does this person work in a job, not counting the business of their own? If it varies, say how many hours it is in the whole month.";
       // By hand: $1,500 less 20% and $209 is $991. Rent of $1,000 over half of it is $504.50, and 30% of the rest is $146: $298 less that.
       const facts = { ...month(slug, 1500), household_shelter_costs_incurred: 1000 };
       for (const own of [{ [BUSINESS]: 20, [OWN]: 80, member_weekly_wages: 266 }, { [BUSINESS]: 20, [OWN]: 80 }, { [BUSINESS]: 5, [OWN]: 80, member_weekly_wages: 266 }, { [BUSINESS]: 5, member_weekly_wages: 266 }, { [BUSINESS]: 5 }] as Facts[]) {
         const args = (more: Facts) => january(slug, facts, { ...student, ...own, ...more });
-        expect(await compute(args({})), JSON.stringify(own)).toMatchObject({ kind: "fact_missing", error: JOB_HOURS });
+        expect(await compute(args({})), JSON.stringify(own)).toMatchObject({ kind: "fact_missing", error: JOB_HOURS, hint: expect.stringContaining("with those in the business, as `member_abawd_monthly_work_hours`") });
         expect(said(await compute(args({ [JOB]: 20 }))), JSON.stringify(own)).toBe(152);
         for (const hours of [10, 0]) expect(said(await compute(args({ [JOB]: hours }))), JSON.stringify(own)).toBe(0);
       }

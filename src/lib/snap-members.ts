@@ -167,11 +167,13 @@ export function withSettledFacts(given: BuildOptions): BuildOptions {
   return withStudentFacts(members?.length ? { ...options, members: members.map((member, i) => ({ ...member, facts: { ...member.facts, ...added[i] } })) } : { ...options, facts: { ...facts, ...added[0] } });
 }
 
-const saysIll = (own: Facts) => (tooIll(own) || own[CERTIFIED_UNFIT] === true) && own[STUDENT_UNFIT] === undefined;
+const saysIll = (own: Facts) => tooIll(own) || own[CERTIFIED_UNFIT] === true;
+/** A word that the person can work, under the name of the general rule or of the students' rule. */
+const saysAble = (own: Facts) => own[UNFIT] === false || own[STUDENT_UNFIT] === false;
 /** A student who is unfit for work is exempt at any age (7 CFR 273.5(b)(2)). Who is said to be able to work isn't taken for unfit. */
-const unfitStudent = (own: Facts): Facts => (saysIll(own) && own[UNFIT] !== false ? { [STUDENT_UNFIT]: true } : {});
+const unfitStudent = (own: Facts): Facts => (saysIll(own) && !saysAble(own) && own[STUDENT_UNFIT] === undefined ? { [STUDENT_UNFIT]: true } : {});
 /** An illness, a disability or benefits for one, and a word that the person can work. */
-export const illAndAble = (own: Facts) => saysIll(own) && own[UNFIT] === false;
+export const illAndAble = (own: Facts) => saysIll(own) && saysAble(own) && own[STUDENT_UNFIT] !== true;
 
 /** The age of a student who lives alone, under the name the student rule reads
  *  when it applies (7 CFR 273.5(b)(1), MPP 63-406.12, 10 CCR 2506-1, 4.306.1). */
@@ -231,10 +233,27 @@ export function readStrictly(facts: Facts): Facts {
   return added;
 }
 
+/** A word that lets a student in: that this person can't work (7 CFR 273.5(b)(2)), or works 20 paid hours a week, or
+ *  20 hours in a business that brings 20 times the federal minimum wage ((b)(5)). A disability or benefits for one don't say it. */
+const saysExempt = (own: Facts, wage: number | null) =>
+  [UNFIT, CERTIFIED_UNFIT, STUDENT_UNFIT].some((name) => own[name] === true) ||
+  Number(own[WORK_HOURS[1]] ?? 0) >= 20 || (wage !== null && ownBusiness(own) && Number(own[OWN_PAY] ?? 0) >= 20 * wage);
+
+/** Whether every student in a household of several passes the member rules on the facts as the call sent them, or
+ *  has a word that lets them in. What the app reads into an illness doesn't count here. */
+async function studentsCount(sent: BuildOptions, size: number | null): Promise<boolean> {
+  const { program, facts } = sent;
+  const listed: MemberSpec[] = sent.members?.length ? sent.members : [{}];
+  const everyone = memberFacts({ facts, members: listed });
+  const wage = federalWage(program);
+  const open = listed.filter((_, i) => inCollege({ ...everyone[i], ...readStrictly(everyone[i]) }) && !saysExempt(everyone[i], wage));
+  return open.length === 0 || (await everybodyPasses({ ...sent, members: open }, size, true, true)) === true;
+}
+
 /** Whether every listed member passes the member rules, on the facts as sent
- *  or with what they leave open filled in (readStrictly). Null when the rules
- *  gave no answer for one of them. */
-export async function everybodyPasses(options: BuildOptions, size: number | null, strictly = true): Promise<boolean | null> {
+ *  or with what they leave open filled in (readStrictly). `said` leaves out what
+ *  the app reads into an illness. Null when the rules gave no answer for one of them. */
+export async function everybodyPasses(options: BuildOptions, size: number | null, strictly = true, said = false): Promise<boolean | null> {
   const { program } = options;
   // As sent: whether the person passes, not whether California's higher limit is open.
   const rules = memberRules(program).filter(({ name }) => strictly || name !== HIGHER_LIMIT);
@@ -247,7 +266,7 @@ export async function everybodyPasses(options: BuildOptions, size: number | null
   const strict = (own: Facts): Facts => {
     const read = readStrictly(own), all = { ...own, ...read };
     // An illness counts here too.
-    return { ...read, ...(inCollege(all) && unfitStudent(own)), ...(wage !== null && ownBusiness(all) && { [FEDERAL_WAGE]: wage }) };
+    return { ...read, ...(!said && inCollege(all) && unfitStudent(own)), ...(wage !== null && ownBusiness(all) && { [FEDERAL_WAGE]: wage }) };
   };
   const members = listed.map((member, i) => ({
     ...member,
@@ -397,8 +416,9 @@ export const leftOpen = (program: CatalogProgram): MemberRefusal => ({
   other_results_stand: true,
 });
 
-/** Why a SNAP result may not be given for this household, or null. */
-export async function memberRefusal(options: BuildOptions): Promise<MemberRefusal | null> {
+/** Why a SNAP result may not be given for this household, or null. `sent` are the facts as the call has them, before
+ *  the app settled any (withSettledFacts). */
+export async function memberRefusal(options: BuildOptions, sent = options): Promise<MemberRefusal | null> {
   const { program, facts, members, outputsOverride } = options;
   if (program.program_id !== "snap") return null;
   const size = householdSize(options);
@@ -449,7 +469,7 @@ export async function memberRefusal(options: BuildOptions): Promise<MemberRefusa
       hint: `Nothing was calculated: the household has ${size} people, but members[] lists ${members.length}. Call again with one entry for every person, also one who can't get SNAP, each with what the user said about that person. Ask the user only if you can't tell who the others are.`,
     };
   }
-  if (!stopped && (await everybodyPasses(options, size)) === true) return onSnap && (await zeroMayBeLifted(options, size)) ? open : null;
+  if (!stopped && (await Promise.all([everybodyPasses(options, size), studentsCount(sent, size)])).every((one) => one === true)) return onSnap && (await zeroMayBeLifted(options, size)) ? open : null;
   if (size === null) {
     const ask = "How many people live in your household?";
     return {

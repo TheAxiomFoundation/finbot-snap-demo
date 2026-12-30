@@ -18,6 +18,7 @@ const QUESTION =
 const YES = "With that help California counts its full utility allowance, even if heat is in your rent. I can't calculate that yet, so I can't give you an amount. Your county can.";
 const EXCESS =
   "This calculation counts no heating allowance for a household that pays only for excess heating or cooling. In public housing the allowance counts, so no amount is given here. Your local SNAP office can tell you the amount.";
+const FIGURE_ASKS = `I leave out the figures that rest on one more answer, such as the shelter deduction. The amount of CalFresh is the same either way. ${QUESTION}`;
 const FIGURE_YES = "With that help California counts its full utility allowance, even if heat is in your rent. I can't calculate that yet, so I leave out the figures that rest on it, such as the shelter deduction. The amount of CalFresh is the same either way.";
 const FIGURE_EXCESS =
   "This calculation counts no heating allowance for a household that pays only for excess heating or cooling. In public housing the allowance counts, so the figures that rest on it, such as the shelter deduction, are left out here. The amount of SNAP is the same either way.";
@@ -98,7 +99,7 @@ describe.skipIf(!engineAvailable())("results that turn on a heating allowance, o
   it("leaves out a figure that differs behind a benefit that doesn't, and only that one", async () => {
     const figure = "snap_excess_shelter_deduction";
     const households: Array<[string, Facts, Facts, string, ChatTurn[]?]> = [
-      [CA, { household_shelter_costs_incurred: 300 }, old, QUESTION], [CA, { household_shelter_costs_incurred: 300 }, old, `Axiom can't give that figure without this: ${QUESTION} If you don't know, your State's SNAP office can work it out.`, ASKED],
+      [CA, { household_shelter_costs_incurred: 300 }, old, FIGURE_ASKS], [CA, { household_shelter_costs_incurred: 300 }, old, `${FIGURE_ASKS} If you don't know, your State's SNAP office can work it out.`, ASKED],
       [CA, { household_shelter_costs_incurred: 300, [ENERGY_AID]: true }, old, FIGURE_YES], [NY, { household_shelter_costs_incurred: 300, [EXCESS_NY]: true }, adult, FIGURE_EXCESS],
     ];
     for (const [program, facts, person, sentence, chat = SAID] of households) {
