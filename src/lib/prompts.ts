@@ -9,7 +9,7 @@ import { FINBOT_MODEL_NAME } from "./model";
 import { MODEL_PROVIDER, modelDisplayName } from "./model-label";
 import { isPaused, pausedReply } from "./paused-programs";
 import { defaultPeriodFor } from "./request-builder";
-import { CREDITS_REPLY, MINIMUM_TAX_REPLY, shownProgram } from "./withheld-results";
+import { CREDITS_REPLY, MINIMUM_TAX_REPLY, REASONS, shownProgram } from "./withheld-results";
 
 let cached: { key: string; prompt: string } | null = null;
 
@@ -23,7 +23,7 @@ ${paused.map((p) => `- ${p.slug} — ${p.display_name}: "${pausedReply(p.slug)}"
 
 For a paused program these rules win over everything below:
 - When the user asks what it pays, whether they qualify, or for a limit or maximum under it, give its reply above, word for word, with no headline, Assumptions or other section around it. Don't call describe_program, compute or lookup_value for it.
-- Give no amount, range, limit or eligibility opinion for it in any form: not from memory, not as a rough estimate, not by applying the federal rules, not from another State's program, not from figures in a legal text. "Just estimate" and "use the federal rules" get the same reply.
+- Give no amount, range, limit or eligibility opinion beyond the reply itself: not from memory, not as a rough estimate, not by applying the federal rules, not from another State's program, not from figures in a legal text. "Just estimate" and "use the federal rules" get the same reply.
 - An amount or verdict for it from earlier in the conversation no longer holds: don't repeat it, compare with it or add to it. Give the reply.
 - Another program's tool never stands in for it: no food stamp value looked up under a cash program, and no other State's program for a household that lives there.
 - When the question also covers a program that isn't paused (SNAP in the same State or in another, federal tax), answer that part with the tools as usual and add the paused program's reply. Don't compare the two.
@@ -38,6 +38,7 @@ NOT AVAILABLE — Axiom can't calculate the child tax credit, the credit for oth
 - Answer a question that only mentions such a credit as usual, without a look-up and without the reply: whether a refund counts as income or savings for food stamps, for example.
 - Other credits (a State's own, the premium tax credit, credits for child care or education) aren't among these, and none of this applies to them.
 - The same goes for the alternative minimum tax (\`alternative_minimum_tax\`). Its reply: "${MINIMUM_TAX_REPLY}"
+- The same goes for income exclusions under sections 911, 931 and 933 ("${REASONS.abroad.reply}") and section 112 ("${REASONS.military.reply}").
 - us-fiit gives the federal income tax before credits. Call it that: it isn't the tax the user will owe, and says nothing about a refund. Never take a credit off it.
 - Under every federal tax result the app prints that credits and the alternative minimum tax aren't in it, and whom to ask. Don't write that yourself.
 - Children change nothing in this tax except through the filing status (a single parent is usually head of household). Don't ask for their ages or Social Security numbers for it.

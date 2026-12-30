@@ -22,7 +22,7 @@ import { CANNOT_TELL, MEMBER_CANNOT_GET_SNAP } from "./snap-members";
 import { CITY_QUESTION, SNAP_QUESTION, STATE_QUESTION, type ChatTurn } from "./snap-household";
 import { UNDETERMINED } from "./snap-undetermined";
 import { createTools } from "./tools";
-import { REASONS } from "./withheld-results";
+import { EMPLOYEE_LINE, REASONS } from "./withheld-results";
 
 vi.mock("./engine", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./engine")>()),
@@ -75,7 +75,7 @@ describe("an answer in which a paused State's SNAP was refused", () => {
   it("keeps another program's lines, and another State's SNAP result", async () => {
     const tax = result("us-oasdi-wage-tax", TAX.result as object);
     const words = "**Estimated tax: $280/month** ($3,360 a year).\n\nYour SNAP doesn't count as income.";
-    expect(await shown([...tax, ...refused, text(words), ...END], ["My tax, and SNAP in Georgia?"])).toBe(`${GEORGIA}\n\n${words}`);
+    expect(await shown([...tax, ...refused, text(words), ...END], ["My tax, and SNAP in Georgia?"])).toBe(`${GEORGIA}\n\n${words}\n\n${EMPLOYEE_LINE}`);
     const both = [...refused, ...result("us-ny-snap", { taken_as_given: { result: "$571", facts: "A" } }), text("**SNAP in New York: $571/month.**"), ...END];
     expect(await shown(both, [NY])).toBe(`${GEORGIA}\n\n**SNAP in New York: $571/month.**\n\nThis takes as given: A. If one of these is wrong, tell me.`);
   });
@@ -604,7 +604,7 @@ describe("the routes", () => {
     expect(await answer([madeUp, say("You don't qualify: $0.")], question, QUESTION, "None, no.")).toBe(UNDETERMINED["us-co-snap"]);
     vi.mocked(runCompiled).mockImplementation(mockRun());
     // Beside another program's result, before the answer about that.
-    const both = [...callTool("lookup_value", { program: "us-oasdi-wage-tax", output: "oasdi_wage_tax" }), ...madeUp];
+    const both = [...callTool("lookup_value", { program: "us-oasdi-wage-tax", output: "oasdi_wage_tax", facts: { wages: 9000 } }), ...madeUp];
     expect(await answer([both, say("**Tax: $559.**")], "SNAP in Colorado, and my tax?")).toBe(`${QUESTION}\n\n**Tax: $559.**`);
   });
 
@@ -732,7 +732,7 @@ describe("the routes", () => {
 
   it("answer about another program, and give the reply beside it", async () => {
     const text = "Your federal tax is a separate matter.";
-    const steps = [[...callTool("compute", { program: "us-oasdi-wage-tax" }), ...callTool("lookup_value", { program: "us-ga-snap", output: "snap_benefit" })], say(text)];
+    const steps = [[...callTool("compute", { program: "us-oasdi-wage-tax", facts: { wages: 50000 } }), ...callTool("lookup_value", { program: "us-ga-snap", output: "snap_benefit" })], say(text)];
     expect(await answer(steps, "My tax, and SNAP in Georgia?")).toBe(`${GEORGIA}\n\n${text}`);
   });
 

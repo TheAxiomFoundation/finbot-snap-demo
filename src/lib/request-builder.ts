@@ -665,6 +665,37 @@ const RETURN_SCOPED_MEMBER_FACTS: Record<string, { slots: string[]; filerRoles: 
   "us-fiit": { slots: ["filing_status"], filerRoles: ["is_taxpayer", "is_spouse_of_taxpayer"] },
 };
 
+/** Who in the list is the return's taxpayer, and who the spouse. The return's age
+ *  is the taxpayer's unless the taxpayer gives one. A mark among the shared facts
+ *  reaches everyone who states none, so it settles this only where the return
+ *  has a place for each adult that it reaches. */
+export function seniorFilers({ members = [], facts = {} }: BuildOptions) {
+  const joint = facts.filing_status === undefined || Number(facts.filing_status) === 1;
+  const people = members.map(({ facts: own = {} }, index) => ({
+    index, age: own.age, marked: own.is_taxpayer === true, spouse: own.is_spouse_of_taxpayer === true,
+    taxpayer: own.is_taxpayer ?? facts.is_taxpayer, child: own.individual_is_child_of_taxpayer_or_descendant_of_such_child === true,
+  }));
+  const marked = people.filter((p) => p.marked && !p.spouse);
+  const both = people.filter((p) => p.marked && p.spouse);
+  const shared = people.filter((p) => p.taxpayer === true && !p.marked && !p.spouse && !p.child && !(Number(p.age) < 18));
+  const places = joint && !people.some((p) => p.spouse) ? 2 : 1;
+  /** The person with the return's age, or else the one who states none. */
+  const byAge = (list: typeof people) =>
+    facts.age === undefined ? undefined : list.find((p) => Number(p.age) === Number(facts.age)) ?? list.find((p) => p.age === undefined);
+  const taxpayer = (joint ? byAge(marked) : undefined) ?? marked[0] ??
+    (facts.age === undefined && shared.length <= places ? shared[0] : byAge(shared)) ??
+    (!joint || both.length > 1 || both.some((p) => Number(p.age) === Number(facts.age)) ? byAge(both) ?? both[0] : undefined) ??
+    people.find((p) => !p.spouse && !p.child && p.taxpayer !== false && p.age === undefined);
+  const others = shared.filter((p) => p !== taxpayer);
+  const spouse = people.find((p) => p.spouse && p !== taxpayer) ??
+    (joint ? marked.find((p) => p !== taxpayer) ?? (shared.length === 2 && !marked.length && taxpayer?.age !== undefined ? others[0] : undefined) : undefined);
+  return {
+    taxpayer: members.length ? taxpayer?.index ?? -1 : 0, age: taxpayer?.age ?? facts.age, spouse: spouse?.index,
+    /** Undefined where the list has no spouse, null where it leaves the age open. */
+    spouseAge: spouse ? spouse.age ?? null : others.length ? null : undefined,
+  };
+}
+
 export function buildRequest(given: BuildOptions): BuiltRequest {
   const { program } = given;
   // The app's own facts are checked like the others, and go no further.
@@ -962,6 +993,11 @@ export function buildRequest(given: BuildOptions): BuiltRequest {
   for (const ref of options.extraOutputs ?? []) addOutput(resolveOutput(program, ref));
 
   const requested = [...queried];
+  const senior = program.slug === "us-fiit" && requested.some((o) => o.name.startsWith("senior_deduction")) ? seniorFilers(options) : null;
+  if (senior?.taxpayer === -1 && senior.age !== undefined) {
+    options.members!.push({ facts: { age: senior.age, is_taxpayer: true } });
+    memberCount++;
+  }
 
   // Member checks: the judgments that gate whether a member counts inside
   // relation aggregators (e.g. ctc_qualifying_child, snap_member_eligible).
@@ -1153,6 +1189,17 @@ export function buildRequest(given: BuildOptions): BuiltRequest {
       const memberId = instanceId(memberEntity, i + 1);
       const spec = options.members?.[i];
       const base = explicitMembers || i === 0 ? topLevelMemberFacts() : {};
+      if (senior && facts.age !== undefined) {
+        delete base.age;
+        if (i === senior.taxpayer && senior.age !== undefined) {
+          base.age = senior.age;
+          base.is_taxpayer ??= true;
+        }
+      }
+      if (senior && i !== senior.taxpayer && i !== senior.spouse) {
+        delete base.is_taxpayer;
+        delete base.is_spouse_of_taxpayer;
+      }
       if (returnScoped) {
         const own = { ...base, ...(spec?.facts ?? {}) };
         if (!returnScoped.filerRoles.some((role) => own[role] === true)) {

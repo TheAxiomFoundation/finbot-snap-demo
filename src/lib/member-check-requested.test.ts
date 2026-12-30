@@ -152,7 +152,7 @@ describe("results for a member gate that is also a requested output, canned resp
     // household in which somebody can't get SNAP.
     cannedEngine(fiit, "person:2", [SENIOR_GATE]);
     const result = (await tools.lookup_value.execute!(
-      { program: fiit.slug, output: SENIOR_GATE, period: "2026", members: [{ facts: { is_taxpayer: true, age: 70 } }, { facts: { age: 40 } }] },
+      { program: fiit.slug, output: SENIOR_GATE, period: "2026", facts: { filing_status: 0 }, members: [{ facts: { is_taxpayer: true, age: 70 } }, { facts: { age: 40 } }] },
       { toolCallId: "member-check-requested-test", messages: [] }
     )) as Record<string, any>;
     expect(result.value).toBe("holds");

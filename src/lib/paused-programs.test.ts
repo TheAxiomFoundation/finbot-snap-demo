@@ -43,7 +43,7 @@ vi.mock("./engine", async (importOriginal) => ({
 const programs = catalog.getCatalog().programs;
 const paused = Object.keys(PAUSED_PROGRAMS);
 const snap = paused.filter(isSnapSlug);
-const cash = paused.filter((slug) => !isSnapSlug(slug));
+const cash = paused.filter(pausedPrograms.isCashSlug);
 const available = programs.filter((p) => !isPaused(p.slug));
 const onProvenance = vi.fn();
 const tools = createTools(onProvenance);
@@ -88,8 +88,8 @@ describe("the list of paused programs", () => {
     }
   });
 
-  it("gives each a plain reply with no figure and nothing internal", () => {
-    for (const slug of paused) {
+  it("gives SNAP and cash assistance a plain reply with no figure", () => {
+    for (const slug of [...snap, ...cash]) {
       const { state, gap } = PAUSED_PROGRAMS[slug];
       const office = slug === "us-ca-tanf" ? "Your county's CalWORKs office" : "Your State's cash assistance office";
       const reason = isSnapSlug(slug)
@@ -103,13 +103,30 @@ describe("the list of paused programs", () => {
     }
   });
 
+  it("gives the Illinois deferral limit and refers the homeowner to the collector", async () => {
+    const program = "us-il-scretd";
+    const reason = "Axiom can't calculate yet how much property tax you can defer in Illinois: that also depends on the money in a State fund. The law allows up to $7,500 a year. Your county collector can tell you how much you can defer.";
+    expect(paused.filter((slug) => !snap.includes(slug) && !cash.includes(slug))).toEqual([program]);
+    expect(pausedStatesIn("Illinois SNAP")).toEqual([]);
+    expect(detectProgramSlugs(catalog.getProgram(program)!.display_name)).toEqual([]);
+    expect(pausedNotice(program)).toContain(reason);
+    const facts = { household_income: 45000, taxpayer_will_be_65_or_older_by_june_1_of_tax_deferral_year: true,
+      taxpayer_equity_interest_in_property: 200000, real_estate_taxes_or_special_assessment_installments_payable_during_year: 4000 };
+    for (const result of [await call(tools.compute, { program, facts }), await call(tools.lookup_value, { program, facts, output: "qualified_taxpayer" })]) {
+      expect(result.error).toContain(reason);
+      expect(result).not.toHaveProperty("outputs");
+      expect(result).not.toHaveProperty("value");
+    }
+  });
+
   it("brings a State back when its line is deleted", async () => {
     for (const slug of paused) {
       const line = PAUSED_PROGRAMS[slug];
       delete PAUSED_PROGRAMS[slug];
       try {
         expect(await call(tools.describe_program, { program: slug })).toEqual(describeProgramPayload(catalog.getProgram(slug)!));
-        expect(detectProgramSlugs(`How much ${isSnapSlug(slug) ? "SNAP" : "cash assistance"} would I get in ${line.state}?`)).toEqual([slug]);
+        const question = line.reason ? catalog.getProgram(slug)!.display_name : `How much ${isSnapSlug(slug) ? "SNAP" : "cash assistance"} would I get in ${line.state}?`;
+        expect(detectProgramSlugs(question)).toEqual([slug]);
       } finally {
         PAUSED_PROGRAMS[slug] = line;
       }
@@ -132,8 +149,7 @@ describe("the tools", () => {
       ];
       for (const result of results) {
         expect(result).toEqual({ error: pausedReply(slug), kind: "program_paused", program: slug, hint: expect.any(String) });
-        // Nothing the model could pass on as an amount, a limit or a year.
-        expect(JSON.stringify(result)).not.toMatch(/[$\d]/);
+        expect(JSON.stringify(result).replace(PAUSED_PROGRAMS[slug].reason ?? "", "")).not.toMatch(/[$\d]/);
       }
     }
     expect(runCompiled).not.toHaveBeenCalled();
@@ -338,7 +354,7 @@ describe("the pages", () => {
     const states = programs.filter((p) => p.program_id === "snap").length - snap.length;
     expect(props.coverage.total).toBe(programs.length - paused.length);
     expect(props.coverage.groups.find((g) => g.key === "snap")).toMatchObject({ count: states, phrase: `SNAP in ${states} states` });
-    expect(coverage.coverageSentence(props.coverage)).toBe("SNAP in 3 states, federal income tax, 2 state income taxes, and 3 other programs");
+    expect(coverage.coverageSentence(props.coverage)).toBe("SNAP in 3 states, federal income tax, 2 state income taxes, and 2 other programs");
     expect(Object.keys(props.programCoverage).sort()).toEqual(available.map((p) => p.slug).sort());
   });
 

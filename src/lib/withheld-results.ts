@@ -1,8 +1,5 @@
 /**
- * Results inside a program that the chatbot doesn't give: the child tax credit
- * and the earned income credit, what they are made of, and every result that
- * holds one of them; and every result that takes the regular tax from an input
- * that nobody fills, the alternative minimum tax first.
+ * Federal credits, minimum tax and income exclusions the chatbot doesn't give.
  *
  * withheld-results.json has their names, read from the compiled rules by
  * scripts/withheld-results.ts. The calculation stays as it is. The tools take
@@ -15,10 +12,11 @@
  * request-builder.ts, and name its headline in catalog-overlay.ts.
  */
 import type { CatalogProgram } from "./catalog";
-import type { ShapedResult } from "./request-builder";
+import type { Facts, ShapedResult } from "./request-builder";
+import { OASDI_LIMIT_2026 } from "./catalog-overlay";
 import lists from "./withheld-results.json";
 
-interface Entry { headline: string; reasons: Record<string, { sections: string[]; carried_by: string[]; outputs: string[] }>; inputs: string[]; headline_inputs: string[] }
+interface Entry { headline: string; reasons: Record<string, { sections: string[]; sections_only?: boolean; carried_by: string[]; outputs: string[] }>; inputs: string[]; headline_inputs: string[] }
 export const WITHHELD_RESULTS: Record<string, Entry> = lists;
 
 /** The reply wherever one of the credits is asked for. */
@@ -30,6 +28,8 @@ const EARNED_INCOME_CREDIT_PAGE = "https://www.irs.gov/credits-deductions/indivi
 export const CREDITS_ANSWER = `${CREDITS_REPLY} See its pages on the [child tax credit](${CHILD_CREDIT_PAGE}) and the [earned income credit](${EARNED_INCOME_CREDIT_PAGE}).`;
 
 export const MINIMUM_TAX_REPLY = "Axiom can't calculate the alternative minimum tax yet. The IRS can tell you whether you owe it.";
+const ABROAD = "Axiom can't calculate yet how much income from abroad or from a US territory is left out of your federal tax. The IRS can tell you what applies to you.";
+const MILITARY = "Axiom can't calculate yet how much pay from a combat zone is free of federal tax. The IRS can tell you what applies to you.";
 
 /** The names of the credits, in a line of an answer. Other words for them ("tax
  *  credit for my kids") can mean another credit. */
@@ -40,6 +40,8 @@ const CREDITS = /\b((additional )?child tax credits?|a?ctc|earned[- ]income (tax
 export const REASONS: Record<string, { reply: string; answer: string; words: RegExp }> = {
   credits: { reply: CREDITS_REPLY, answer: CREDITS_ANSWER, words: CREDITS },
   minimum_tax: { reply: MINIMUM_TAX_REPLY, answer: MINIMUM_TAX_REPLY, words: /\balternative minimum tax\b/i },
+  abroad: { reply: ABROAD, answer: ABROAD, words: /\b(abroad|foreign (earned )?income|US territory|Puerto Rico|American Samoa|Guam|Northern Mariana Islands)\b/i },
+  military: { reply: MILITARY, answer: MILITARY, words: /\b(combat[- ](zone|pay)|military pay)\b/i },
 };
 
 /** The replies that stand with the program in the list and on its page. */
@@ -153,7 +155,7 @@ const TAX_FIGURES = ["regular_tax_before_credits", "income_tax_main_rates"];
 /** Gains and dividends that can have rates of their own. */
 const GAINS = ["long_term_capital_gains", "qualified_dividend_income", "capital_gains_28_percent_rate_gain", "unrecaptured_section_1250_gain"];
 /** Every figure that is a tax. The tax at the ordinary rates doesn't hold the one on gains, nor the other way round. */
-const GAINS_TAXES = ["capital_gains_tax", "main_capital_gains_tax", "unrecaptured_section_1250_gain_tax", "capital_gains_28_percent_rate_gain_tax"];
+export const GAINS_TAXES = ["capital_gains_tax", "main_capital_gains_tax", "unrecaptured_section_1250_gain_tax", "capital_gains_28_percent_rate_gain_tax"];
 const TAXES = [...TAX_FIGURES, ...GAINS_TAXES];
 /** The filing statuses by the number that the rules read. Any other number has
  *  the rates for a single person there, and so does a status that nobody stated. */
@@ -170,6 +172,45 @@ function federal(outcome: Outcome): { outputs: Array<{ name?: string; value?: un
 }
 
 const dollars = (value: number) => `${value < 0 ? "-" : ""}$${Math.abs(Math.round(value)).toLocaleString("en-US")}`;
+
+export const EMPLOYEE_LINE = "This is what comes out of an employee's pay. If you work for yourself, you pay the employer's part too.";
+/** For a year other than 2026, where the app doesn't ask about employers. */
+export const WAGE_LIMIT_LINE = "This doesn't apply the yearly limit on wages for Social Security tax, so for an employee it may be too high. If you work for yourself, you pay the employer's part too.";
+/** SSA's limits before 2026: 2024 from ssa.gov/OACT/COLA/cbb.html, 2025 from 90 FR 49047. */
+const EARLIER_LIMITS: Record<string, number> = { "2024": 168_600, "2025": 176_100 };
+
+/** The limits before 2024 aren't stored, so the line on the limit always comes
+ *  there. After 2026 the limit is at least 2026's (42 USC 430(b)). */
+function wageLine({ wages }: Facts, period: string) {
+  const year = period.slice(0, 4);
+  return year < "2024" || Number(wages) > (EARLIER_LIMITS[year] ?? OASDI_LIMIT_2026) ? WAGE_LIMIT_LINE : EMPLOYEE_LINE;
+}
+
+/** What each calculation counts, once per answer. */
+export function taxLines(outcomes: readonly Outcome[]): string[] {
+  const lines = new Set<string>(), given = outcomes.filter(gave);
+  for (const { result } of given) {
+    const one = (result ?? {}) as Partial<ShapedResult> & { name?: string; value?: unknown };
+    const has = (name: string) => (one.outputs ?? [one]).some((o) => o.name === name && typeof o.value === "number");
+    const f: Facts = one.applied?.facts_applied ?? {};
+    if (has("oasdi_wage_tax")) lines.add(wageLine(f, one.applied?.period ?? "2026"));
+    if (has("ny_pit_pilot_main_income_tax") && f.ny_pit_pilot_state_taxable_income !== undefined) {
+      const status = f.ny_pit_pilot_filing_status_joint_or_surviving_spouse ? "jointly or as a surviving spouse" : f.ny_pit_pilot_filing_status_head_of_household ? FILING[3] : "as single or married filing separately";
+      const tax = Number((one.outputs ?? [one]).find((o) => o.name === "ny_pit_pilot_main_income_tax")!.value);
+      lines.add(`${given.length > 1 ? `${dollars(tax)} is` : "This is"} for a New York taxable income of ${dollars(Number(f.ny_pit_pilot_state_taxable_income))}, filing ${status}.`);
+    }
+    if (!has("capital_gains_tax")) continue;
+    if (Number(f.short_term_capital_gains) > 0 && Number(f.long_term_capital_gains ?? 0) >= 0 && !GAINS.some((key) => Number(f[key]) > 0))
+      lines.add("There's no separate tax on a gain from something you'd owned for a year or less. It's taxed like wages, as part of your taxable income.");
+    const missing = [f.short_term_capital_gains === undefined && "no losses", f.qualified_dividend_income === undefined && "no dividends"].filter(Boolean).join(" and ");
+    const other = [f.capital_gains_28_percent_rate_gain === undefined && "from collectibles", f.unrecaptured_section_1250_gain === undefined && "from depreciation on a building"].filter(Boolean).join(" or ");
+    const assumptions = [missing, other && `nothing ${other}`].filter(Boolean).join(", and ");
+    if (Number(f.long_term_capital_gains) > 0) lines.add(`It counts the ${dollars(Number(f.long_term_capital_gains))} as a gain on things you'd owned for more than a year${assumptions ? ", with " + assumptions : ""}.`);
+    else if (Number(f.qualified_dividend_income) > 0 && GAINS.every((key) => key === "qualified_dividend_income" || f[key] === undefined))
+      lines.add("It counts no gains on things you'd owned for more than a year.");
+  }
+  return [...lines];
+}
 
 /** The sentence that says what each federal tax of an answer is for, with the
  *  taxable income and the filing status as the calculation read them, or null.

@@ -45,6 +45,16 @@ it("names inputs that the rules have and that stand at 0", () => {
   }
 });
 
+it("keeps the rules' $0 senior deduction outside 2025 through 2028 even when the filer's age is missing", () => {
+  const program = getProgram("us-fiit")!, facts = { filing_status: 0, adjusted_gross_income: 100000 };
+  for (const period of ["2024", "2025", "2028", "2029"]) {
+    const result = { period, outputs: [{ name: "senior_deduction", value: 0 }], applied: { notes: [], disclosures: [] }, provenance: {} } as unknown as ShapedResult;
+    const shown = withholdMissing({ program, period, facts }, result);
+    if (period === "2024" || period === "2029") expect(shown).toBe(result);
+    else expect(shown.not_calculated?.question).toContain(`How old will you be at the end of ${period}?`);
+  }
+});
+
 it("leaves SNAP's first month as it is where nothing from the engine shows that the household is eligible", () => {
   const program = getProgram("us-ca-snap")!;
   const result = { outputs: [{ name: "snap_benefit", value: 0 }], applied: { notes: [], disclosures: [] }, provenance: {} } as unknown as ShapedResult;

@@ -411,6 +411,13 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
   /** What is asked for before anything is calculated, or null. */
   const askedFirst = async (options: BuildOptions, { tableValue = false, other = false } = {}) => {
     const { program } = options;
+    if (program.slug === "us-us-tariff-duty") {
+      const codes = program.inputs.CustomsEntry.find((slot) => slot.name === "hts_number")?.enum;
+      if (!Object.hasOwn(codes ?? {}, String(options.facts?.hts_number))) return {
+        kind: "tariff_unavailable", program: program.slug,
+        error: "Axiom can't calculate the tariff on these goods yet. US Customs and Border Protection can tell you the rate.",
+      };
+    }
     const waits = waiting.get(program.slug);
     if (waits && !tableValue) return waits;
     const renamed = tableValue || other ? null : await otherName(options);
