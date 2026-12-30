@@ -285,7 +285,7 @@ describe.skipIf(!hasEngine)("tax questions and amounts", () => {
 
   it("still asks about an unidentified spouse for either eligibility result at full phaseout", async () => {
     const facts = { filing_status: 1, adjusted_gross_income: 250000 };
-    const members = [{ facts: { age: 70, is_taxpayer: true } }, { facts: { age: 68 } }];
+    const members: MemberSpec[] = [{ facts: { age: 70, is_taxpayer: true } }, { facts: { age: 68 } }];
     expect(values(await compute(facts, members, [senior]))).toEqual([[senior, 0]]);
     for (const output of ["senior_deduction_eligible", "senior_deduction_qualified_individual"]) {
       expect((await compute(facts, members, [output])).error).toBe(askSpouse);
