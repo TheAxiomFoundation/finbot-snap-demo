@@ -8,7 +8,7 @@ import { describeProgramPayload } from "./describe";
 import { checkGrounding } from "./grounding";
 import { answerStream } from "./paused-answer";
 import { computeProgram, type Facts } from "./request-builder";
-import { withLines } from "./snap-cases";
+import { WHO_COUNTS, withLines } from "./snap-cases";
 import households from "./snap-cases.households.json";
 import { givenLines, type Given } from "./snap-given";
 import { CANNOT_TELL, MEMBER_CANNOT_GET_SNAP } from "./snap-members";
@@ -172,7 +172,7 @@ describe.skipIf(!engineAvailable())("what goes with a benefit in California and 
       ] as Array<[Facts, string]>) {
         const call = one(program, {}, { ...student, ...person });
         const result = await compute(call);
-        expect([program, benefitOf(result), ...added(result)], JSON.stringify(person)).toEqual([program, 0, given, []]);
+        expect([program, benefitOf(result), ...added(result)], JSON.stringify(person)).toEqual([program, 0, given, [WHO_COUNTS]]);
         expect(added(await lookup("snap_eligible", call))[0]).toBe(given);
         // It goes with no other figure.
         expect(added(await lookup("snap_net_income", call))[0] ?? "").not.toContain("exemption");
@@ -182,12 +182,37 @@ describe.skipIf(!engineAvailable())("what goes with a benefit in California and 
       const NO_NUMBER = { member_refused_or_failed_to_provide_or_apply_for_ssn: true };
       if (program === NY) for (const [person, said] of [[NO_NUMBER, true], [{ ...NO_NUMBER, [PLACED]: true }, false]] as Array<[Facts, boolean]>) {
         const result = await compute(one(program, {}, { ...student, ...person }));
-        expect([benefitOf(result), JSON.stringify(result).includes("exemption for students applies")], JSON.stringify(person)).toEqual([0, said]);
+        expect([benefitOf(result), ...["exemption for students applies", WHO_COUNTS].map((words) => JSON.stringify(result).includes(words))], JSON.stringify(person)).toEqual([0, said, said]);
       }
       // Nor with anybody whom the student rule lets pass, also where the income leaves $0.
       for (const person of [{ member_age: 52 }, { member_age: 17 }, { student_paid_employment_hours_per_week: 25 }, { enrolled_at_least_half_time: false }, { member_receives_blindness_or_disability_benefits: true, snap_member_is_elderly_or_disabled: false }] as Facts[]) {
         for (const facts of [{}, { [EARNED[program]]: 4000 }] as Facts[]) expect(JSON.stringify(await compute(one(program, facts, { ...student, ...person }))), JSON.stringify([program, person, facts])).not.toContain("exemption for students");
       }
+    }
+  }, 120_000);
+
+  it("says beside a student's $0 who counts in the household, a child first, and nowhere else", async () => {
+    const student = { member_age: 20, enrolled_in_college_or_university_degree_program: true, enrolled_at_least_half_time: true };
+    const OTHER = { member_age: 8, member_is_us_citizen: true };
+    expect(WHO_COUNTS).toMatch(/^A child of yours under 22 who lives with you counts in your household, .* the answer can change\.$/);
+    for (const program of [CA, NY, CO]) {
+      const said = async (person: Facts, facts: Facts = {}) => (await compute(one(program, facts, { ...student, ...person }))) as Result;
+      // Also for somebody who speaks of a child without counting it.
+      for (const person of [{}, { member_age: 22 }, { member_weekly_work_hours: 5 }, { single_parent_enrolled_full_time_in_higher_education: true }, { responsible_for_care_of_dependent_child_under_twelve: true }] as Facts[]) {
+        const result = await said(person);
+        expect([program, benefitOf(result), added(result)[1]], JSON.stringify(person)).toEqual([program, 0, [WHO_COUNTS]]);
+        // Once, as the last words of the answer.
+        const line = givenLines([result.taken_as_given!]);
+        expect(line.split(WHO_COUNTS)).toHaveLength(2);
+        expect(line.endsWith(WHO_COUNTS)).toBe(true);
+      }
+      const call = one(program, {}, student);
+      expect(added(await lookup("snap_eligible", call))[1]).toEqual([WHO_COUNTS]);
+      // It goes with no other figure, with nobody whom the student rule lets in, and with no household of several.
+      expect(JSON.stringify(await lookup("snap_net_income", call))).not.toContain(WHO_COUNTS);
+      for (const person of [{ member_age: 52 }, { student_paid_employment_hours_per_week: 25 }, { enrolled_at_least_half_time: false }] as Facts[]) expect(JSON.stringify(await said(person)), JSON.stringify([program, person])).not.toContain(WHO_COUNTS);
+      const two = { ...call, facts: { ...call.facts, household_size: 2 }, members: [...call.members!, { facts: OTHER }] };
+      expect(JSON.stringify(await compute(two))).not.toContain(WHO_COUNTS);
     }
   }, 120_000);
 
@@ -198,13 +223,14 @@ describe.skipIf(!engineAvailable())("what goes with a benefit in California and 
     expect([older, oldest].map((result) => result.taken_as_given!.facts)).toEqual([facts, facts]);
     const NONE = "no exemption for students applies, such as at least 20 hours of paid work a week, work-study or a disability";
     const wrong = "If one of these is wrong, tell me.";
-    expect(givenLines([younger.taken_as_given!, older.taken_as_given!])).toBe(`$0 takes as given: ${facts}, ${NONE}.\n\n$298 takes as given: ${facts}, ${NOT_ASKED[CA]}. ${wrong}`);
+    expect(givenLines([younger.taken_as_given!, older.taken_as_given!])).toBe(`$0 takes as given: ${facts}, ${NONE}. ${WHO_COUNTS}\n\n$298 takes as given: ${facts}, ${NOT_ASKED[CA]}. ${wrong}`);
     expect(givenLines([older.taken_as_given!, oldest.taken_as_given!])).toBe(`This takes as given: ${facts}, ${NOT_ASKED[CA]}. ${wrong}`);
     // Another figure of the same person stands with the benefit, and an exemption that somebody spoke about makes another line.
     const income = (await lookup("snap_net_income", student({ member_age: 49 }))).taken_as_given!;
-    expect(givenLines([younger.taken_as_given!, income])).toBe(`This takes as given: ${facts}, ${NONE}. ${wrong}`);
+    expect(givenLines([younger.taken_as_given!, income])).toBe(`This takes as given: ${facts}, ${NONE}. ${wrong}\n\n${WHO_COUNTS}`);
     const hours = (await compute(student({ member_age: 49, member_weekly_work_hours: 5 }))).taken_as_given!;
-    expect(givenLines([younger.taken_as_given!, hours]).split("\n\n")).toHaveLength(2);
+    expect(givenLines([younger.taken_as_given!, hours]).split("\n\n")).toHaveLength(3);
+    expect(givenLines([younger.taken_as_given!, hours]).endsWith(`\n\n${WHO_COUNTS}`)).toBe(true);
   }, 60_000);
 
   it("names medical costs as given only where they're counted, and has the sentence on them beside costs over $35 that aren't", async () => {
