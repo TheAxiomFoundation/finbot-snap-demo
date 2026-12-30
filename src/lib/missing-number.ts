@@ -73,25 +73,28 @@ function firstMonthGap(slug: string, facts: Facts, { outputs, provenance }: Shap
 export const restsOnTaxableIncome = (slug: string, name: string) =>
   Object.hasOwn(TAXABLE_INCOME, slug) && OUTPUTS[slug][TAXABLE_INCOME[slug].input].includes(name);
 
+const incomeQuestion = (year: string) => `What's your adjusted gross income for ${year}? That's your income before the standard or itemized deductions.`;
+
 /** Questions for the same people whose records went to the engine. A person
  *  without an SSN on the return contributes nothing at any age or income. */
 export function seniorQuestions(options: BuildOptions, year: string, amountsOnly: boolean, filers = seniorFilers(options)) {
   const { taxpayer, spouse, possibleSpouse } = filers;
-  const { facts = {}, members } = options;
+  const { facts = {} } = options;
   const status = amount(facts.filing_status), income = amount(facts.adjusted_gross_income);
   // 26 USC 151(d)(5)(C)(iii): from these incomes on it's $0 at any age.
   const settled = status === 2 || (amountsOnly && income !== null && income >= (status === null || status === 1 ? 250_000 : 175_000));
-  const unresolved = members?.length && (!taxpayer || spouse === null);
+  // A shared no also covers an unidentified filer, unless someone overrides it.
+  if (settled || (facts[SENIOR_SSN] === false && filers.people.every((p) => p[SENIOR_SSN] === false))) return {};
   const relevantAge = (p?: Facts | null) => p?.[SENIOR_SSN] === false ? 0 : amount(p?.age);
-  const age = !members?.length && facts[SENIOR_SSN] === false ? 0 : relevantAge(taxpayer);
+  const age = relevantAge(taxpayer);
   const partner = spouse === undefined ? possibleSpouse : spouse;
   const other = partner === undefined ? 0 : relevantAge(partner);
-  if (!unresolved && (settled || (age !== null && other !== null && Math.max(age, other) < 65))) return {};
+  if (age !== null && other !== null && Math.max(age, other) < 65) return {};
   const who = age === null ? (other === null ? "you and your spouse" : "you") : "your spouse";
   return {
     age: (age === null || other === null) && `How old will ${who} be at the end of ${year}?`,
-    status: !settled && status === null && "How do you file: single, jointly, separately, as head of household or as a surviving spouse?",
-    income: !settled && income === null && `What's your adjusted gross income for ${year}? That's your income before the standard or itemized deductions.`,
+    status: status === null && "How do you file: single, jointly, separately, as head of household or as a surviving spouse?",
+    income: income === null && incomeQuestion(year),
   };
 }
 
@@ -115,7 +118,10 @@ function taxGap(options: BuildOptions, { outputs, period }: ShapedResult, senior
     const open = seniorQuestions(options, year, amounts.length === seniors.length, senior);
     if (open.age) ask(seniors, ["age"], open.age);
     if (open.status) ask(seniors, ["filing_status"], open.status);
+    // A deduction of $0 settles neither of these two. They rest on the income alone.
+    const onIncome = amounts.filter((name) => /_(modified_adjusted_gross_income|amount_per_qualified_individual)$/.test(name));
     if (open.income && amounts.length) ask(amounts, ["adjusted_gross_income"], open.income);
+    else if (onIncome.length && amount(facts.adjusted_gross_income) === null) ask(onIncome, ["adjusted_gross_income"], incomeQuestion(year));
     if (questions.length > start) questions[start] = `The senior deduction counts only people whose Social Security numbers are on the return. It's up to $6,000 for you if you're 65 or older by the end of ${year}, and up to $6,000 for your spouse on a joint return if they are. Married people who file separately don't get it. It gets smaller above $75,000 of income, or $150,000 on a joint return. ${questions[start]}`;
   }
   const gains = names.filter((name) => GAINS_TAXES.includes(name));

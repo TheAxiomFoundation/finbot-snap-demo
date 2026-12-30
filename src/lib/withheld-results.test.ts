@@ -271,6 +271,28 @@ describe.skipIf(!hasEngine)("tax questions and amounts", () => {
     expect(open).toHaveProperty("hint", expect.stringContaining("An age in members counts for the return only on a person marked is_taxpayer or is_spouse_of_taxpayer."));
   });
 
+  it("asks for the income where the deduction is $0 without it and the result asked for isn't", async () => {
+    const magi = "senior_deduction_modified_adjusted_gross_income", each = "senior_deduction_amount_per_qualified_individual";
+    const noNumber = { ...single, qualified_individual_social_security_number_included_on_return: false };
+    for (const facts of [{ filing_status: 2 }, { filing_status: 0, age: 40 }, noNumber] as Facts[]) {
+      for (const name of [magi, each]) expect((await look(name, facts)).error, JSON.stringify([name, facts])).toBe(`${intro} ${income}`);
+      expect((await look(senior, facts)).value).toBe(0);
+      const together = await compute(facts, undefined, [senior, magi]);
+      expect(values(together)).toEqual([[senior, 0], [magi, null]]);
+      expect(together.not_calculated?.question).toBe(`${intro} ${income}`);
+    }
+  });
+
+  it("still asks about an unidentified spouse for either eligibility result at full phaseout", async () => {
+    const facts = { filing_status: 1, adjusted_gross_income: 250000 };
+    const members = [{ facts: { age: 70, is_taxpayer: true } }, { facts: { age: 68 } }];
+    expect(values(await compute(facts, members, [senior]))).toEqual([[senior, 0]]);
+    for (const output of ["senior_deduction_eligible", "senior_deduction_qualified_individual"]) {
+      expect((await compute(facts, members, [output])).error).toBe(askSpouse);
+      expect((await compute(facts, members, [senior, output])).error).toBe(askSpouse);
+    }
+  });
+
   const deduction = (facts: Facts, ...members: Facts[]) => call(tools.lookup_value, {
     program: slug, period: "2026", output: senior, facts, members: members.map((facts) => ({ facts })),
   });

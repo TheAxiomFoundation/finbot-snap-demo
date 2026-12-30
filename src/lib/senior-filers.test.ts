@@ -1,8 +1,9 @@
 import { expect, it } from "vitest";
 
+import { engineAvailable, numericOutput } from "../../scripts/snap-scenarios";
 import { getProgram } from "./catalog";
-import { seniorQuestions } from "./missing-number";
-import { buildRequest, seniorFilers, type Facts, type MemberSpec } from "./request-builder";
+import { seniorQuestions, withholdMissing } from "./missing-number";
+import { buildRequest, computeProgram, seniorFilers, type Facts, type MemberSpec } from "./request-builder";
 
 const program = getProgram("us-fiit")!;
 const period = "2026", name = "senior_deduction";
@@ -79,10 +80,10 @@ function byLaw(people: Facts[]) {
   const single = Number(people[first]?.age) >= 65 ? 4500 : 0;
   const together = [first, second].filter((i) => Number(people[i]?.age) >= 65).length * 6000;
   function amount(facts: Facts) {
+    if (facts.filing_status === 2) return 0;
     if (first < 0) return null;
     switch (facts.filing_status) {
       case 1: return second < 0 ? null : together;
-      case 2: return 0;
       case undefined:
         // Keep a certain zero for a younger filer or a younger couple.
         if (spouses.length > 1 || together) return null;
@@ -136,3 +137,48 @@ it("never gives a wrong or unsupported amount across personal and shared marks, 
   }
   expect(checked).toBe(2 * 4 * 6 * (9 + 9 ** 2 + 9 ** 3 + 9 ** 4));
 }, 2000);
+
+const ssn = "qualified_individual_social_security_number_included_on_return";
+const unmarked = { facts: { age: 68 } };
+const filer = { facts: { age: 70, is_taxpayer: true } };
+const openJoint = [unmarked, filer];
+const zeros: [Facts, MemberSpec[], string[]][] = [
+  [{ filing_status: 2, ...both }, [unmarked], []],
+  [{ filing_status: 0, adjusted_gross_income: 175000 }, [filer, filer], []],
+  [{ filing_status: 3, adjusted_gross_income: 175000 }, [unmarked], []],
+  [{ filing_status: 4, adjusted_gross_income: 175000 }, [unmarked], []],
+  [{ filing_status: 1, adjusted_gross_income: 250000 }, openJoint, [`person:2 ${taxpayer}`]],
+  [{ adjusted_gross_income: 250000, ...both }, [unmarked], []],
+  [{ [ssn]: false }, [unmarked], []],
+  [{ filing_status: 1, [ssn]: false }, openJoint, [`person:2 ${taxpayer}`]],
+];
+
+it("asks nothing for a certain zero even with an unidentified taxpayer or spouse", () => {
+  for (const [facts, members, roles] of zeros) {
+    const built = build(facts, members);
+    expect(marks(built), JSON.stringify(facts)).toEqual(roles);
+    expect(seniorQuestions({ program, facts, members }, period, true, built.senior)).toEqual({});
+  }
+});
+
+it("still asks for the missing age just below phaseout or when someone overrides a shared SSN denial", () => {
+  for (const [filing_status, limit] of [[0, 175000], [3, 175000], [4, 175000], [1, 250000], [undefined, 250000]] as const) {
+    const facts = { adjusted_gross_income: limit - 1, ...(filing_status !== undefined && { filing_status }) };
+    const open = seniorQuestions({ program, facts, members: [unmarked] }, period, true);
+    expect(open.age).toBe(`How old will ${filing_status === 1 ? "you and your spouse" : "you"} be at the end of 2026?`);
+  }
+  const members = [unmarked, { facts: { age: 70, [ssn]: true } }];
+  const facts = { ...joint, [ssn]: false };
+  expect(seniorQuestions({ program, facts, members }, period, true, build(facts, members).senior).age)
+    .toBe("How old will you and your spouse be at the end of 2026?");
+});
+
+it.skipIf(!engineAvailable())("passes through the engine's own $0 with the outgoing filer marks", async () => {
+  for (const [facts, members] of zeros) {
+    const options = { program, period, facts, members, outputsOverride: [name] };
+    const built = buildRequest(options);
+    const result = await computeProgram(options, built);
+    expect(numericOutput(result, name), JSON.stringify(facts)).toBe(0);
+    expect(withholdMissing(options, result, built.senior)).toBe(result);
+  }
+});
