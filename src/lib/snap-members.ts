@@ -111,9 +111,11 @@ export const tooIll = (facts: Facts) =>
 
 const [AGE, STUDENT_AGE] = ["member_age", "student_age"];
 export const STUDENT_UNFIT = "student_physically_or_mentally_unfit";
-const saysIll = (own: Facts) => (tooIll(own) || own[CERTIFIED_UNFIT] === true) && own[STUDENT_UNFIT] === undefined;
+const saysIll = (own: Facts) => tooIll(own) || own[CERTIFIED_UNFIT] === true;
+/** A word that the person can work, under the name of the general rule or of the students' rule. */
+const saysAble = (own: Facts) => own[UNFIT] === false || own[STUDENT_UNFIT] === false;
 /** An illness, a disability or benefits for one, and a word that the person can work. */
-export const illAndAble = (own: Facts) => saysIll(own) && own[UNFIT] === false;
+export const illAndAble = (own: Facts) => saysIll(own) && saysAble(own) && own[STUDENT_UNFIT] !== true;
 
 /** Whether the student rule has nothing to decide: the term hasn't begun, or it's said that the student rule is met. */
 const outsideStudentRule = (own: Facts) => meets("outside_the_student_rule", own);
@@ -136,7 +138,7 @@ export function withStudentFacts(options: BuildOptions): BuildOptions {
   const added: Facts = {
     ...(isNumber(own[from]) && !isNumber(own[to]) && { [to]: own[from] }),
     // Who is said to be able to work isn't taken for unfit.
-    ...(saysIll(own) && own[UNFIT] !== false && { [STUDENT_UNFIT]: true }),
+    ...(saysIll(own) && !saysAble(own) && own[STUDENT_UNFIT] === undefined && { [STUDENT_UNFIT]: true }),
   };
   const known = new Set((program.inputs[program.member_entity ?? ""] ?? []).map(({ name }) => name));
   if (!Object.keys(added).every((name) => known.has(name))) return options;

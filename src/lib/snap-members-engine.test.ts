@@ -695,7 +695,8 @@ describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real en
     for (const ill of [{ snap_member_is_elderly_or_disabled: true }, { member_receives_blindness_or_disability_benefits: true, snap_member_is_elderly_or_disabled: false }, { member_physically_or_mentally_unfit_for_employment: true }, { member_medically_certified_physically_or_mentally_unfit_for_employment: true }, { student_physically_or_mentally_unfit: true }] as Facts[]) {
       for (const more of [{}, { student_age: 30 }] as Facts[]) expect(benefitOf(await one(student(30, { ...ill, ...more }))), JSON.stringify([ill, more])).toBe(298);
     }
-    expect(benefitOf(await one(student(30, { snap_member_is_elderly_or_disabled: true, student_physically_or_mentally_unfit: false })))).toBe(0);
+    // A no to being unfit beside a disability leaves it open.
+    expect(await one(student(30, { snap_member_is_elderly_or_disabled: true, student_physically_or_mentally_unfit: false }))).toMatchObject({ kind: "snap_not_determined" });
     for (const [ill, named] of [["member_physically_or_mentally_unfit_for_employment", true], ["snap_member_is_elderly_or_disabled", false]] as const) {
       const { taken_as_given } = (await one(student(30, { [ill]: true }))) as unknown as { taken_as_given: { facts: string } };
       expect(taken_as_given.facts.includes("the person is disabled or too ill to work"), ill).toBe(named);

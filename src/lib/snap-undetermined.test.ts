@@ -292,13 +292,14 @@ describe.skipIf(!engineAvailable())("on the real engine", () => {
 
   it("doesn't take a disabled student who says that they can work for unfit", async () => {
     const student = { member_age: 21, enrolled_in_college_or_university_degree_program: true, enrolled_at_least_half_time: true };
-    const ABLE = { member_physically_or_mentally_unfit_for_employment: false };
+    // The general rule and the students' rule have a name each for being unfit. A no to either says that the person can work.
+    const NO = [{ member_physically_or_mentally_unfit_for_employment: false }, { student_physically_or_mentally_unfit: false }, { member_physically_or_mentally_unfit_for_employment: false, student_physically_or_mentally_unfit: false }] as Facts[];
     for (const slug of ["us-ca-snap", "us-ny-snap", COLORADO]) {
       for (const illness of [{ snap_member_is_elderly_or_disabled: true }, { member_receives_blindness_or_disability_benefits: true }, { member_medically_certified_physically_or_mentally_unfit_for_employment: true }] as Facts[]) {
         expect(numericOutput(await compute(slug, {}, [{ ...student, ...illness }]) as unknown as ShapedResult, "snap_benefit"), `${slug} ${JSON.stringify(illness)}`).toBe(298);
-        expect(await compute(slug, {}, [{ ...student, ...illness, ...ABLE }]), `${slug} ${JSON.stringify(illness)}`).toMatchObject({ kind: "snap_not_determined", error: expect.stringContaining("students who are disabled and can work") });
+        for (const able of NO) expect(await compute(slug, {}, [{ ...student, ...illness, ...able }]), `${slug} ${JSON.stringify([illness, able])}`).toMatchObject({ kind: "snap_not_determined", error: expect.stringContaining("students who are disabled and can work") });
         // Twenty paid hours let them in all the same.
-        expect(numericOutput(await compute(slug, {}, [{ ...student, ...illness, ...ABLE, [HOURS[1]]: 20 }]) as unknown as ShapedResult, "snap_benefit"), `${slug} ${JSON.stringify(illness)}`).toBe(298);
+        expect(numericOutput(await compute(slug, {}, [{ ...student, ...illness, ...NO[0], [HOURS[1]]: 20 }]) as unknown as ShapedResult, "snap_benefit"), `${slug} ${JSON.stringify(illness)}`).toBe(298);
       }
     }
   }, 60_000);
