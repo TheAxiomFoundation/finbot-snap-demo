@@ -8,7 +8,7 @@
  */
 import { OASDI_LIMIT_2026 } from "./catalog-overlay";
 import lists from "./missing-number-outputs.json";
-import { computeProgram as calculate, seniorFilers, type BuildOptions, type Facts, type ShapedResult } from "./request-builder";
+import { buildRequest, computeProgram as calculate, SENIOR_SSN, seniorFilers, type BuiltRequest, type BuildOptions, type Facts, type ShapedResult } from "./request-builder";
 import { GAINS_TAXES, withheldFor } from "./withheld-results";
 
 const OUTPUTS: Record<string, Record<string, string[]>> = lists;
@@ -73,8 +73,30 @@ function firstMonthGap(slug: string, facts: Facts, { outputs, provenance }: Shap
 export const restsOnTaxableIncome = (slug: string, name: string) =>
   Object.hasOwn(TAXABLE_INCOME, slug) && OUTPUTS[slug][TAXABLE_INCOME[slug].input].includes(name);
 
+/** Questions for the same people whose records went to the engine. A person
+ *  without an SSN on the return contributes nothing at any age or income. */
+export function seniorQuestions(options: BuildOptions, year: string, amountsOnly: boolean, filers = seniorFilers(options)) {
+  const { taxpayer, spouse, possibleSpouse } = filers;
+  const { facts = {}, members } = options;
+  const status = amount(facts.filing_status), income = amount(facts.adjusted_gross_income);
+  // 26 USC 151(d)(5)(C)(iii): from these incomes on it's $0 at any age.
+  const settled = status === 2 || (amountsOnly && income !== null && income >= (status === null || status === 1 ? 250_000 : 175_000));
+  const unresolved = members?.length && (!taxpayer || spouse === null);
+  const relevantAge = (p?: Facts | null) => p?.[SENIOR_SSN] === false ? 0 : amount(p?.age);
+  const age = !members?.length && facts[SENIOR_SSN] === false ? 0 : relevantAge(taxpayer);
+  const partner = spouse === undefined ? possibleSpouse : spouse;
+  const other = partner === undefined ? 0 : relevantAge(partner);
+  if (!unresolved && (settled || (age !== null && other !== null && Math.max(age, other) < 65))) return {};
+  const who = age === null ? (other === null ? "you and your spouse" : "you") : "your spouse";
+  return {
+    age: (age === null || other === null) && `How old will ${who} be at the end of ${year}?`,
+    status: !settled && status === null && "How do you file: single, jointly, separately, as head of household or as a surviving spouse?",
+    income: !settled && income === null && `What's your adjusted gross income for ${year}? That's your income before the standard or itemized deductions.`,
+  };
+}
+
 /** All missing facts for the requested tax results, in one question. */
-function taxGap(options: BuildOptions, { outputs, period }: ShapedResult): Gap | null {
+function taxGap(options: BuildOptions, { outputs, period }: ShapedResult, senior?: BuiltRequest["senior"]): Gap | null {
   const { program: { slug }, facts = {} } = options;
   const names = outputs.map((o) => o.name), year = period?.slice(0, 4);
   const missing = new Set<string>(), inputs: string[] = [], questions: string[] = [];
@@ -87,22 +109,14 @@ function taxGap(options: BuildOptions, { outputs, period }: ShapedResult): Gap |
   const tax = TAXABLE_INCOME[slug];
   if (taxes.length && amount(facts[tax.input]) === null) ask(taxes, [tax.input], `What's your ${tax.name} for ${year}? That's ${tax.means}.`);
   const seniors = names.filter((name) => name.startsWith("senior_deduction") && name !== "senior_deduction_phaseout_threshold");
-  const status = amount(facts.filing_status);
-  const amounts = seniors.filter((name) => !["senior_deduction_eligible", "senior_deduction_qualified_individual"].includes(name));
-  const income = amount(facts.adjusted_gross_income);
-  // 26 USC 151(d)(5)(C)(iii): from these incomes on it's $0 at any age.
-  const none = amounts.length === seniors.length && income !== null && income >= (status === null || status === 1 ? 250_000 : 175_000);
-  if (seniors.length && status !== 2 && !none && year >= "2025" && year <= "2028") {
-    const filers = seniorFilers(options);
-    const age = amount(filers.age), spouse = status === 1 || (status === null && filers.spouseAge !== undefined) ? amount(filers.spouseAge) : 0;
-    if (age === null || spouse === null || Math.max(age, spouse) >= 65) {
-      const start = questions.length;
-      const who = age === null ? (spouse === null ? "you and your spouse" : "you") : "your spouse";
-      if (age === null || spouse === null) ask(seniors, ["age"], `How old will ${who} be at the end of ${year}?`);
-      if (status === null) ask(seniors, ["filing_status"], "How do you file: single, jointly, separately, as head of household or as a surviving spouse?");
-      if (amounts.length && income === null) ask(amounts, ["adjusted_gross_income"], `What's your adjusted gross income for ${year}? That's your income before the standard or itemized deductions.`);
-      if (questions.length > start) questions[start] = `The senior deduction is up to $6,000 for you if you're 65 or older by the end of ${year}, and up to $6,000 for your spouse on a joint return if they are. Married people who file separately don't get it. It gets smaller above $75,000 of income, or $150,000 on a joint return. ${questions[start]}`;
-    }
+  if (seniors.length && year >= "2025" && year <= "2028") {
+    const amounts = seniors.filter((name) => !["senior_deduction_eligible", "senior_deduction_qualified_individual"].includes(name));
+    const start = questions.length;
+    const open = seniorQuestions(options, year, amounts.length === seniors.length, senior);
+    if (open.age) ask(seniors, ["age"], open.age);
+    if (open.status) ask(seniors, ["filing_status"], open.status);
+    if (open.income && amounts.length) ask(amounts, ["adjusted_gross_income"], open.income);
+    if (questions.length > start) questions[start] = `The senior deduction counts only people whose Social Security numbers are on the return. It's up to $6,000 for you if you're 65 or older by the end of ${year}, and up to $6,000 for your spouse on a joint return if they are. Married people who file separately don't get it. It gets smaller above $75,000 of income, or $150,000 on a joint return. ${questions[start]}`;
   }
   const gains = names.filter((name) => GAINS_TAXES.includes(name));
   const sources = ["long_term_capital_gains", "qualified_dividend_income", "short_term_capital_gains"];
@@ -120,6 +134,7 @@ function taxGap(options: BuildOptions, { outputs, period }: ShapedResult): Gap |
   let hint = `Give no amount or verdict for these results. If the user has stated the missing facts (a zero counts)${stated}, call again with them. Otherwise the app asks the question. If this answer already has another calculation of this tax, put the question yourself.`;
   if (inputs.includes("age") && options.members?.length) hint += " An age in members counts for the return only on a person marked is_taxpayer or is_spouse_of_taxpayer.";
   if (inputs.includes("age") && options.members?.length && facts.is_taxpayer === true) hint += " Put is_taxpayer into the taxpayer's own facts instead of the shared ones.";
+  if (inputs.includes("age") && options.members?.length && facts.is_spouse_of_taxpayer === true) hint += " Put is_spouse_of_taxpayer into the spouse's own facts instead of the shared ones.";
   if (overLimit) hint += ` With one employer, call again with wages of ${OASDI_LIMIT_2026}. With several employers, call once for each employer with that employer's wages up to ${OASDI_LIMIT_2026}. Give the amounts by employer without adding them.`;
   return { outputs: [...missing], inputs, question: questions.join(" "), hint };
 }
@@ -155,11 +170,12 @@ export async function computeProgram(options: BuildOptions): Promise<ShapedResul
       extraOutputs.every((name) => /(^|#)senior_deduction/.test(name))) {
     options = { ...options, outputsOverride: extraOutputs, extraOutputs: undefined };
   }
-  return withholdMissing(options, await calculate(options));
+  const built = buildRequest(options);
+  return withholdMissing(options, await calculate(options, built), built.senior);
 }
 
-export function withholdMissing(options: BuildOptions, result: ShapedResult): ShapedResult {
-  const gap = firstMonthGap(options.program.slug, options.facts ?? {}, result) ?? taxGap(options, result);
+export function withholdMissing(options: BuildOptions, result: ShapedResult, senior?: BuiltRequest["senior"]): ShapedResult {
+  const gap = firstMonthGap(options.program.slug, options.facts ?? {}, result) ?? taxGap(options, result, senior);
   if (!gap) return result;
   const applied = { ...result.applied, disclosures: [...result.applied.disclosures, ...(gap.reason ? [gap.reason] : [])] };
   return {

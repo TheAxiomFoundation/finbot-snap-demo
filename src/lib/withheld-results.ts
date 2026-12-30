@@ -199,15 +199,17 @@ export function taxLines(outcomes: readonly Outcome[]): string[] {
       const tax = Number((one.outputs ?? [one]).find((o) => o.name === "ny_pit_pilot_main_income_tax")!.value);
       lines.add(`${given.length > 1 ? `${dollars(tax)} is` : "This is"} for a New York taxable income of ${dollars(Number(f.ny_pit_pilot_state_taxable_income))}, filing ${status}.`);
     }
-    if (!has("capital_gains_tax")) continue;
+    const gainTax = (one.outputs ?? [one]).find((o) => o.name === "capital_gains_tax")?.value;
+    if (typeof gainTax !== "number") continue;
+    const calculation = given.length > 1 ? `The ${dollars(gainTax)} calculation` : "It";
     if (Number(f.short_term_capital_gains) > 0 && Number(f.long_term_capital_gains ?? 0) >= 0 && !GAINS.some((key) => Number(f[key]) > 0))
       lines.add("There's no separate tax on a gain from something you'd owned for a year or less. It's taxed like wages, as part of your taxable income.");
     const missing = [f.short_term_capital_gains === undefined && "no losses", f.qualified_dividend_income === undefined && "no dividends"].filter(Boolean).join(" and ");
     const other = [f.capital_gains_28_percent_rate_gain === undefined && "from collectibles", f.unrecaptured_section_1250_gain === undefined && "from depreciation on a building"].filter(Boolean).join(" or ");
     const assumptions = [missing, other && `nothing ${other}`].filter(Boolean).join(", and ");
-    if (Number(f.long_term_capital_gains) > 0) lines.add(`It counts the ${dollars(Number(f.long_term_capital_gains))} as a gain on things you'd owned for more than a year${assumptions ? ", with " + assumptions : ""}.`);
+    if (Number(f.long_term_capital_gains) > 0) lines.add(`${calculation} counts the ${dollars(Number(f.long_term_capital_gains))} as a gain on things you'd owned for more than a year${assumptions ? ", with " + assumptions : ""}.`);
     else if (Number(f.qualified_dividend_income) > 0 && GAINS.every((key) => key === "qualified_dividend_income" || f[key] === undefined))
-      lines.add("It counts no gains on things you'd owned for more than a year.");
+      lines.add(`${calculation} counts no gains on things you'd owned for more than a year.`);
   }
   return [...lines];
 }

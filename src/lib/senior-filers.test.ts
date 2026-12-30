@@ -1,0 +1,138 @@
+import { expect, it } from "vitest";
+
+import { getProgram } from "./catalog";
+import { seniorQuestions } from "./missing-number";
+import { buildRequest, seniorFilers, type Facts, type MemberSpec } from "./request-builder";
+
+const program = getProgram("us-fiit")!;
+const period = "2026", name = "senior_deduction";
+const taxpayer = "is_taxpayer", spouse = "is_spouse_of_taxpayer";
+const joint = { filing_status: 1, adjusted_gross_income: 100000 };
+const both = { is_taxpayer: true, is_spouse_of_taxpayer: true };
+const build = (facts: Facts, members: MemberSpec[]) => buildRequest({ program, period, facts, members, outputsOverride: [name] });
+
+/** The engine reads person records and also a copy at the tax unit. */
+function marks(built: ReturnType<typeof buildRequest>) {
+  return built.request.dataset.inputs.flatMap(({ name, entity_id, value }) => {
+    const role = [taxpayer, spouse].find((slot) => name.endsWith(`#input.${slot}`));
+    return role && value.value === true ? [`${entity_id} ${role}`] : [];
+  });
+}
+
+it("strips inherited and personal marks from relatives, including the copy at the tax unit", () => {
+  const relatives = [
+    "taxpayer_is_parent_of_individual", "individual_is_child_of_taxpayer_or_descendant_of_such_child",
+    "person_is_child_within_federal_tax_child_definition", "individual_is_sibling_stepsibling_or_descendant_of_such_relative",
+    "spouse_is_dependent_of_another_taxpayer", "ctc_child_satisfies_dependency_rules", "ctc_person_satisfies_dependency_rules", "ctc_child_deduction_allowed", "ctc_child_satisfies_subsection_c",
+  ];
+  const people: MemberSpec[] = [{ facts: { age: 70, is_taxpayer: true } }, { facts: { age: 68, is_spouse_of_taxpayer: true } }];
+  const wanted = [`person:2 ${taxpayer}`, `person:3 ${spouse}`];
+  for (const slot of relatives) {
+    const relative = { facts: { ...both, age: 80, [slot]: true } };
+    expect(marks(build({ ...joint, ...both }, [relative, ...people])), slot).toEqual(wanted);
+    const family = people.map(({ facts }) => ({ facts: { ...facts, [slot]: false } }));
+    expect(marks(build({ ...joint, [slot]: true }, [{ facts: { ...both, age: 80 } }, ...family])), slot).toEqual(wanted);
+  }
+  for (const relation of ["dependent_of_tax_unit", "qualifying_child_of_tax_unit"]) {
+    const relative = { facts: { age: 80, ...both }, relations: [relation] };
+    expect(marks(build(joint, [relative, ...people]))).toEqual(wanted);
+  }
+});
+
+it("removes a spouse on every non-joint return and never reuses an explicit no", () => {
+  const members = [{ facts: { age: 68, is_spouse_of_taxpayer: true, is_taxpayer: false } }];
+  for (const filing_status of [0, 2, 3, 4]) {
+    const built = build({ ...joint, ...both, filing_status, age: 60 }, members);
+    expect(built.senior?.spouse).toBeUndefined();
+    expect(marks(built)).toEqual([`person:2 ${taxpayer}`]);
+  }
+  expect(members[0].facts).toEqual({ age: 68, is_spouse_of_taxpayer: true, is_taxpayer: false });
+  expect(marks(build({ ...joint, ...both }, [{ facts: { age: 70, is_spouse_of_taxpayer: false } }, ...members]))).toEqual([`person:2 ${spouse}`]);
+});
+
+it("doesn't apply the senior role restriction to other requests", () => {
+  const facts = { filing_status: 3, is_taxpayer: true };
+  const members: MemberSpec[] = [{ facts: { age: 70 } }, { facts: { age: 80, is_taxpayer: true } }];
+  const plain = buildRequest({ program, period, facts, members, outputsOverride: ["regular_tax_before_credits"] });
+  expect(plain.memberLinks.map((p) => p.filer)).toEqual([true, true]);
+  expect(build(facts, members).memberLinks.map((p) => p.filer)).toEqual([false, true]);
+  expect(marks(build(facts, [{ facts: { age: 70, is_taxpayer: true } }, members[1]]))).toEqual([]);
+});
+
+// Enumerate the two marks independently. A shared yes is one choice for
+// the whole call. Each person can override either mark with yes or no.
+const optionsFor = (role: string): Facts[] => [{}, { [role]: false }, { [role]: true }];
+const choices = optionsFor(taxpayer).flatMap((one) => optionsFor(spouse).map((other) => ({ ...one, ...other })));
+const shared: Facts[] = [{}, { is_taxpayer: true }, { is_spouse_of_taxpayer: true }, both];
+const statuses = [0, 1, 2, 3, 4, undefined];
+
+// Independently enumerate the indices named by the original call. At
+// $100,000 AGI, §151(d)(5)(C) leaves $4,500 single, $6,000 per senior
+// jointly and nothing separately. A null expectation means a question.
+function byLaw(people: Facts[]) {
+  const indices = people.map((_, i) => i);
+  const named = indices.filter((i) => people[i].is_taxpayer);
+  const first = named.length === 1 ? named[0] : -1;
+  const others = indices.filter((i) => i !== first && people[i].is_spouse_of_taxpayer !== false);
+  const spouses = others.filter((i) => people[i].is_spouse_of_taxpayer);
+  const second = spouses.length === 1 ? spouses[0] : -1;
+  const single = Number(people[first]?.age) >= 65 ? 4500 : 0;
+  const together = [first, second].filter((i) => Number(people[i]?.age) >= 65).length * 6000;
+  function amount(facts: Facts) {
+    if (first < 0) return null;
+    switch (facts.filing_status) {
+      case 1: return second < 0 ? null : together;
+      case 2: return 0;
+      case undefined:
+        // Keep a certain zero for a younger filer or a younger couple.
+        if (spouses.length > 1 || together) return null;
+        if (!spouses.length && others.some((i) => facts.is_spouse_of_taxpayer ||
+            (facts.is_taxpayer && people[i].is_taxpayer !== false))) return null;
+        return 0;
+      default: return single;
+    }
+  }
+  return { first, second, amount };
+}
+
+it("never gives a wrong or unsupported amount across personal and shared marks, ages and filing statuses", () => {
+  // Exercise both production steps without a compiled-engine invocation per
+  // case. Price the outgoing roles independently of the original list.
+  const calls = shared.flatMap((marks) => statuses.map((filing_status): Facts =>
+    ({ adjusted_gross_income: 100000, ...marks, ...(filing_status !== undefined && { filing_status }) })));
+  let checked = 0;
+  for (let n = 1; n <= 4; ++n) {
+    for (let pattern = 0; pattern < choices.length ** n; ++pattern) {
+      for (const flip of [0, 1]) {
+        const people: Facts[] = Array.from({ length: n }, (_, i) => ({
+          ...choices[Math.floor(pattern / choices.length ** i) % choices.length], age: 64 + (i + flip) % 2,
+        }));
+        const expected = byLaw(people);
+        const members = people.map((facts) => ({ facts }));
+        for (const facts of calls) {
+          const options = { program, period, facts, members };
+          const wanted = expected.amount(facts);
+          const sent = seniorFilers(options);
+          const open = seniorQuestions(options, period, true, sent);
+          const status = facts.filing_status;
+          let count = 0;
+          for (let i = 0; i < n; ++i) {
+            const p = sent.people[i];
+            if (!!p.is_taxpayer !== (i === expected.first) || !!p.is_spouse_of_taxpayer !== (status === 1 && i === expected.second)) {
+              throw new Error(JSON.stringify({ facts, people, expected, sent }));
+            }
+            if ((p.is_taxpayer || (p.is_spouse_of_taxpayer && p.filing_status === 1)) && Number(p.age) >= 65) count++;
+          }
+          const threshold = status === 1 ? 150000 : 75000;
+          const value = status === 2 ? 0 : count * (6000 - 0.06 * Math.max(0, 100000 - threshold));
+          const question = open.age || open.status;
+          if ((question ? null : value) !== wanted || open.income || (question && !question.endsWith("?"))) {
+            throw new Error(JSON.stringify({ facts, people, wanted, sent, value, open }));
+          }
+          checked++;
+        }
+      }
+    }
+  }
+  expect(checked).toBe(2 * 4 * 6 * (9 + 9 ** 2 + 9 ** 3 + 9 ** 4));
+}, 2000);
