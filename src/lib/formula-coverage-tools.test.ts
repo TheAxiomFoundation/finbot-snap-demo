@@ -1,6 +1,7 @@
 import fc from "fast-check";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { EngineError, runCompiled, type ExecutionResponse } from "./engine";
+import { answers } from "../../scripts/snap-scenarios";
 import { tools } from "./tools";
 
 vi.mock("./engine", async (importOriginal) => ({
@@ -9,6 +10,8 @@ vi.mock("./engine", async (importOriginal) => ({
 }));
 
 const program = "us-ny-snap";
+// Without these the tools ask for them and never reach the engine.
+const answered = answers(program);
 const output = "snap_member_citizenship_or_alien_status_eligible";
 const context = { toolCallId: "formula-coverage-tools-test", messages: [] };
 beforeEach(() => vi.clearAllMocks());
@@ -26,8 +29,8 @@ describe("formula coverage at the tool boundary", () => {
         const suffix = prefix.includes("detail") ? '"}' : "";
         vi.mocked(runCompiled).mockRejectedValue(new EngineError(`${prefix}derived \`${output}\` has no formula version at ${date}${suffix}`));
         for (const result of [
-          await tools.compute.execute!({ program, period }, context),
-          await tools.lookup_value.execute!({ program, period, output }, context),
+          await tools.compute.execute!({ program, period, ...answered }, context),
+          await tools.lookup_value.execute!({ program, period, output, ...answered }, context),
         ]) {
           const disclosure = `Axiom has no rule in force for ${period} for ${output}.`;
           expect(result).toMatchObject({ kind: "no_formula_version", program, period, output, at_date: date, error: disclosure });
@@ -54,8 +57,8 @@ describe("formula coverage at the tool boundary", () => {
         const forKey = engineKey === null ? "" : ` for key \`${engineKey}\``;
         vi.mocked(runCompiled).mockRejectedValue(new EngineError(`${prefix}parameter \`${parameter}\` has no value${forKey} at 2025-07-01`));
         for (const result of [
-          await tools.compute.execute!({ program, period: "2025-07" }, context),
-          await tools.lookup_value.execute!({ program, period: "2025-07", output }, context),
+          await tools.compute.execute!({ program, period: "2025-07", ...answered }, context),
+          await tools.lookup_value.execute!({ program, period: "2025-07", output, ...answered }, context),
         ]) {
           const disclosure = `Axiom has no value in force for 2025-07 for ${named}.`;
           expect(result).toMatchObject({ kind: "no_parameter_value", program, period: "2025-07", parameter, at_date: "2025-07-01", error: disclosure });
@@ -76,8 +79,8 @@ describe("formula coverage at the tool boundary", () => {
     // stream with an empty reply.
     vi.mocked(runCompiled).mockRejectedValue(new Error("engine connection failed"));
     for (const result of [
-      await tools.lookup_value.execute!({ program, period: "2025-07", output }, context),
-      await tools.compute.execute!({ program, period: "2025-07" }, context),
+      await tools.lookup_value.execute!({ program, period: "2025-07", output, ...answered }, context),
+      await tools.compute.execute!({ program, period: "2025-07", ...answered }, context),
     ]) {
       expect(result).toMatchObject({ error: "calculation failed: engine connection failed", hint: expect.any(String) });
       expect(result).not.toHaveProperty("kind");
@@ -114,8 +117,8 @@ describe("formula coverage at the tool boundary", () => {
     ]) {
       vi.mocked(runCompiled).mockRejectedValue(new Error(text));
       for (const result of [
-        await tools.lookup_value.execute!({ program, period: "2025-07", output }, context),
-        await tools.compute.execute!({ program, period: "2025-07" }, context),
+        await tools.lookup_value.execute!({ program, period: "2025-07", output, ...answered }, context),
+        await tools.compute.execute!({ program, period: "2025-07", ...answered }, context),
       ]) {
         expect(result).toMatchObject({ error: expect.stringMatching(/^calculation failed: /), hint: expect.any(String) });
         expect(result).not.toHaveProperty("kind");
@@ -127,7 +130,7 @@ describe("formula coverage at the tool boundary", () => {
     // A malformed engine answer: no result, or a result without the output.
     for (const results of [[], [{ entity_id: "person:1", outputs: {} }]]) {
       vi.mocked(runCompiled).mockResolvedValue({ results } as unknown as ExecutionResponse);
-      const result = (await tools.lookup_value.execute!({ program, period: "2026-10", output }, context)) as Record<string, unknown>;
+      const result = (await tools.lookup_value.execute!({ program, period: "2026-10", output, ...answered }, context)) as Record<string, unknown>;
       expect(result.value).toBeNull();
       expect(result).not.toHaveProperty("amended_by");
     }

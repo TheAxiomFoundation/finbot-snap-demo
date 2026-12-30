@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getProgram } from "./catalog";
 import { CATALOG_OVERLAY } from "./catalog-overlay";
 import { runCompiled } from "./engine";
+import { isPaused, pausedReply } from "./paused-programs";
 import { buildRequest, NotSettableInputError } from "./request-builder";
 import { tools } from "./tools";
 
@@ -47,6 +48,8 @@ describe("BBCE input plumbing", () => {
     const program = getProgram("us-co-snap")!;
     expect(CATALOG_OVERLAY[program.slug].default_overrides?.snap_expanded_categorical_eligible).toBeUndefined();
     expect(program.inputs.Household.find((s) => s.name === "snap_expanded_categorical_eligible")?.default).toBe(false);
+    // No note explains a $0 there: the tools give none (snap-undetermined.ts).
+    expect(CATALOG_OVERLAY[program.slug].notes).toBeUndefined();
     expect(() => buildRequest({ program, facts: { snap_expanded_categorical_eligible: true } }))
       .toThrow("Colorado SNAP encoding does not yet apply categorical eligibility exclusions");
   });
@@ -70,7 +73,7 @@ describe("BBCE input plumbing", () => {
   });
 
   it("includes each relevant limitation once per request and only on its program", () => {
-    for (const state of ["az", "ma", "fl", "al", "tn", "co"]) {
+    for (const state of ["ma", "fl", "al", "tn"]) {
       const program = getProgram(`us-${state}-snap`)!;
       const built = buildRequest({ program, period: "2026-10" });
       for (const note of CATALOG_OVERLAY[program.slug].notes!) {
@@ -117,7 +120,10 @@ describe("assistant eligibility-gate guards", () => {
         const compute = await tools.compute.execute!({ program: slug, ...supplied }, context);
         const lookup = await tools.lookup_value.execute!({ program: slug, output: getProgram(slug)!.primary_output, ...supplied }, context);
         for (const result of [compute, lookup]) {
-          expect(result).toMatchObject({ kind: "not_settable_input", slot, path: membersPath ? `members[0].facts.${slot}` : `facts.${slot}` });
+          // A paused program is refused before its inputs are read.
+          expect(result).toMatchObject(isPaused(slug)
+            ? { kind: "program_paused", error: pausedReply(slug) }
+            : { kind: "not_settable_input", slot, path: membersPath ? `members[0].facts.${slot}` : `facts.${slot}` });
         }
       }
     }

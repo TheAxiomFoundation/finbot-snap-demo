@@ -43,6 +43,20 @@ export function snapProgram(state: string): CatalogProgram {
   return program;
 }
 
+/** One person without savings, not 60 or over or disabled, for a SNAP tool
+ *  call; no facts for another program. */
+export function answers(slug: string): { facts: Facts } {
+  const program = getProgram(slug)!;
+  if (program.program_id !== "snap") return { facts: {} };
+  const given: Facts = {
+    snap_countable_financial_resources: 0,
+    liquid_resource_current_redemption_rate: 0,
+    snap_member_is_elderly_or_disabled: false,
+  };
+  const slots = new Set(Object.values(program.inputs).flat().filter((s) => !s.aux).map((s) => s.name));
+  return { facts: { household_size: 1, ...Object.fromEntries(Object.entries(given).filter(([name]) => slots.has(name))) } };
+}
+
 export function output(result: ShapedResult, name: string): number | string | boolean | null {
   const found = result.outputs.find((o) => o.name === name);
   if (!found) throw new Error(`${result.program}: missing ${name}`);

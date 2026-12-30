@@ -7,7 +7,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
-import { getCatalog } from "./catalog";
+import { getCatalog, getProgram } from "./catalog";
+import { programDisclosures } from "./catalog-overlay";
 import * as coverage from "./coverage";
 import { programCoverageStatuses, summarizeCoverage } from "./coverage";
 import { legalIdToUrl } from "./legal-links";
@@ -33,14 +34,15 @@ function loadComponent<T>(filename: string, modules: Record<string, unknown>): T
 
 describe("catalog coverage in tool cards", () => {
   const statuses = programCoverageStatuses(getCatalog().programs);
-  const { ToolCallCard } = loadComponent<{ ToolCallCard: (props: { invocation: ToolInvocation; programCoverage: typeof statuses }) => React.ReactElement }>("ToolCallCard.tsx", {
+  const cards = loadComponent<{ ToolCallCard: (props: { invocation: ToolInvocation; programCoverage: typeof statuses }) => React.ReactElement }>("ToolCallCard.tsx", {
     "react/jsx-runtime": jsxRuntime,
     "@/lib/legal-links": { legalIdToUrl }, "@/lib/money": { formatValue },
   });
+  const { ToolCallCard } = cards;
   const { AssistantTurn } = loadComponent<{ AssistantTurn: (props: { toolInvocations: ToolInvocation[]; programCoverage: typeof statuses }) => React.ReactElement }>("AssistantTurn.tsx", {
     "react/jsx-runtime": jsxRuntime,
     "react": { useState: () => [true, () => undefined] },
-    "./ActivityTrail": {}, "./MarkdownText": {}, "./RunningPill": {}, "./ToolCallCard": { ToolCallCard },
+    "./ActivityTrail": {}, "./MarkdownText": {}, "./RunningPill": {}, "./ToolCallCard": cards,
   });
 
   it("shows program status in compute, describe and lookup cards", () => {
@@ -62,6 +64,30 @@ describe("catalog coverage in tool cards", () => {
     };
     const html = renderToStaticMarkup(ToolCallCard({ invocation, programCoverage: statuses }));
     for (const status of Object.values(statuses)) expect(html).toContain(status);
+  });
+
+  it("says of a law without its text only what is known", () => {
+    const card = (resolution: string) => renderToStaticMarkup(ToolCallCard({
+      invocation: {
+        state: "result", toolCallId: "law", toolName: "fetch_citation", args: {},
+        result: { legal_id: "us:statutes/7/2011", url: "https://example.com/us/statute/7/2011", heading: null, body_excerpt: null, resolution },
+      },
+      programCoverage: statuses,
+    }));
+    expect(card("not_fetched")).toContain("No excerpt is available here.");
+    expect(card("not_fetched")).toContain('href="https://example.com/us/statute/7/2011"');
+    expect(card("not_fetched")).not.toContain("corpus");
+    expect(card("not_found")).toContain("The Axiom corpus has no text for this legal id yet.");
+    expect(card("unavailable")).toContain("The text isn’t available right now.");
+    expect(card("unavailable")).not.toContain("corpus");
+    // The line about the step says the same whatever came of it.
+    const { ActivityTrail } = loadComponent<{ ActivityTrail: (props: { invocations: ToolInvocation[] }) => React.ReactElement }>("ActivityTrail.tsx", { "react/jsx-runtime": jsxRuntime });
+    const step = { toolCallId: "law", toolName: "fetch_citation", args: { legal_id: "us:statutes/7/2011" } };
+    const line = (invocation: ToolInvocation) => renderToStaticMarkup(ActivityTrail({ invocations: [invocation] }));
+    expect(line({ ...step, state: "call" })).toContain("looking up us:statutes/7/2011");
+    for (const resolution of ["not_fetched", "unavailable", "not_found", "structural_fallback"]) {
+      expect(line({ ...step, state: "result", result: { resolution } }), resolution).toContain("looked up us:statutes/7/2011");
+    }
   });
 
   it("shows the failed gate behind a $0 output", () => {
@@ -112,6 +138,30 @@ describe("catalog coverage in tool cards", () => {
     expect(html.split(note)).toHaveLength(2);
     expect(html).toContain("Earned income assumption 1");
     expect(html).toContain("Earned income assumption 2");
+  });
+
+  it("names both limits of the Illinois deferral amount, each in a note of its own", () => {
+    const [income, freeze, ...others] = programDisclosures(getProgram("us-il-scretd")!);
+    expect(income).toContain("gives the deferral amount without applying Illinois's household income limit");
+    expect(freeze).toContain("When calculating the deferral amount, Axiom takes eligibility for the senior assessment freeze as proof");
+    expect(freeze).toContain("you'll be 65 by June 1");
+    expect(freeze).toContain("you've owned and lived in an Illinois home for the last three years");
+    expect(others).toEqual([]);
+  });
+
+  it.each([["us-oasdi-wage-tax", "1989"], ["us-il-scretd", "2011"]])("shows the notes of %s on the first result after a call that failed (%s)", (slug, year) => {
+    const notes = programDisclosures(getProgram(slug)!);
+    expect(notes).toHaveLength(2);
+    const error = `Axiom has no rule in force for ${year}.`;
+    const call = (id: string, result: unknown): ToolInvocation => ({ state: "result", toolCallId: id, toolName: "compute", args: { program: slug }, result });
+    const failed = call("failed", { error, kind: "no_formula_version", applied: { disclosures: [...notes, error] } });
+    const good = (id: string) => call(id, { applied: { disclosures: notes }, period: "2026", outputs: [] });
+    const html = renderToStaticMarkup(AssistantTurn({ toolInvocations: [failed, good("first"), good("second")], programCoverage: statuses }));
+    const [before, first, second] = html.split('class="tool-card"').slice(1);
+    expect(before).toContain(error);
+    for (const note of notes.map((text) => renderToStaticMarkup(jsxRuntime.jsx("i", { children: text })).slice(3, -4))) {
+      expect([before, first, second].map((card) => card.split(note).length - 1)).toEqual([0, 1, 0]);
+    }
   });
 
   it("shows the amended statute a compute's failed check applied, in the card and in Sources", () => {
@@ -192,6 +242,26 @@ describe("catalog coverage in tool cards", () => {
   });
 });
 
+describe("the activity trail", () => {
+  const { ActivityTrail } = loadComponent<{ ActivityTrail: (props: { invocations: ToolInvocation[] }) => React.ReactElement }>("ActivityTrail.tsx", { "react/jsx-runtime": jsxRuntime });
+
+  it("says of a calculation whether it gave its headline, other results or none", () => {
+    const call = { toolCallId: "a", toolName: "compute", args: { program: "us-ct-tanf" } };
+    const trail = (invocation: ToolInvocation) => renderToStaticMarkup(ActivityTrail({ invocations: [invocation] }));
+    const result = (value: number | null, other: string | null = "holds") => ({ primary_output: "ct_tfa", outputs: [{ name: "ct_tfa", value }, { name: "ct_tfa_resources_eligible", value: other }] });
+    expect(trail({ ...call, state: "call" })).toContain("running us-ct-tanf in the rules engine");
+    expect(trail({ ...call, state: "result", result: result(0) })).toContain("computed us-ct-tanf in the rules engine");
+    const part = trail({ ...call, state: "result", result: result(null) });
+    expect(part).toContain("computed us-ct-tanf, amount not available");
+    expect(part).not.toContain("no result");
+    for (const without of [result(null, null), { error: "calculation failed", hint: "" }]) {
+      const text = trail({ ...call, state: "result", result: without });
+      expect(text).toContain("no result for us-ct-tanf");
+      expect(text).not.toContain("computed");
+    }
+  });
+});
+
 describe("compact session notice", () => {
   const { SessionNotice } = loadComponent<{ SessionNotice: (props: { modelLabel: string; coverage: ReturnType<typeof summarizeCoverage>; pinAsOf: string }) => React.ReactElement }>("SessionNotice.tsx", {
     "react/jsx-runtime": jsxRuntime,
@@ -214,7 +284,11 @@ describe("compact session notice", () => {
     expect(html).toContain("Google Analytics measures page views, scrolling");
     expect(html).toContain("chat errors masked");
     expect(html).toContain("console recording is disabled");
-    expect(html).toContain("may appear in server error logs");
+    // True only as long as chat-privacy.test.ts holds.
+    expect(html).toContain("the facts used in a calculation go to Axiom’s engine on Modal; if a calculation takes too long, an error there can name the program. Our own code on this website writes nothing about your question or the answer to the server log.");
+    // layout.tsx sends link.href with the outbound_click event.
+    expect(html).toContain("When you click a link to another website, Google Analytics gets the link’s full address, also if the assistant wrote the link.");
+    expect(html).toContain("If you open a link that already contains a question, its address can appear in our hosting company’s logs.");
     expect(html).toContain(PIN_AS_OF_LINE);
   });
 });

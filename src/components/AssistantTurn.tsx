@@ -6,7 +6,7 @@ import type { ProgramCoverageStatuses } from "@/lib/coverage";
 import { ActivityTrail } from "./ActivityTrail";
 import { MarkdownText } from "./MarkdownText";
 import { RunningPill } from "./RunningPill";
-import { ToolCallCard } from "./ToolCallCard";
+import { showsError, ToolCallCard } from "./ToolCallCard";
 
 /**
  * One assistant turn: text reply on top, with a per-turn "show tool calls"
@@ -84,7 +84,8 @@ export function AssistantTurn({
           {expanded && (
             <div className="flex flex-col gap-2" style={{ marginTop: 6 }}>
               {toolInvocations!.map((inv) => {
-                const result = "result" in inv ? inv.result : undefined;
+                // A note counts as shown only once a card has shown it.
+                const result = "result" in inv && !showsError(inv) ? inv.result : undefined;
                 const notes = result?.applied?.disclosures ?? result?.disclosures;
                 const hiddenNotes: string[] = [];
                 const uniqueNotes = Array.isArray(notes) ? new Set(notes.filter((note): note is string => typeof note === "string")) : [];

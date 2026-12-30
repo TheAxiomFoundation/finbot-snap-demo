@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { getCatalog, getProgram } from "./catalog";
 import { checkGrounding } from "./grounding";
 import { PAY_PERIOD_RULES, payPeriodFactors, payPeriodInstruction, programsCalled } from "./pay-periods";
+import { isPaused } from "./paused-programs";
 import { buildSystemPrompt } from "./prompts";
 
 describe("each state's own pay factors", () => {
@@ -26,7 +27,8 @@ describe("each state's own pay factors", () => {
 it("tells the model each state's factor, and 4.33 for the rest", () => {
   const line = payPeriodInstruction();
   expect(buildSystemPrompt()).toContain(line);
-  expect(line).toContain("Alabama SNAP (`us-al-snap`): weekly × 4.3, every two weeks × 2.15");
+  // Alabama is paused: named again, without another edit, once it is back.
+  expect(line.includes("Alabama SNAP (`us-al-snap`): weekly × 4.3, every two weeks × 2.15")).toBe(!isPaused("us-al-snap"));
   expect(line).toContain("Colorado SNAP (`us-co-snap`): weekly × 4.3, every two weeks × 2.15");
   expect(line).toContain("For every other program, those states' own other programs included: weekly × 4.33.");
 });

@@ -5,8 +5,10 @@ import { annualUpdateNoticesAt, periodStartDate } from "@/lib/annual-updates";
 import { getCatalog } from "@/lib/catalog";
 import { programDisclosures } from "@/lib/catalog-overlay";
 import { jurisdictionCoverageStatus, programCoverageStatus } from "@/lib/coverage";
+import { isPaused, pausedNotice } from "@/lib/paused-programs";
 import { PIN_ENGINE_REF, PIN_ENGINE_REPO, PIN_RELEASE_DATE } from "@/lib/pin-stamp";
 import { defaultPeriodFor } from "@/lib/request-builder";
+import { shownProgram, withheldReplies } from "@/lib/withheld-results";
 
 export const metadata: Metadata = {
   title: "Encoded programs — Axiom rules engine",
@@ -17,7 +19,7 @@ export const metadata: Metadata = {
 export default function ProgramsPage() {
   const catalog = getCatalog();
   const byJurisdiction = new Map<string, typeof catalog.programs>();
-  for (const program of catalog.programs) {
+  for (const program of catalog.programs.map(shownProgram)) {
     if (!byJurisdiction.has(program.jurisdiction)) byJurisdiction.set(program.jurisdiction, []);
     byJurisdiction.get(program.jurisdiction)!.push(program);
   }
@@ -26,6 +28,7 @@ export default function ProgramsPage() {
   );
   const specUrl = (specPath: string) =>
     `https://github.com/${catalog.repo}/blob/${catalog.corpus_sha}/${specPath}`;
+  const pausedCount = catalog.programs.filter((p) => isPaused(p.slug)).length;
 
   return (
     <main style={{ maxWidth: 980, margin: "0 auto", padding: "40px 20px 80px" }}>
@@ -39,6 +42,7 @@ export default function ProgramsPage() {
         The chatbot can compute only these programs, whose rules Axiom encoded from statutes,
         regulations, and agency guidance in the rulespec-us release it pins. Encodings can contain
         errors, and outputs marked incomplete are flagged in their program specs as not fully encoded.
+        {pausedCount > 0 && " The chatbot doesn't calculate the programs marked paused right now."}
       </p>
       <p className="mono" style={{ fontSize: 12, color: "#6b7280", marginBottom: 24 }}>
         As of {PIN_RELEASE_DATE}: rulespec-us {catalog.release_tag} (
@@ -59,19 +63,22 @@ export default function ProgramsPage() {
         >
           {PIN_ENGINE_REF.slice(0, 8)}
         </a>{" "}
-        · {catalog.programs.length} programs · {jurisdictions.length} jurisdictions
+        · {catalog.programs.length} programs{pausedCount > 0 && ` (${pausedCount} paused)`} · {jurisdictions.length} jurisdictions
       </p>
 
       {jurisdictions.map((jurisdiction) => {
         const programs = byJurisdiction.get(jurisdiction)!;
+        const available = programs.filter((p) => !isPaused(p.slug));
         return (
           <section key={jurisdiction} style={{ marginBottom: 28 }}>
             <h2 className="mono" style={{ fontSize: 14, fontWeight: 700, color: "#374151", marginBottom: 10 }}>
               {jurisdiction} · {programs.length} program{programs.length === 1 ? "" : "s"}
             </h2>
-            <p style={{ fontSize: 12, color: "#6b7280", margin: "-4px 0 10px" }}>
-              {jurisdictionCoverageStatus(programs)}
-            </p>
+            {available.length > 0 && (
+              <p style={{ fontSize: 12, color: "#6b7280", margin: "-4px 0 10px" }}>
+                {jurisdictionCoverageStatus(available)}
+              </p>
+            )}
             <div style={{ display: "grid", gap: 10, gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))" }}>
               {programs.map((program) => (
                 <div key={program.slug} className="card" style={{ padding: 14 }}>
@@ -81,11 +88,17 @@ export default function ProgramsPage() {
                     </Link>
                     <span className="mono" style={{ fontSize: 11, color: "#6b7280" }}>{program.evaluation_period}</span>
                   </div>
-                  <div className="tool-coverage-status">{programCoverageStatus(program)}</div>
-                  {[
-                    ...programDisclosures(program),
-                    ...annualUpdateNoticesAt(program, periodStartDate(defaultPeriodFor(program))),
-                  ].map((note) => (
+                  <div className="tool-coverage-status">
+                    {isPaused(program.slug) ? "Paused" : programCoverageStatus(program)}
+                  </div>
+                  {(isPaused(program.slug)
+                    ? [pausedNotice(program.slug)]
+                    : [
+                        ...withheldReplies(program.slug),
+                        ...programDisclosures(program),
+                        ...annualUpdateNoticesAt(program, periodStartDate(defaultPeriodFor(program))),
+                      ]
+                  ).map((note) => (
                     <p key={note} className="tool-coverage-status">{note}</p>
                   ))}
                   <div className="mono" style={{ fontSize: 11, color: "#6b7280", margin: "4px 0 8px" }}>

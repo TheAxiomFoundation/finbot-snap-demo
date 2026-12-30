@@ -1,10 +1,14 @@
 import fc from "fast-check";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { getCatalog, getProgram } from "./catalog";
 import { buildRequest, computeProgram, type Facts, type MemberSpec } from "./request-builder";
 import { tools } from "./tools";
 import { engineAvailable, memberCheck, numericOutput } from "../../scripts/snap-scenarios";
+
+// The tools don't give the credits for now (withheld-results.ts). This file
+// tests how they calculate and explain them without that list.
+vi.mock("./withheld-results.json", () => ({ default: {} }));
 
 // Asked "What's the maximum earned income tax credit for a family with two
 // children in tax year 2026?", gpt-6-luna headlined $664 on 2026-10-25.

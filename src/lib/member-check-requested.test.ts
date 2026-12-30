@@ -148,16 +148,17 @@ describe("results for a member gate that is also a requested output, canned resp
   });
 
   it("a lookup of the gate itself says who fails it", async () => {
-    cannedEngine(fl);
-    const { period, members } = mixed(fl);
+    // On the tax program: the tools give no SNAP result for Florida, nor for a
+    // household in which somebody can't get SNAP.
+    cannedEngine(fiit, "person:2", [SENIOR_GATE]);
     const result = (await tools.lookup_value.execute!(
-      { program: fl.slug, output: GATE, period, members },
+      { program: fiit.slug, output: SENIOR_GATE, period: "2026", members: [{ facts: { is_taxpayer: true, age: 70 } }, { facts: { age: 40 } }] },
       { toolCallId: "member-check-requested-test", messages: [] }
     )) as Record<string, any>;
     expect(result.value).toBe("holds");
     expect(result.member_checks).toEqual([
-      { member: 1, checks: [expect.objectContaining({ name: GATE, value: "holds" })] },
-      { member: 2, checks: [expect.objectContaining({ name: GATE, value: "not_holds" })] },
+      { member: 1, checks: [expect.objectContaining({ name: SENIOR_GATE, value: "holds" })] },
+      { member: 2, checks: [expect.objectContaining({ name: SENIOR_GATE, value: "not_holds" })] },
     ]);
   });
 

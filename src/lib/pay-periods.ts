@@ -6,6 +6,8 @@
  * Massachusetts, North Carolina and South Carolina have such a rule too, but
  * this repository's catalog doesn't hold their factors, so they stay on 4.33.
  */
+import { isPaused } from "./paused-programs";
+
 export const DEFAULT_WEEKLY_FACTOR = 4.33;
 
 export interface PayPeriodRule {
@@ -37,9 +39,10 @@ export const PAY_PERIOD_RULES: readonly PayPeriodRule[] = [
   },
 ];
 
-/** The instruction to the model, one line. */
+/** The instruction to the model, one line. A paused program gets no run, so its
+ *  factors stay out until it comes back. */
 export function payPeriodInstruction(): string {
-  const states = PAY_PERIOD_RULES.map(
+  const states = PAY_PERIOD_RULES.filter((rule) => !isPaused(rule.program)).map(
     (rule) => `${rule.state} SNAP (\`${rule.program}\`): weekly × ${rule.weekly}, every two weeks × ${rule.biweekly} (${rule.source})`,
   ).join("; ");
   return `Weekly pay to monthly income: the factor depends on the program you run. ${states}. For every other program, those states' own other programs included: weekly × ${DEFAULT_WEEKLY_FACTOR}. When you compare programs, convert the pay for each one separately.`;

@@ -27,10 +27,17 @@ function argSummary(inv: ToolInvocation): string | null {
   return parts.length ? parts.join(" · ") : null;
 }
 
+/** Whether the card shows an error in place of a result. It then shows none of
+ *  the notes that came with it. */
+export function showsError(invocation: ToolInvocation): boolean {
+  const result = "result" in invocation ? invocation.result : undefined;
+  return invocation.state === "result" && !!result && typeof result === "object" && "error" in result;
+}
+
 export function ToolCallCard({ invocation, programCoverage = {}, hiddenNotes = [] }: Props) {
   const status = invocation.state;
   const result = "result" in invocation ? invocation.result : undefined;
-  const hasError = status === "result" && result && typeof result === "object" && "error" in result;
+  const hasError = showsError(invocation);
   const summary = argSummary(invocation);
   const slug = invocation.args?.program ?? result?.program ?? result?.slug;
   const coverageStatus = typeof slug === "string" ? programCoverage[slug] : undefined;
@@ -447,9 +454,13 @@ function CitationCard({ result }: { result: any }) {
         <div style={{ color: "#374151", fontSize: 12, marginTop: 4, lineHeight: 1.5 }}>{result.body_excerpt}</div>
       ) : (
         <div className="tool-foot">
-          {result.resolution === "not_found"
-            ? "The Axiom corpus has no text for this legal id yet."
-            : "The Axiom corpus has this document but no body text."}
+          {result.resolution === "not_fetched"
+            ? "No excerpt is available here."
+            : result.resolution === "unavailable"
+              ? "The text isn’t available right now."
+              : result.resolution === "not_found"
+                ? "The Axiom corpus has no text for this legal id yet."
+                : "The Axiom corpus has this document but no body text."}
         </div>
       )}
       {result.amended_by && <AmendedProvision amended={result.amended_by} />}

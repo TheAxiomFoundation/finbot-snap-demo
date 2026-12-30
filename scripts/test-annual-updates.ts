@@ -32,7 +32,7 @@ import {
 import { getCatalog, getProgram, type CatalogProgram } from "../src/lib/catalog";
 import { buildRequest, computeProgram, type Facts, type MemberSpec } from "../src/lib/request-builder";
 import { tools } from "../src/lib/tools";
-import { skipWithoutEngine } from "./snap-scenarios";
+import { answers, skipWithoutEngine } from "./snap-scenarios";
 
 const DUE = "2026-10-01";
 /** Programs whose headline reaches an annually reissued parameter under the
@@ -216,9 +216,10 @@ async function engineChecks() {
 
   // The assistant's own tool path — exactly what the model reads.
   const ctx = { toolCallId: "annual-updates", messages: [] } as never;
+  const answered = answers("us-co-snap");
   const compute = (period: string) =>
     (tools.compute as unknown as { execute: (a: unknown, c: never) => Promise<Record<string, any>> }).execute(
-      { program: "us-co-snap", period, facts: { household_size: 1 } },
+      { program: "us-co-snap", period, ...answered, facts: { household_size: 1, ...answered.facts } },
       ctx
     );
   const [september, october] = await Promise.all([compute("2026-09"), compute("2026-10")]);

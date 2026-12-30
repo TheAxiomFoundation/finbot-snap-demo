@@ -6,13 +6,16 @@
  * Runs every non-auxiliary bool input of every SNAP program through the
  * assistant's own tool path (tools.compute), flipped from its default, for a
  * 1-person citizen household earning 307% of the 2025 guideline. Blocked
- * inputs must come back as not_settable_input errors. Needs the engine
+ * inputs must come back as not_settable_input errors. A paused program must be
+ * refused as a whole, and is scanned again once its line in paused-programs.ts
+ * is gone. Needs the engine
  * (AXIOM_ENGINE_URL, or AXIOM_RULES_ENGINE_BINARY + AXIOM_ARTIFACTS_DIR).
  */
 import { getCatalog } from "../src/lib/catalog";
+import { isPaused } from "../src/lib/paused-programs";
 import { ASSISTANT_UNSETTABLE_INPUTS } from "../src/lib/request-builder";
 import { tools } from "../src/lib/tools";
-import { checkpoint, CHECKPOINT_DIR, skipWithoutEngine } from "./snap-scenarios";
+import { answers, checkpoint, CHECKPOINT_DIR, skipWithoutEngine } from "./snap-scenarios";
 
 const PERIOD = "2026-09";
 const EARNED = Math.ceil((15650 / 12) * 3.07);
@@ -57,15 +60,24 @@ async function main() {
   for (const program of getCatalog().programs.filter((p) => p.program_id === "snap")) {
     const names = new Set(Object.values(program.inputs).flat().map((s) => s.name));
     const earnedSlot = names.has("snap_gross_monthly_earned_income") ? "snap_gross_monthly_earned_income" : "snap_countable_earned_income";
-    const base = { household_size: 1, [earnedSlot]: EARNED };
+    const answered = answers(program.slug);
+    const base = { household_size: 1, [earnedSlot]: EARNED, ...answered.facts };
     const member = { member_is_us_citizen: true, member_age: 35 };
     const outcome = (r: any) => {
       const eligible = r.outputs?.find((o: any) => o.name === "snap_eligible")?.value;
       const benefit = r.outputs?.find((o: any) => o.name === "snap_benefit")?.value;
       return { eligible, benefit, awarded: eligible === "holds" || (typeof benefit === "number" && benefit > 0) };
     };
-    const baseline = outcome(await (tools.compute as any).execute({ program: program.slug, period: PERIOD, facts: base, members: [{ facts: member }] }, ctx));
+    const first = await (tools.compute as any).execute({ program: program.slug, period: PERIOD, facts: base, members: [{ facts: member }] }, ctx);
     calls++;
+    if (isPaused(program.slug)) {
+      const refused = first.kind === "program_paused" && first.outputs === undefined;
+      if (!refused) unexpected++;
+      rows.push({ program: program.slug, input: "(baseline)", value: true, result: String(first.kind), status: refused ? "paused" : "UNEXPECTED" });
+      console.log(`${refused ? "ok  " : "FAIL"} ${program.slug}: ${refused ? "paused, refused as a whole" : "paused, but the tool path did not refuse it"}`);
+      continue;
+    }
+    const baseline = outcome(first);
     if (ASSUMED_ELIGIBLE.has(program.slug)) {
       // Its flips all inherit the eligible baseline, so check its blocked inputs directly.
       for (const input of Object.keys(ASSISTANT_UNSETTABLE_INPUTS[program.slug] ?? {})) {
@@ -96,6 +108,9 @@ async function main() {
         };
         const r = await (tools.compute as any).execute(args, ctx);
         calls++;
+        // No award: Colorado gives no "not eligible" (snap-undetermined.ts), and
+        // a student of unknown hours is asked about them (snap-members.ts).
+        if (r.kind === "snap_not_determined" || r.kind === "student_facts_missing") continue;
         if (r.error) {
           // Only the assistant's blocked inputs may error here; anything else
           // is a broken scan, not a pass.
@@ -132,7 +147,7 @@ async function main() {
   // Every listed input that is a bool the scan flips must have been seen
   // blocked. This takes its expectations from ASSISTANT_UNSETTABLE_INPUTS, so
   // it can't notice an entry being removed; bbce-inputs.test.ts pins the list.
-  for (const [slug, inputs] of Object.entries(ASSISTANT_UNSETTABLE_INPUTS)) {
+  for (const [slug, inputs] of Object.entries(ASSISTANT_UNSETTABLE_INPUTS).filter(([slug]) => !isPaused(slug))) {
     const program = getCatalog().programs.find((p) => p.slug === slug);
     for (const input of Object.keys(inputs)) {
       const slot = program && Object.values(program.inputs).flat().find((s) => s.name === input);

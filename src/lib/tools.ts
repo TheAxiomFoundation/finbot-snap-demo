@@ -14,26 +14,37 @@ import { z } from "zod";
 import { getCatalog, getProgram, searchOutputs, type CatalogProgram } from "./catalog";
 import { citationUrl, fetchCitation } from "./citations";
 import { programDisclosures } from "./catalog-overlay";
+import { computeProgram } from "./missing-number";
 import { describeProgramPayload } from "./describe";
 import { EngineError } from "./engine";
+import { isPaused, pausedReply, pausedSnapOf } from "./paused-programs";
 import {
   UnknownInputError,
   UnknownOutputError,
+  NotBooleanInputError,
   NotSettableInputError,
   NotMemberInputError,
   NoMemberEntityError,
   UnitFactUnsetError,
   UnknownRelationError,
-  computeProgram,
+  UnstatedCitizenshipError,
+  buildRequest,
   defaultPeriodFor,
   labelFor,
   lookupAmendment,
   memberCountSlotNames,
   nearestNames,
   resolveOutput,
+  type BuildOptions,
   type RuleProvenance,
   type Stamps,
 } from "./request-builder";
+import { FIRST_MONTH, resultOf, takenAsGiven, type Given } from "./snap-given";
+import { sentencesUnder } from "./snap-cases";
+import { ageContradiction, questionBefore, SNAP_TABLE_VALUES, type ChatTurn, type HouseholdQuestion } from "./snap-household";
+import { memberRefusal, memberRules, type MemberRefusal } from "./snap-members";
+import { undeterminedSnap } from "./snap-undetermined";
+import { shownProgram, withheldFor, withheldReply, withoutWithheld } from "./withheld-results";
 
 const FactsSchema = z
   .record(z.union([z.boolean(), z.number(), z.string()]))
@@ -65,13 +76,43 @@ const PeriodSchema = z
     "Evaluation period, YYYY-MM or YYYY, subject to encoded formula and parameter coverage. Defaults to the current month (current year for annual programs) — only pass this when the user asks about a different time. A missing formula version or parameter value returns a coverage limitation instead of an amount or eligibility verdict."
   );
 
-function programOr404(slug: string): CatalogProgram | { error: string; known_slugs: string[] } {
+type PausedProgram = { error: string; kind: "program_paused"; program: string; hint: string };
+
+function pausedProgram(slug: string): PausedProgram {
+  return {
+    error: pausedReply(slug),
+    kind: "program_paused",
+    program: slug,
+    hint: "Reply with the sentences in `error`, word for word. Give no amount, limit or eligibility opinion for this program from memory, the federal rules, a legal text or another State's program, and don't try another tool to get one.",
+  };
+}
+
+/** The paused SNAP program that a value of this program belongs to, or null. */
+function pausedSnapNamed(program: CatalogProgram, output?: string): string | null {
+  const asked = program.outputs.find((o) => o.name === output || (o.id !== null && o.id === output));
+  return (asked && pausedSnapOf(program, asked)) ?? null;
+}
+
+/** The program, or the error to return in its place. describe_program,
+ *  compute and lookup_value all start here, so a paused program never reaches
+ *  the engine and its inputs are never offered. A food stamp value looked up
+ *  under a paused cash program gets the reply for that State's SNAP. */
+function programOr404(slug: string, output?: string): CatalogProgram | PausedProgram | { error: string; known_slugs: string[] } {
   const program = getProgram(slug);
+  if (program && isPaused(program.slug)) return pausedProgram(pausedSnapNamed(program, output) ?? program.slug);
   if (program) return program;
   return {
     error: `unknown program: ${slug}`,
     known_slugs: nearestNames(slug, getCatalog().programs.map((p) => p.slug), 8),
   };
+}
+
+/** The question to put before this SNAP result, or null. A wrong input name
+ *  comes before it: buildRequest throws the error that names it. */
+function beforeSnap(options: BuildOptions, tableValue: boolean, chat?: readonly ChatTurn[]): HouseholdQuestion | null {
+  const question = (chat && questionBefore(options.program, chat, tableValue)) ?? (tableValue ? null : ageContradiction(options.program, options));
+  if (question) buildRequest(options);
+  return question;
 }
 
 function isErr(x: unknown): x is { error: string } {
@@ -111,6 +152,28 @@ function asToolError(err: unknown, program: CatalogProgram, requestedPeriod?: st
       hint: err.conflicts.length > 0
         ? "members[] and the count fact give two different household sizes. Retry with one: set the count fact to the number of members, or drop members[] if the count is deliberately different (e.g. household members outside the assistance unit). If the user's description gives two sizes, ask which applies."
         : "members[] cannot change this program's result. Drop members[] and put every fact in the top-level facts. If the household size matters, set the program's own count fact from describe_program (inputs_search \"count\" or \"size\") and retry.",
+    };
+  }
+  if (err instanceof NotBooleanInputError) {
+    return {
+      error: err.message,
+      kind: err.kind,
+      given: err.given,
+      hint: "In each place named, replace the value with true or false, without quotes, from what the user said, or ask them. Then retry.",
+    };
+  }
+  if (err instanceof UnstatedCitizenshipError) {
+    return {
+      error: err.message,
+      kind: err.kind,
+      slot: err.slot,
+      given: err.given,
+      hint:
+        `Use what the user said, or ask them; never assume. Then retry with ${err.slot} true or false ` +
+        (err.synthesizedCount === null ? "in the facts of each member named." : "in the top-level facts.") +
+        ((err.synthesizedCount ?? 1) > 1
+          ? ` This household is given only by its size, so top-level facts describe member 1 only: to state citizenship or status for the other ${err.synthesizedCount! - 1}, give one members[] entry per person instead.`
+          : ""),
     };
   }
   if (err instanceof UnknownRelationError) {
@@ -211,19 +274,13 @@ function engineFailure(err: unknown): { error: string; hint: string } {
   };
 }
 
-/** Wrap a tool executor so every object result carries `_ms` (execution time)
- *  and the server logs a timing line. This is how we attribute latency between
- *  engine work (fast) and LLM round-trips (slow). */
-function timed<A, R>(name: string, execute: (args: A) => Promise<R>): (args: A) => Promise<R> {
+/** Wrap a tool executor so every object result carries `_ms` (execution time),
+ *  which the tool cards show. */
+function timed<A, R>(execute: (args: A) => Promise<R>): (args: A) => Promise<R> {
   return async (args: A) => {
     const started = Date.now();
     const result = await execute(args);
     const ms = Date.now() - started;
-    const bytes = JSON.stringify(result)?.length ?? 0;
-    console.log(`[finbot:timing] tool ${name} ${ms}ms ${bytes}B`);
-    if (isErr(result)) {
-      console.warn(`[finbot:tool-error] ${name} args=${JSON.stringify(args)} result=${JSON.stringify(result)}`);
-    }
     if (result && typeof result === "object" && !Array.isArray(result)) {
       return { ...(result as object), _ms: ms } as R;
     }
@@ -246,8 +303,24 @@ export interface ProvenanceAnnotation {
 /** Build the tool set. `onProvenance`, when given, is called once per
  *  compute/lookup_value with the trace-derived rule paths and stamps that
  *  call produced — the model never sees them (see `ProvenanceAnnotation`);
- *  route.ts forwards them to the client as stream annotations instead. */
-export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void) {
+ *  route.ts forwards them to the client as stream annotations instead.
+ *  `chat` is what the visitor and the app wrote so far: with it, no SNAP is
+ *  calculated before the app has put its question (snap-household.ts). The
+ *  route always gives it; scripts and tests of the calculation don't. */
+export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void, chat?: readonly ChatTurn[]) {
+  /** Programs this answer was refused for because a member can't get SNAP. In a
+   *  chat that holds for the rest of the answer: leaving the member out of the
+   *  next call would bring the amount back. */
+  const barredHere = new Map<string, MemberRefusal>();
+  const noteBarred = (refusal: MemberRefusal) => {
+    if (chat && refusal.kind === "member_cannot_get_snap") barredHere.set(refusal.program, refusal);
+  };
+  /** What a SNAP result took as given, for the line under the answer. */
+  const given = (options: BuildOptions, name: string, value: unknown, firstMonth = false): { taken_as_given?: Given } => {
+    if (options.program.program_id !== "snap") return {};
+    const printed_notes = firstMonth ? [] : sentencesUnder(options, name, value);
+    return { taken_as_given: { result: firstMonth ? FIRST_MONTH : resultOf(name, value), facts: takenAsGiven(options), ...(printed_notes.length > 0 && { printed_notes }) } };
+  };
   return {
     list_programs: tool({
       description:
@@ -262,10 +335,11 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           .optional()
           .describe("Case-insensitive multi-word search across all encoded output names in every program. Numbers also match the rule's legal citation ('exemption amount 151' finds 26 USC 151 rules); years and filler words are ignored. If no output matches every word, the closest matches come back with `unmatched_terms`."),
       }),
-      execute: timed("list_programs", async ({ jurisdiction, search }) => {
+      execute: timed(async ({ jurisdiction, search }) => {
         const catalog = getCatalog();
         const programs = catalog.programs
           .filter((p) => !jurisdiction || p.jurisdiction === jurisdiction)
+          .map(shownProgram)
           .map((p) => ({
             slug: p.slug,
             jurisdiction: p.jurisdiction,
@@ -274,8 +348,13 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
             primary_output: p.primary_output,
             published_outputs: p.certified_outputs,
             acknowledged_incomplete: p.acknowledged_incomplete,
+            ...(isPaused(p.slug) && { paused: true }),
           }));
-        const matches = search ? searchOutputs(search, { jurisdiction }) : null;
+        // A paused program's rules stay findable, for questions about the law;
+        // the same rules under another program would be a way round the pause.
+        const matches = search
+          ? searchOutputs(search, { jurisdiction }).filter((m) => !pausedSnapOf(getProgram(m.program)!, m.output))
+          : null;
         return {
           release: catalog.release_tag,
           programs,
@@ -289,6 +368,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
               semantics: m.output.semantics,
               unit: m.output.unit,
               published_output: m.output.certified,
+              ...(withheldFor(m.program, m.output.name) && { not_available: true }),
               ...(m.unmatched && { unmatched_terms: m.unmatched }),
             })),
           }),
@@ -306,7 +386,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           .optional()
           .describe("Case-insensitive filter over input slot names, e.g. 'income' or 'shelter'."),
       }),
-      execute: timed("describe_program", async ({ program: slug, inputs_search }) => {
+      execute: timed(async ({ program: slug, inputs_search }) => {
         const program = programOr404(slug);
         if (isErr(program)) return program;
         return describeProgramPayload(program, inputs_search);
@@ -326,19 +406,32 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           .optional()
           .describe("Additional encoded output names to include in the same run (e.g. intermediate deductions for a breakdown)."),
       }),
-      execute: timed("compute", async ({ program: slug, period, facts, members, extra_outputs }) => {
+      execute: timed(async ({ program: slug, period, facts, members, extra_outputs }) => {
         const program = programOr404(slug);
-        if (isErr(program)) return program;
+        if (isErr(program)) {
+          // A paused cash program refuses the State's paused SNAP beside it.
+          const encoded = getProgram(slug);
+          const refused = (extra_outputs ?? []).flatMap((name) => {
+            const snap = encoded && pausedSnapNamed(encoded, name);
+            return snap ? [{ name, ...pausedProgram(snap) }] : [];
+          });
+          return refused.length > 0 ? { ...program, extra_outputs_errors: refused } : program;
+        }
         try {
           // An unknown extra_outputs name must not fail the whole compute — the
           // main calculation is still valid, and failing it costs the model a
           // full retry round-trip (the dominant latency flake before this).
           // Skip unknown names and report them with suggestions instead.
-          const extraErrors: Array<{ name: string; error: string; suggestions?: string[] }> = [];
+          const extraErrors: Array<{ name: string; error: string; suggestions?: string[]; kind?: string; program?: string }> = [];
           const validExtras = extra_outputs?.filter((name) => {
             try {
-              resolveOutput(program, name);
-              return true;
+              const output = resolveOutput(program, name);
+              const paused = pausedSnapOf(program, output);
+              const withheld = withheldFor(program.slug, output.name);
+              if (paused) extraErrors.push({ name, ...pausedProgram(paused) });
+              else if (withheld) extraErrors.push({ name, ...withheldReply(program.slug, withheld) });
+              else return true;
+              return false;
             } catch (err) {
               if (err instanceof UnknownOutputError) {
                 extraErrors.push({ name, error: err.message, suggestions: err.suggestions });
@@ -347,14 +440,16 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
               throw err;
             }
           });
-          const full = await computeProgram({
-            program,
-            period,
-            facts,
-            members,
-            extraOutputs: validExtras,
-          });
-          const { provenance, stamps, ...result } = full;
+          const options: BuildOptions = { program, period, facts, members, extraOutputs: validExtras };
+          const refusal = beforeSnap(options, false, chat) ?? barredHere.get(program.slug);
+          if (refusal) return refusal;
+          const [full, barred, undetermined] = await Promise.all([computeProgram(options), memberRefusal(options), undeterminedSnap(options)]);
+          if (barred) noteBarred(barred);
+          const withheld = barred ?? undetermined;
+          if (withheld) return withheld;
+          const { provenance, stamps, ...rest } = withoutWithheld(program, full);
+          const headline = rest.outputs.find((o) => o.name === program.primary_output);
+          const result = { ...rest, ...given(options, program.primary_output, headline?.value, rest.not_calculated?.outputs.includes(program.primary_output)) };
           onProvenance?.({ type: "provenance", tool: "compute", program: program.slug, stamps, provenance });
           return extraErrors.length === 0
             ? result
@@ -362,13 +457,12 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
                 ...result,
                 extra_outputs_errors: extraErrors,
                 extra_outputs_note:
-                  "Unknown extra_outputs names were SKIPPED (suggestions listed) — every other output above was computed normally. Re-request a skipped output (once, via a suggested name) only if it is essential to the user's question.",
+                  "These extra_outputs names were SKIPPED (each with its error, an unknown name with suggestions) — every other output above was computed normally. Re-request a skipped output (once, via a suggested name) only if it is essential to the user's question.",
               };
         } catch (err) {
           try {
             return asToolError(err, program, period);
           } catch {
-            console.error("[finbot] compute failed:", err, "program:", slug, "facts:", facts);
             return engineFailure(err);
           }
         }
@@ -385,18 +479,27 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
         facts: FactsSchema.optional(),
         members: MembersSchema.optional(),
       }),
-      execute: timed("lookup_value", async ({ program: slug, output, period, facts, members }) => {
-        const program = programOr404(slug);
+      execute: timed(async ({ program: slug, output, period, facts, members }) => {
+        const program = programOr404(slug, output);
         if (isErr(program)) return program;
         try {
           const meta = resolveOutput(program, output);
-          const shaped = await computeProgram({
-            program,
-            period,
-            facts,
-            members,
-            outputsOverride: [meta.name],
-          });
+          const paused = pausedSnapOf(program, meta);
+          if (paused) return pausedProgram(paused);
+          const reason = withheldFor(program.slug, meta.name);
+          if (reason) return withheldReply(program.slug, reason);
+          const options: BuildOptions = { program, period, facts, members, outputsOverride: [meta.name] };
+          const tableValue = SNAP_TABLE_VALUES.has(meta.name);
+          const refusal = beforeSnap(options, tableValue, chat) ?? (tableValue ? undefined : barredHere.get(program.slug));
+          if (refusal) return refusal;
+          const personal = memberRules(program).some((rule) => rule.name === meta.name);
+          const [full, barred, undetermined] = await Promise.all([
+            computeProgram(options), tableValue ? null : memberRefusal(options), tableValue ? null : undeterminedSnap(options, personal),
+          ]);
+          if (barred) noteBarred(barred);
+          const withheld = barred ?? undetermined;
+          if (withheld) return withheld;
+          const shaped = withoutWithheld(program, full);
           onProvenance?.({
             type: "provenance",
             tool: "lookup_value",
@@ -419,11 +522,12 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
             semantics: meta.semantics,
             unit: meta.unit,
             value: value?.value ?? null,
+            ...(shaped.not_calculated && { not_calculated: shaped.not_calculated }),
             // With a members list: the gates this value counts members
             // through, or the looked-up gate itself (`value` is member 1's),
             // per member, read like compute's.
             ...(shaped.member_checks && { member_checks: shaped.member_checks }),
-            ...(meta.semantics === "judgment" && (meta.requires || value?.requires_any) && {
+            ...(!shaped.not_calculated && meta.semantics === "judgment" && (meta.requires || value?.requires_any) && {
               ...(requires && { requires }),
               ...(value?.requires_any && { requires_any: value.requires_any }),
               ...(meta.requires_partial && { requires_partial: true }),
@@ -437,12 +541,12 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
             url: meta.id ? citationUrl(meta.id) : null,
             ...(amended && { amended_by: amended }),
             applied: shaped.applied,
+            ...(!tableValue && given(options, meta.name, value?.value, shaped.not_calculated !== undefined)),
           };
         } catch (err) {
           try {
             return asToolError(err, program, period);
           } catch {
-            console.error("[finbot] lookup_value failed:", err, "program:", slug, "output:", output);
             return engineFailure(err);
           }
         }
@@ -457,14 +561,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           .string()
           .describe("Legal id from a compute/lookup result or citation list. Strip any '#rule_name' suffix."),
       }),
-      execute: timed("fetch_citation", async ({ legal_id }) => {
-        try {
-          return await fetchCitation(legal_id);
-        } catch (err) {
-          console.error("[finbot] fetch_citation failed:", err);
-          throw err;
-        }
-      }),
+      execute: timed(({ legal_id }) => fetchCitation(legal_id)),
     }),
   };
 }
