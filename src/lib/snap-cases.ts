@@ -184,8 +184,13 @@ const LINES: Record<string, readonly Line[]> = {
   ],
 };
 
+/** Beside the $0 of a student who lives alone: who counts in the household even if nobody spoke of them. A spouse, a
+ *  child under 22 and, for somebody under 22, a parent always count; others do who buy and make food together (7 CFR 273.1(a) and (b)(1)). */
+export const WHO_COUNTS =
+  "A child of yours under 22 who lives with you counts in your household, and so do your spouse, a parent while you're under 22 and anybody you buy and make food with: with any of them the answer can change.";
+
 /** The sentences under a benefit, in their order. */
-export const LINE_SENTENCES = Object.values(LINES).flat().flatMap(({ under }) => under ?? []);
+export const LINE_SENTENCES = [WHO_COUNTS, ...Object.values(LINES).flat().flatMap(({ under }) => under ?? [])];
 
 /** What exempts a student at any age (7 CFR 273.5(b)), with the inputs under which somebody has spoken about it. */
 const EXEMPTIONS: ReadonlyArray<{ words: string; about: RegExp }> = [
@@ -195,7 +200,7 @@ const EXEMPTIONS: ReadonlyArray<{ words: string; about: RegExp }> = [
 ];
 
 /** What a $0 takes as given that a student who lives alone gets by the student
- *  rule. The rule isn't asked for anybody else. */
+ *  rule, and who else would count. The rule isn't asked for anybody else. */
 async function studentLine(options: BuildOptions): Promise<Line[]> {
   const [own] = memberFacts(options);
   if (householdSize(options) !== 1 || !inCollege(own) || own.enrolled_at_least_half_time !== true) return [];
@@ -203,7 +208,7 @@ async function studentLine(options: BuildOptions): Promise<Line[]> {
   if (liftedCauses(options, 1).has("student_rule")) return [];
   if ((await readResults(options, ["snap_member_student_eligible"]))?.values.snap_member_student_eligible !== "not_holds") return [];
   const open = partlyExempt(own, options.facts ?? {}) ? [] : EXEMPTIONS.filter(({ about }) => !Object.keys(own).some((name) => about.test(name))).map(({ words }) => words);
-  return [{ when: () => true, given: open.length > 0 ? `no exemption for students applies, such as ${open.join(", ").replace(/, ([^,]*)$/, " or $1")}` : "no other exemption for students applies", for_benefit: true }];
+  return [{ when: () => true, under: WHO_COUNTS }, { when: () => true, given: open.length > 0 ? `no exemption for students applies, such as ${open.join(", ").replace(/, ([^,]*)$/, " or $1")}` : "no other exemption for students applies", for_benefit: true }];
 }
 
 /** The lines that hold for a household. None where the engine gives no amount,
