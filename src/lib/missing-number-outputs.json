@@ -20,5 +20,53 @@
     "first_full_month_benefit_level": [
       "initial_month_benefit_level"
     ]
+  },
+  "us-fiit": {
+    "taxable_income": [
+      "adjusted_net_capital_gain_limited",
+      "alternative_minimum_tax",
+      "amt_base_tax",
+      "amt_excluded_deductions",
+      "amt_exemption",
+      "amt_exemption_before_kiddie_tax_limit",
+      "amt_exemption_phaseout",
+      "amt_higher_base_tax",
+      "amt_income",
+      "amt_income_for_exemption_offset",
+      "amt_income_less_exemptions",
+      "amt_lower_base_tax",
+      "amt_separate_addition",
+      "amt_tax_before_foreign_tax_credit",
+      "capital_gains_28_percent_rate_gain_tax",
+      "capital_gains_excluded_from_taxable_income",
+      "capital_gains_in_fifteen_percent_bracket",
+      "capital_gains_in_twenty_percent_bracket",
+      "capital_gains_in_zero_rate_bracket",
+      "capital_gains_tax",
+      "income_less_adjusted_net_capital_gain",
+      "income_tax_before_credits",
+      "income_tax_before_refundable_credits",
+      "income_tax_capped_non_refundable_credits",
+      "income_tax_main_rates",
+      "income_tax_unavailable_non_refundable_credits",
+      "main_capital_gains_tax",
+      "non_capital_gain_taxable_income",
+      "ordinary_taxable_income",
+      "regular_tax_after_ordinary_ftc",
+      "regular_tax_before_credits",
+      "section_55_verified_domain_is_satisfied",
+      "taxable_unrecaptured_section_1250_gain",
+      "tentative_minimum_tax_after_amtftc",
+      "unrecaptured_section_1250_gain_tax"
+    ]
+  },
+  "us-ny-income-tax": {
+    "ny_pit_pilot_state_taxable_income": [
+      "ny_pit_pilot_head_of_household_bracket_selector",
+      "ny_pit_pilot_joint_or_surviving_bracket_selector",
+      "ny_pit_pilot_main_income_tax",
+      "ny_pit_pilot_single_or_separate_bracket_selector",
+      "ny_pit_pilot_taxable_income"
+    ]
   }
 }

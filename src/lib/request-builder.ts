@@ -42,6 +42,7 @@ import { amendmentRef, appliedAmendment, type AmendmentRef } from "./amendments"
 import { citationUrl } from "./citations";
 import artifactsLock from "../../artifacts.lock.json";
 import { programDisclosures } from "./catalog-overlay";
+import { addedFacts, apart } from "./snap-added-facts";
 import type { AssumedMemberSlot } from "./assumed-slots";
 import { annualUpdateDisclosure, annualUpdateWarning, overdueAnnualUpdates, periodStartDate } from "./annual-updates";
 import { allowanceSlots, allowanceWarning, defaultedAllowanceFlags, noAllowanceNote } from "./added-allowances";
@@ -140,6 +141,13 @@ export const ASSISTANT_UNSETTABLE_INPUTS: Record<string, Record<string, { state:
     },
   },
 };
+
+/** The inputs for a minimum wage. These rules on work and students go by the federal one and not by a State's own
+ *  (7 U.S.C. 2015(o)(3)(D); 7 CFR 273.5(b)(5) and 273.7(b)(1)(vii)), so a call can't state another. */
+export const [FEDERAL_WAGE, GENERAL_WAGE] = ["federal_minimum_wage", "federal_or_state_minimum_wage"];
+/** The federal minimum wage as the inputs of SNAP in three States hold it, or null for another program. */
+export const federalWage = ({ slug, inputs, member_entity }: CatalogProgram): number | null =>
+  ["us-ca-snap", "us-co-snap", "us-ny-snap"].includes(slug) ? Number(inputs[member_entity!].find(({ name }) => name === GENERAL_WAGE)!.default) : null;
 
 export class NotSettableInputError extends Error {
   readonly kind = "not_settable_input";
@@ -640,6 +648,10 @@ const MEMBER_ASSUMPTIONS: MemberAssumption[] = [
   },
 ];
 
+/** New York's care costs that count, and whether the household pays for care itself. */
+export const CARE_COST = "snap_allowable_monthly_dependent_care_expenses";
+export const PAYS_FOR_CARE = "household_has_out_of_pocket_dependent_care_expenses";
+
 /** Member-scope slots whose top-level value is the unit's own return, and the
  *  member facts that put a member on that return. us-fiit records
  *  filing_status on Person too: the status of the return the individual
@@ -653,8 +665,17 @@ const RETURN_SCOPED_MEMBER_FACTS: Record<string, { slots: string[]; filerRoles: 
   "us-fiit": { slots: ["filing_status"], filerRoles: ["is_taxpayer", "is_spouse_of_taxpayer"] },
 };
 
-export function buildRequest(options: BuildOptions): BuiltRequest {
-  const { program } = options;
+export function buildRequest(given: BuildOptions): BuiltRequest {
+  const { program } = given;
+  // The app's own facts are checked like the others, and go no further.
+  const members = given.members?.map((member) => ({ ...member, facts: member.facts && apart(program.slug, member.facts) }));
+  const own = apart(program.slug, given.facts);
+  const notYesOrNo = givenFacts(
+    [["top-level facts", own.added], ...(members ?? []).map(({ facts }, i): [string, Facts | undefined] => [`member ${i + 1}`, facts?.added])],
+    (_name, value) => typeof value !== "boolean" && value != null
+  );
+  if (notYesOrNo.length > 0) throw new NotBooleanInputError(notYesOrNo);
+  const options: BuildOptions = { ...given, ...(given.facts && { facts: own.rules }), ...(members && { members: members.map((member) => ({ ...member, facts: member.facts?.rules })) }) };
   const facts = { ...(options.facts ?? {}) };
   const notes: string[] = [];
   const resolved = resolvePeriod(program, options.period);
@@ -689,7 +710,7 @@ export function buildRequest(options: BuildOptions): BuiltRequest {
   // trap, not the fix.
   const suggestSlots = (needle: string): string[] => {
     const slots = [...slotsByName.values()];
-    const onPath = nearestNames(needle, slots.filter((s) => !s.aux).map((s) => s.name), 5);
+    const onPath = nearestNames(needle, [...slots.filter((s) => !s.aux), ...addedFacts(program.slug)].map((s) => s.name), 5);
     const aux = nearestNames(needle, slots.filter((s) => s.aux).map((s) => s.name), 2);
     return [...onPath, ...aux.filter((n) => !onPath.includes(n))].slice(0, 5);
   };
@@ -794,6 +815,14 @@ export function buildRequest(options: BuildOptions): BuiltRequest {
     derivedFacts[slot] = hasEarned;
     notes.push(`Derived ${slot}=${hasEarned} from ${earnedSlot}=${earned}; disclose this in Assumptions.`);
     disclosures.push(`New York: the household's earned-income input was set from the earnings given (${hasEarned ? "has" : "no"} earned income).`);
+    // The 200% path asks whether the household pays for care itself. A care cost that counts says so; no cost says
+    // nothing, and a stated answer stays.
+    if (Number(facts[CARE_COST] ?? 0) > 0 && facts[PAYS_FOR_CARE] === undefined) {
+      facts[PAYS_FOR_CARE] = true;
+      derivedFacts[PAYS_FOR_CARE] = true;
+      notes.push(`Derived ${PAYS_FOR_CARE}=true from ${CARE_COST}=${facts[CARE_COST]}; disclose this in Assumptions.`);
+      disclosures.push("New York: the household's input on care costs of its own was set from the care costs given (pays for care).");
+    }
   }
 
   // Facts landing on auxiliary slots (not reachable from any certified
@@ -1625,7 +1654,7 @@ export interface ShapedResult {
   primary_output: string;
   outputs: ShapedOutput[];
   /** Outputs without a value, and why (missing-number.ts). */
-  not_calculated?: { outputs: string[]; missing_inputs: string[]; hint: string };
+  not_calculated?: { outputs: string[]; missing_inputs: string[]; question?: string; hint: string };
   /** Per member, the judgments gating whether that member counts inside
    *  relation aggregators, with `requires` (the facts to set) and
    *  `failed_because` attached on failure. */

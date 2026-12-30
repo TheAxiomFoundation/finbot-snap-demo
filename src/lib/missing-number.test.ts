@@ -10,7 +10,9 @@ import lists from "./missing-number-outputs.json";
 import { withholdMissing } from "./missing-number";
 import { computeProgram as calculate, type Facts, type ShapedOutput, type ShapedResult } from "./request-builder";
 import { createTools, type ProvenanceAnnotation } from "./tools";
-import { takenAsGiven } from "./snap-given";
+import { linesFor, withLines } from "./snap-cases";
+import { takenAsGiven, type Given } from "./snap-given";
+import { CANNOT_TELL } from "./snap-members";
 
 const hasEngine = engineAvailable();
 if (process.env.REQUIRE_ENGINE === "1" && !hasEngine) {
@@ -77,8 +79,13 @@ describe.skipIf(!hasEngine)("SNAP for the first month, on the compiled rules", (
     const options = { program: getProgram(slug)!, period, facts, members, extraOutputs };
     const { provenance: _provenance, stamps: _stamps, ...result } = await calculate(options);
     const amount = result.outputs.find((o) => o.name === "snap_benefit")!.value as number;
-    return { ...result, taken_as_given: { result: `$${amount}`, facts: takenAsGiven(options) } };
+    const { sentences, not_asked } = withLines(await linesFor(options), "snap_benefit", amount);
+    return {
+      ...result,
+      taken_as_given: { result: `$${amount}`, facts: takenAsGiven(options), ...(not_asked && { not_asked }), ...(sentences.length > 0 && { sentences }) },
+    };
   }
+  const without = ({ sentences: _sentences, ...given }: Given) => given;
   const withheld = (result: Awaited<ReturnType<typeof before>>) => ({
     ...result,
     outputs: result.outputs.map((o) => (o.name === "snap_benefit" ? { ...o, value: null } : o)),
@@ -91,7 +98,7 @@ describe.skipIf(!hasEngine)("SNAP for the first month, on the compiled rules", (
       outputs: ["snap_benefit"], missing_inputs: [SHARE],
       hint: expect.stringMatching(/^snap_benefit has no value for the first month\. .* For a full month's amount, calculate snap_benefit without household_initial_month, and say that it is a full month's\.$/),
     },
-    taken_as_given: { ...result.taken_as_given, result: "The first month" },
+    taken_as_given: { ...without(result.taken_as_given), result: "The first month" },
   });
   const snap = async (program: string, facts: Facts, members?: Members, extra_outputs?: string[]) => (await run("compute", { program, facts, members, extra_outputs })).result;
 
@@ -140,9 +147,10 @@ describe.skipIf(!hasEngine)("SNAP for the first month, on the compiled rules", (
     expect([outputOf(both, "snap_benefit")?.value, outputOf(both, issued)?.value, both.not_calculated!.outputs]).toEqual([null, null, ["snap_benefit", issued]]);
     const elsewhere = { ...facts, household_lives_in_application_state: false };
     expect(await snap(slug, elsewhere, undefined, [issued])).toEqual(await before(slug, elsewhere, undefined, [issued]));
-    for (const more of [...[false, true, "", " ", -5].map((share): Facts => ({ [SHARE]: share })), ...(slug === "us-ca-snap" ? UNREAD : [])]) {
+    for (const more of [false, true, "", " ", -5].map((share): Facts => ({ [SHARE]: share }))) {
       expect(outputOf(await snap(slug, { ...facts, ...more }), "snap_benefit")?.value, JSON.stringify(more)).toBeNull();
     }
+    for (const more of slug === "us-ca-snap" ? UNREAD : []) expect(JSON.stringify(await snap(slug, { ...facts, ...more })), JSON.stringify(more)).not.toMatch(/"value":\d/);
   });
 
   /** The amounts on the way to the benefit that can be asked for by themselves. */
@@ -226,11 +234,16 @@ describe.skipIf(!hasEngine)("SNAP for the first month, on the compiled rules", (
     }
   }, 60_000);
 
-  it("California: still warns that an input on the first month reaches no result, whatever is asked for", async () => {
+  it("California: beside an input on the first month that reaches no result there is a warning on it, or no SNAP result", async () => {
     const slug = "us-ca-snap";
     for (const unread of UNREAD) {
       const facts = { ...answers(slug).facts, ...FLAG, ...unread };
       for (const result of [await snap(slug, facts), await look(slug, "snap_benefit", facts), await look(slug, "snap_maximum_allotment", facts)]) {
+        // A fact that nobody has judged harmless leaves no result to warn beside.
+        if ("error" in result) {
+          expect(result.error).toBe(CANNOT_TELL);
+          continue;
+        }
         for (const name of Object.keys(unread)) expect(result.applied.notes.filter((note) => note.startsWith(`WARNING: fact "${name}"`)), name).toHaveLength(1);
       }
     }
@@ -266,7 +279,9 @@ describe.skipIf(!hasEngine)("SNAP for the first month, on the compiled rules", (
     const slug = "us-co-snap";
     for (const [day, income] of [["2026-01-16", 0], ["2026-01-01", 1_139], ["2025-12-16", 0]] as const) {
       const facts = { ...answers(slug).facts, initial_application_month: true, application_date: day, other_gain_or_benefit_payments: income };
-      expect(await snap(slug, facts, undefined, ["snap_allotment"]), day).toEqual(await before(slug, facts, undefined, ["snap_allotment"]));
+      const { taken_as_given, ...rest } = (await snap(slug, facts, undefined, ["snap_allotment"])) as unknown as { taken_as_given: { closing?: string } };
+      const { closing: _closing, ...given } = taken_as_given;
+      expect({ ...rest, taken_as_given: given }, day).toEqual(await before(slug, facts, undefined, ["snap_allotment"]));
     }
   });
 });

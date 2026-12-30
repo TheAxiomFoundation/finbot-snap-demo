@@ -115,12 +115,6 @@ export const CATALOG_OVERLAY: Record<string, ProgramOverlay> = {
       household_intends_to_build_permanent_home_on_property: "True only if the household owns no home. With a home, the land may count: refer the user to the county office.",
     },
   },
-  "us-ny-snap": {
-    hints: {
-      // 18 NYCRR 387.12(f)(3)(v)
-      household_billed_separately_for_non_telephone_standard_utility: "If another household shares the bill, the amount may be lower: say so and refer the user to the SNAP office.",
-    },
-  },
   "us-ma-snap": {
     notes: ["Axiom can't apply Massachusetts's broad-based categorical eligibility yet. A $0 for a household with gross income above the 130% limit but within the state's higher BBCE limit is not a determination; it may still qualify."],
   },

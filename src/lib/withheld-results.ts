@@ -150,30 +150,82 @@ type Outcome = { toolName: string; args: unknown; result: unknown };
 
 /** The federal tax itself, and the tax at the main rates that it's made of. */
 const TAX_FIGURES = ["regular_tax_before_credits", "income_tax_main_rates"];
-/** The gains that have lower rates of their own. */
+/** Gains and dividends that can have rates of their own. */
 const GAINS = ["long_term_capital_gains", "qualified_dividend_income", "capital_gains_28_percent_rate_gain", "unrecaptured_section_1250_gain"];
+/** Every figure that is a tax. The tax at the ordinary rates doesn't hold the one on gains, nor the other way round. */
+const GAINS_TAXES = ["capital_gains_tax", "main_capital_gains_tax", "unrecaptured_section_1250_gain_tax", "capital_gains_28_percent_rate_gain_tax"];
+const TAXES = [...TAX_FIGURES, ...GAINS_TAXES];
+/** The filing statuses by the number that the rules read. Any other number has
+ *  the rates for a single person there, and so does a status that nobody stated. */
+const FILING = ["as single", "jointly", "separately", "as head of household", "as a surviving spouse"];
+/** Whether a call gave a result, for any program. */
+const gave = ({ toolName, result }: Outcome) => ["compute", "lookup_value"].includes(toolName) && !(result as { error?: string } | null)?.error;
 
-/** The line under an answer with a federal tax on a taxable income that the call
- *  stated, or null. It speaks of the lower rates on long-term gains when one of
- *  the answer's calculations had such gains and none gave their tax. */
+/** A call for the federal tax: what it gave, and what it stated. */
+function federal(outcome: Outcome): { outputs: Array<{ name?: string; value?: unknown }>; stated: Record<string, unknown> } | null {
+  const { program } = (outcome.args ?? {}) as { program?: string };
+  const result = (outcome.result ?? {}) as Partial<ShapedResult> & { name?: string; value?: unknown };
+  if (program === undefined || !WITHHELD_RESULTS[program] || !gave(outcome)) return null;
+  return { outputs: result.outputs ?? [result], stated: result.applied?.facts_applied ?? {} };
+}
+
+const dollars = (value: number) => `${value < 0 ? "-" : ""}$${Math.abs(Math.round(value)).toLocaleString("en-US")}`;
+
+/** The sentence that says what each federal tax of an answer is for, with the
+ *  taxable income and the filing status as the calculation read them, or null.
+ *  It gives the amount, unless one tax is all that the answer calculated. */
+export function incomeLine(outcomes: readonly Outcome[]): string | null {
+  let onlyOne = true;
+  const amounts = new Map<string, Set<string>>();
+  for (const outcome of outcomes.filter(gave)) {
+    const { outputs, stated } = federal(outcome) ?? { outputs: [], stated: {} };
+    // The tax at the ordinary rates and the one on gains.
+    const first = (names: string[]) => names.map((name) => outputs.find((o) => o.name === name)?.value).find((value) => typeof value === "number");
+    const taxes = [first(TAX_FIGURES), first(GAINS_TAXES)].filter((tax) => tax !== undefined);
+    onlyOne &&= taxes.length > 0 && outputs.every((o) => TAXES.includes(o.name ?? ""));
+    if (taxes.length === 0 || stated.taxable_income === undefined) continue;
+    const basis = `for a taxable income of ${dollars(Number(stated.taxable_income))}, filing ${FILING[Math.round(Number(stated.filing_status ?? 0))] ?? FILING[0]}.`;
+    amounts.set(basis, new Set([...(amounts.get(basis) ?? []), ...taxes.map(dollars)]));
+  }
+  if (amounts.size === 0) return null;
+  if (onlyOne && amounts.size === 1 && !taxedGains(outcomes).some) return `This is ${[...amounts.keys()][0]}`;
+  return [...amounts].map(([basis, taxes]) => {
+    // A $0 beside another amount says nothing.
+    const named = [...taxes].filter((tax) => tax !== "$0" || taxes.size === 1);
+    return `${named.join(", ").replace(/, ([^ ]*)$/, " and $1")} ${named.length > 1 ? "are" : "is"} ${basis}`;
+  }).join(" ");
+}
+
+/** Whether an answer's calculations have the tax on their stated gains with
+ *  them: how many have a tax at the ordinary rates, and whether every one or
+ *  only some have it. */
+function taxedGains(outcomes: readonly Outcome[]): { taxes: number; every: boolean; some: boolean } {
+  const calls = outcomes.flatMap((outcome) => federal(outcome) ?? []).filter(({ stated }) => stated.taxable_income !== undefined);
+  const having = (...names: string[]) => calls.filter(({ outputs }) => outputs.some((o) => names.includes(o.name ?? "") && typeof o.value === "number"));
+  const basis = ({ stated }: (typeof calls)[number]) => ["taxable_income", "filing_status", ...GAINS].map((name) => Number(stated[name] ?? 0)).join(" ");
+  const taxes = having(...TAX_FIGURES);
+  const onGains = (...names: string[]) => having(...names).filter(({ stated }) => GAINS.some((name) => Number(stated[name]) > 0));
+  const gains = new Set(onGains("capital_gains_tax").map(basis));
+  const every = taxes.every((tax) => gains.has(basis(tax)));
+  return { taxes: taxes.length, every, some: !every && onGains(...GAINS_TAXES).length > 0 };
+}
+
+/** The line under an answer that has a federal tax on a stated taxable income,
+ *  or null. It's the same whatever else a call stated. Only if the answer also
+ *  gave the tax on the stated gains, for each of its taxes and from the same
+ *  income, status and gains, is nothing said of gains. If it gave one for some of
+ *  them, the line fits each of its amounts. */
 export function creditsLine(outcomes: readonly Outcome[]): string | null {
-  const taxes = outcomes.flatMap(({ toolName, args, result: value }) => {
-    const { program } = (args ?? {}) as { program?: string };
-    const result = (value ?? {}) as Partial<ShapedResult> & { name?: string; value?: unknown; error?: string };
-    const entry = program === undefined || result.error ? undefined : WITHHELD_RESULTS[program];
-    if (!entry || !["compute", "lookup_value"].includes(toolName)) return [];
-    const outputs: Array<{ name?: string; value?: unknown }> = result.outputs ?? [result];
-    const stated = result.applied?.facts_applied ?? {};
-    return [{
-      shown: Object.hasOwn(stated, "taxable_income") && outputs.some((o) => TAX_FIGURES.includes(o.name ?? "")),
-      gains: GAINS.some((name) => Number(stated[name]) > 0),
-      gainsTaxed: outputs.some((o) => o.name === "capital_gains_tax"),
-    }];
-  });
-  if (!taxes.some((tax) => tax.shown)) return null;
-  const gains = taxes.some((tax) => tax.gains) && !taxes.some((tax) => tax.gainsTaxed);
+  const { taxes, every, some } = taxedGains(outcomes);
+  if (taxes === 0) return null;
+  const figure = every
+    ? "This is the tax before credits, and the alternative minimum tax isn't in it. "
+    : some
+    ? "These amounts are before credits, and the alternative minimum tax isn't in them. The tax at the lower rates on long-term capital gains and qualified dividends isn't in all of them. "
+    : "This is the tax at the ordinary rates, before credits. The tax at the lower rates on long-term capital gains and qualified dividends isn't in it, and neither is the alternative minimum tax. " +
+      "If your income includes such gains or dividends, your tax can be different. ";
   return (
-    `This is the tax before credits, and without ${gains ? "the separate tax at lower rates on long-term capital gains and qualified dividends or " : ""}the alternative minimum tax. ` +
-    `Credits for [children](${CHILD_CREDIT_PAGE}) and for people with [lower wages](${EARNED_INCOME_CREDIT_PAGE}) can reduce it or be paid out to you; Axiom can't calculate them yet. The IRS can tell you which ones you qualify for.`
+    figure +
+    `Credits for [children](${CHILD_CREDIT_PAGE}) and for people with [lower wages](${EARNED_INCOME_CREDIT_PAGE}) can reduce ${some ? "the tax" : "it"} or be paid out to you; Axiom can't calculate them yet. The IRS can tell you which ones you qualify for.`
   );
 }
