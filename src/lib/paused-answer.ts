@@ -15,7 +15,8 @@
  * - An answer in which a tool refused a result of the federal tax (REASONS)
  *   ends with its reply. Where nothing was calculated beside it, a line that
  *   names it, a credit or the alternative minimum tax and holds a dollar amount
- *   is taken out.
+ *   is taken out. The reply on the senior deduction stands before a question on
+ *   the taxable income, which then says that it's for the tax.
  * - In an answer in which a tool refused a paused State's SNAP, a line with a
  *   SNAP word and a dollar amount is taken out. No other answer's text is
  *   changed.
@@ -70,6 +71,8 @@ export interface ToolOutcome {
 }
 /** What the line under a federal tax says isn't in it. */
 const UNDER_TAX = ["credits", "minimum_tax"];
+/** The question on the federal tax's income (missing-number.ts), alone and beside the reply on the senior deduction. */
+const TAX_QUESTION = "What's your taxable income", FOR_THE_TAX = "Before I calculate your federal income tax: what's your taxable income";
 const fields = (value: unknown) => (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
 
 /** The paused programs a tool refused in this call. */
@@ -381,7 +384,9 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
     const release = (atEnd: boolean): string => {
       let text = held;
       held = "";
-      const replies = shown();
+      let replies = shown();
+      const forTheTax = refused.has("senior") && replies.some((reply) => reply.startsWith(TAX_QUESTION));
+      if (forTheTax) [text, ...replies] = [text, ...replies].map((words) => words.replace(TAX_QUESTION, FOR_THE_TAX));
       if ([...paused].some(isSnapSlug) && given.length === 0) {
         text = text.split("\n").filter((line) => !(SNAP.test(line) && DOLLARS.test(line))).join("\n");
       }
@@ -400,6 +405,8 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
         if (sent.includes(reply)) text = text.replace(reply, "");
         else if (atEnd && !text.includes(reply)) text = [reply, text].filter((t) => t.trim()).join("\n\n");
       }
+      const { answer } = REASONS.senior;
+      if (atEnd && forTheTax && !sent.includes(answer)) text = [answer, text.replace(answer, "").trim()].filter(Boolean).join("\n\n");
       if (atEnd && month.withheld && !month.first && (sent + text).trim()) {
         const whole = (sent + text).replaceAll("\u2019", "'");
         const sentences = [FIRST_MONTH_REASON, FIRST_MONTH_OFFICE, ...(month.full ? [FULL_MONTH_ONLY] : [])].filter((sentence) => !whole.includes(sentence));

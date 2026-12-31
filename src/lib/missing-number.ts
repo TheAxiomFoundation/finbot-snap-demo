@@ -184,14 +184,14 @@ function withoutAmounts({ unstated_ages, notes }: ShapedResult["applied"], names
   };
 }
 
-/** Whether these results are all that a call asks for: the senior deduction, without
- *  a taxable income for the tax. */
-export const onlySenior = ({ program, facts }: Pick<BuildOptions, "program" | "facts">, names: string[] = []) =>
-  program.slug === "us-fiit" && amount(facts?.taxable_income) === null && names.length > 0 && names.every((name) => /(^|#)senior_deduction/.test(name));
-
 /** The request builder's calculation, for the tools. */
 export async function computeProgram(options: BuildOptions): Promise<ShapedResult> {
-  if (onlySenior(options, options.extraOutputs)) options = { ...options, outputsOverride: options.extraOutputs, extraOutputs: undefined };
+  const { program, facts, extraOutputs } = options;
+  // Not while the deduction is held back: the tax can be all that's left to calculate, so its question comes.
+  if (program.slug === "us-fiit" && !withheldFor(program.slug, "senior_deduction") && amount(facts?.taxable_income) === null && extraOutputs?.length &&
+      extraOutputs.every((name) => /(^|#)senior_deduction/.test(name))) {
+    options = { ...options, outputsOverride: extraOutputs, extraOutputs: undefined };
+  }
   const built = buildRequest(options);
   return withholdMissing(options, await calculate(options, built), built.senior);
 }

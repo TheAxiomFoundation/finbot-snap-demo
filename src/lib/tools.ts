@@ -14,7 +14,7 @@ import { z } from "zod";
 import { getCatalog, getProgram, searchOutputs, type CatalogProgram } from "./catalog";
 import { citationUrl, fetchCitation } from "./citations";
 import { programDisclosures } from "./catalog-overlay";
-import { computeProgram, onlySenior, questionInstead } from "./missing-number";
+import { computeProgram, questionInstead } from "./missing-number";
 import { describeProgramPayload } from "./describe";
 import { EngineError } from "./engine";
 import { isPaused, pausedReply, pausedSnapOf } from "./paused-programs";
@@ -583,8 +583,6 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
             }
           });
           const sent = { program, period, facts, members };
-          // Nothing else was asked for, so the tax's own question isn't for the visitor.
-          if (!validExtras?.length && extraErrors.some(({ kind }) => kind === "result_withheld") && onlySenior(sent, extra_outputs)) return withheldReply(program.slug, "senior");
           const options = withSettledFacts({ ...sent, extraOutputs: validExtras });
           // What was asked besides on how the office handles a case stands beside
           // an amount that is withheld for a fact that the calculation doesn't use.

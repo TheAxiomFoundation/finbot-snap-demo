@@ -165,16 +165,24 @@ describe("the tools", () => {
   });
 });
 
-it("answers a call for the senior deduction alone with its reply, and asks for no taxable income", async () => {
+it("answers a look-up of the senior deduction with its reply, without a question on taxable income", async () => {
+  const refused = await look("senior_deduction", { filing_status: 0, age: 70, adjusted_gross_income: 100000 });
+  expect(refused).toMatchObject({ kind: "result_withheld", reason: "senior", error: REASONS.senior.reply });
+  expect(JSON.stringify(refused)).not.toContain("taxable income");
+});
+
+it.skipIf(!hasEngine)("asks for the tax's taxable income in every calculation without one, also where it names only the senior deduction", async () => {
   const facts = { filing_status: 0, age: 70, adjusted_gross_income: 100000 }, senior = "senior_deduction";
-  for (const names of [[senior], [senior, "senior_deduction_eligible"]]) {
-    const refused = await compute(facts, undefined, names);
-    expect(refused).toMatchObject({ kind: "result_withheld", reason: "senior", error: REASONS.senior.reply });
-    expect(JSON.stringify(refused)).not.toContain("taxable income");
+  for (const names of [[senior], [senior, "senior_deduction_eligible"], [senior, "eitc"]]) {
+    const open = await compute(facts, undefined, names);
+    expect(open, names.join()).toMatchObject({ kind: "taxable_income_missing", error: QUESTION });
+    expect(open.extra_outputs_errors).toContainEqual(expect.objectContaining({ name: senior, kind: "result_withheld", reason: "senior", error: REASONS.senior.reply }));
   }
-  if (!hasEngine) return;
-  // The tax itself, or a credit beside it, still needs it.
-  for (const names of [undefined, [senior, "eitc"], ["eitc"]]) expect(await compute(facts, undefined, names)).toMatchObject({ error: QUESTION });
+  // With the income there's nothing to ask, and the tax comes with the reply.
+  const both = await compute({ ...facts, taxable_income: 43900 }, undefined, [senior]);
+  expect(values(both)).toEqual([[headline, 5020]]);
+  expect(both.not_calculated).toBeUndefined();
+  expect(both.extra_outputs_errors).toEqual([expect.objectContaining({ name: senior, reason: "senior" })]);
 });
 
 describe.skipIf(!hasEngine)("tax questions and amounts", () => {
@@ -657,8 +665,8 @@ describe.skipIf(!hasEngine)("a federal tax, on the compiled rules", () => {
     expect(await look(threshold, older)).toMatchObject({ value: 75000 });
     sent.length = 0;
     const result = await compute(older, undefined, [threshold, "eitc"]);
-    expect(values(result)).toEqual([[threshold, 75000]]);
-    expect(result.not_calculated).toBeUndefined();
+    expect(values(result)).toEqual([[headline, null], [threshold, 75000]]);
+    expect(result.not_calculated).toMatchObject({ outputs: [headline], missing_inputs: ["taxable_income"], question: QUESTION });
     expect(result.applied!.notes.filter((note) => note.startsWith("WARNING"))).toEqual([]);
     expect(result.extra_outputs_errors).toEqual([expect.objectContaining({ name: "eitc", kind: "result_withheld" })]);
     expect(named({ ...result, extra_outputs_errors: [] })).toEqual([]);
@@ -783,6 +791,28 @@ describe("the answer", () => {
     for (const [reason, lines] of Object.entries(own)) {
       expect(await shown([...refusal(reason), text([...lines, ...others].join("\n")), ...END]), reason).toBe(`${others.join("\n")}\n\n${REASONS[reason].answer}`);
     }
+  });
+
+  it("puts the reply on the senior deduction before the question on the taxable income, which says that it's for the tax", async () => {
+    const { answer } = REASONS.senior, forTheTax = "Before I calculate your federal income tax: what's your taxable income for 2026? That's your income after deductions.";
+    const error = { name: "senior_deduction", kind: "result_withheld", reason: "senior", error: REASONS.senior.reply };
+    const open = { error: QUESTION, kind: "taxable_income_missing", program: slug, hint: "h" };
+    const together = result(slug, { ...open, extra_outputs_errors: [error] }), asked = result(slug, open), alone = result(slug, error, "lookup_value");
+    const wrong = text("Your senior deduction is $4,500.");
+    for (const calls of [together, [...alone, ...asked], [...asked, ...alone]]) {
+      expect(await shown([...calls, wrong, ...END], "My tax and my senior deduction?")).toBe(`${answer}\n\n${forTheTax}`);
+    }
+    // The deduction by itself, and the tax by itself.
+    expect(await shown([...alone, wrong, ...END])).toBe(answer);
+    expect(await shown([...asked, ...END])).toBe(QUESTION);
+    // Beside another result, whatever the assistant wrote of the two itself: each stands once.
+    const beside = result(slug, { outputs: [{ name: headline, value: null }, { name: "senior_deduction_phaseout_threshold", value: 75000 }], not_calculated: { outputs: [headline], missing_inputs: ["taxable_income"], question: QUESTION, hint: "h" }, extra_outputs_errors: [error], applied: { notes: [], facts_applied: {} } });
+    const words = "It gets smaller above $75,000 of income.";
+    expect(await shown([...beside, text(words), ...END])).toBe(`${answer}\n\n${forTheTax}\n\n${words}`);
+    expect(await shown([...beside, text(`${words}\n\n${answer}`), ...END])).toBe(`${answer}\n\n${forTheTax}\n\n${words}`);
+    expect(await shown([...beside, text(`${words}\n\n${QUESTION}`), ...END])).toBe(`${answer}\n\n${words}\n\n${forTheTax}`);
+    // Once the tax is there, nothing is asked.
+    expect(await shown([...together, ...tax, text("**$5,020**"), ...END])).toBe(`**$5,020**\n\n${BASIS}\n\n${LINKED}\n\n${answer}`);
   });
 
   it.skipIf(!hasEngine)("keeps the question on gains when another call of the answer gives the regular tax", async () => {
