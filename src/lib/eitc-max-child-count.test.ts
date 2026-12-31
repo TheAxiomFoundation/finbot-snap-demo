@@ -678,22 +678,26 @@ describe.skipIf(!hasEngine)("real-engine 2026 EITC maximum with two children", (
 
   // Review r3, finding 6: a taxpayer of 70 described only by
   // individual_age_at_close_of_calendar_year (the senior test reads `age`)
-  // lost the $6,000 deduction silently, because filers were never named.
+  // lost the $6,000 deduction silently, because filers were never named. That
+  // age counts now, and a taxpayer without one is still named.
   // The senior gate's requirements name the filer roles, so there they
   // decide: the taxpayer is named, the children fail the roles.
   it("names a filer for the senior deduction, whose gate the filer roles decide", async () => {
     const lookup = (members: MemberSpec[], facts: Facts = { filing_status: 3 }) =>
       computeProgram({ program: fiit, period: "2026", facts, members, outputsOverride: ["senior_deduction"] });
     const ageAtClose = await lookup([{ facts: { is_taxpayer: true, individual_age_at_close_of_calendar_year: 70 } }]);
-    expect(numericOutput(ageAtClose, "senior_deduction")).toBe(0);
-    expect(ageAtClose.applied.notes.filter(isMemberCountWarning)).toEqual([
+    expect(numericOutput(ageAtClose, "senior_deduction")).toBe(6000);
+    expect(ageAtClose.applied.notes.filter(isMemberCountWarning)).toEqual([]);
+    const ageless = await lookup([{ facts: { is_taxpayer: true } }]);
+    expect(numericOutput(ageless, "senior_deduction")).toBe(0);
+    expect(ageless.applied.notes.filter(isMemberCountWarning)).toEqual([
       expect.stringMatching(/^WARNING: senior_deduction counts members through senior_deduction_qualified_individual, .* Member 1 fails it only on facts no one stated: /),
     ]);
     const stated = await lookup([{ facts: { is_taxpayer: true, age: 70, individual_age_at_close_of_calendar_year: 70 } }]);
     expect(numericOutput(stated, "senior_deduction")).toBe(6000);
     expect(stated.applied.notes.filter(isMemberCountWarning)).toEqual([]);
     // Only the filer is named; a child fails the filer-role alternatives.
-    const withKids = await lookup([{ facts: { is_taxpayer: true, individual_age_at_close_of_calendar_year: 70 } }, child(), child()]);
+    const withKids = await lookup([{ facts: { is_taxpayer: true } }, child(), child()]);
     expect(withKids.applied.notes.filter(isMemberCountWarning)).toEqual([
       expect.stringMatching(/ Member 1 fails it only on facts no one stated: /),
     ]);

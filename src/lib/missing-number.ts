@@ -79,7 +79,7 @@ const statusQuestion = "How do you file: single, jointly, separately, as head of
 
 /** What the assistant is told wherever the call has to say who files. */
 const WHO_FILES =
-  "For the senior deduction, list the person who files in members, with is_taxpayer: true and an age. On a joint return, list the spouse too, with is_spouse_of_taxpayer: true and an age. " +
+  "For the senior deduction, list the person who files in members, with is_taxpayer: true and their age at the end of the year. On a joint return, list the spouse too, with is_spouse_of_taxpayer: true and that age. " +
   "Put each mark into that person's own facts, never both on one person, and none on anybody else. An age in the top-level facts has to be the taxpayer's. Facts about a child or another relative belong in that person's own entry.";
 
 /** Questions about the people whose records went to the engine, or none where the

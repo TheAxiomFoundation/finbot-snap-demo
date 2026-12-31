@@ -9,7 +9,8 @@ import { engineAvailable, memberCheck } from "../../scripts/snap-scenarios";
 // `individual_age_at_close_of_calendar_year`. In 1 of 10 live gpt-6-luna runs
 // the model set only the lookalike, `age` stayed at its 0 default, and the
 // deduction came back $0 — while the failed check's `requires` named only the
-// SSN fact, so nothing pointed the model at `age`.
+// SSN fact, so nothing pointed the model at `age`. The request builder gives the
+// rule that age now, and without any age `requires` names the slot.
 const CHECK = "senior_deduction_qualified_individual";
 const AGE_TEST = { slot: "age", op: "gte", value: 65 };
 const fiit = getProgram("us-fiit")!;
@@ -67,8 +68,12 @@ describe.skipIf(!hasEngine)("real-engine senior deduction age requirement", () =
   const seniorDeduction = (result: Awaited<ReturnType<typeof compute>>) =>
     result.outputs.find((o) => o.name === "senior_deduction")?.value;
 
-  it("names `age` as unmet when only the lookalike age slot is set", async () => {
-    const result = await compute({ individual_age_at_close_of_calendar_year: 70 });
+  it("reads the age at the end of the year where only that one is set", async () => {
+    expect(seniorDeduction(await compute({ individual_age_at_close_of_calendar_year: 70 }))).toBe(4500);
+  });
+
+  it("names `age` as unmet when no age is set", async () => {
+    const result = await compute({});
     const check = memberCheck(result, 1, CHECK);
     expect(check.value).toBe("not_holds");
     expect(check.requires).toContainEqual(AGE_TEST);

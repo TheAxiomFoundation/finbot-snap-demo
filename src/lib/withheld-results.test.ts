@@ -254,9 +254,23 @@ describe.skipIf(!hasEngine)("tax questions and amounts", () => {
     ] as [Facts, Facts[], Facts[], number][]) {
       const call = JSON.stringify([facts, members]), result = await deduction(facts, ...members);
       expect(result, call).toMatchObject({ kind: "filers_unclear", program: slug, error: "This call doesn't say who files." });
-      for (const words of ["If the user hasn't said who files, ask them.", "with is_taxpayer: true and an age", "never both on one person"]) expect(result).toHaveProperty("hint", expect.stringContaining(words));
+      for (const words of ["If the user hasn't said who files, ask them.", "with is_taxpayer: true and their age at the end of the year", "never both on one person"]) expect(result).toHaveProperty("hint", expect.stringContaining(words));
       const { age, is_taxpayer, is_spouse_of_taxpayer, ...rest } = facts;
       expect((await deduction(rest, ...said)).value, call).toBe(byLaw);
+    }
+  });
+
+  it("counts the age at the end of the year, and people who are linked by another relation or none", async () => {
+    // 26 U.S.C. 151(d)(5)(C)(ii): 65 before the close of the taxable year.
+    const turning = { age: 64, individual_age_at_close_of_calendar_year: 65 }, soon = { individual_age_at_close_of_calendar_year: 65 };
+    for (const [facts, members, expected] of [
+      [alone, [{ ...filer, ...turning }], 4500], [{ ...alone, ...turning }, [], 4500], [alone, [{ ...filer, ...soon }], 4500],
+      [joint, [{ ...filer, age: 60 }, { ...wife, ...turning }], 6000], [{ ...joint, ...turning }, [filer, { ...wife, age: 60 }], 6000],
+      [{ ...alone, ...turning }, [{ ...filer, age: 65 }], 4500], [{ ...alone, ...turning }, [{ ...filer, age: 64 }], undefined],
+    ] as [Facts, Facts[], number | undefined][]) expect((await deduction(facts, ...members)).value, JSON.stringify([facts, members])).toBe(expected);
+    for (const relations of [[], ["exemption_individual_of_tax_unit"]]) {
+      const members = [{ ...filer, age: 70 }, { ...wife, age: 68 }].map((facts) => ({ facts, relations }));
+      expect(await call(tools.lookup_value, { program: slug, period: "2026", output: senior, facts: joint, members })).toMatchObject({ value: 12000 });
     }
   });
 
@@ -281,7 +295,7 @@ describe.skipIf(!hasEngine)("tax questions and amounts", () => {
       const { error, value } = await deduction(facts, ...members);
       expect(error ?? value, JSON.stringify([facts, members])).toBe(expected);
     }
-    expect(await deduction(joint, { ...filer, age: 70 })).toHaveProperty("hint", expect.stringContaining("list the spouse too, with is_spouse_of_taxpayer: true and an age"));
+    expect(await deduction(joint, { ...filer, age: 70 })).toHaveProperty("hint", expect.stringContaining("list the spouse too, with is_spouse_of_taxpayer: true and that age"));
   });
 
   it("asks how they file for each result that rests on it", async () => {
