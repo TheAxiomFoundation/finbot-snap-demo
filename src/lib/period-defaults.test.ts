@@ -55,10 +55,14 @@ describe("period-aware overlay defaults", () => {
   });
 
   it("shows describe_program the default for its default period", () => {
+    // Another date test: false before 2018, true since. The senior deduction is
+    // held back (withheld-results.ts), and so is the fact that only it reads.
+    const shown = "taxable_year_begins_after_exemption_amount_zero_start";
     const payload = describeProgramPayload(fiit);
-    expect(payload.default_period < "2029").toBe(true);
-    expect(payload.default_overrides?.[SLOT]).toBe(true);
-    expect(payload.inputs.TaxUnit.slots).toContain(`${SLOT}:bool=true`);
+    expect(payload.default_period >= "2018").toBe(true);
+    expect(payload.default_overrides?.[shown]).toBe(true);
+    expect(payload.inputs.TaxUnit.slots).toContain(`${shown}:bool=true*`);
+    expect(JSON.stringify(payload)).not.toContain(SLOT);
   });
 });
 
