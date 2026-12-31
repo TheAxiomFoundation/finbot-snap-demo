@@ -181,7 +181,9 @@ describe.skipIf(!hasEngine)("tax questions and amounts", () => {
     }
     expect((await look(senior, joint)).error).toBe(`${intro} How old will you and your spouse be at the end of 2026?`);
     expect((await look(senior, { ...joint, age: 70 })).error).toBe(`${intro} How old will your spouse be at the end of 2026?`);
-    for (const facts of [{ age: 0 }, { age: 64 }, { filing_status: 2 }] as Facts[]) expect((await look(senior, facts)).value).toBe(0);
+    for (const facts of [{ filing_status: 0, age: 0 }, { filing_status: 3, age: 64 }, { filing_status: 2 }] as Facts[]) expect((await look(senior, facts)).value).toBe(0);
+    // Until it's said how they file, there can be a spouse of 65 or older.
+    expect((await look(senior, { age: 64 })).error).toBe([intro, status, income].join(" "));
   });
 
   it("uses the taxpayer's age once and respects each person's own age", async () => {
@@ -196,55 +198,98 @@ describe.skipIf(!hasEngine)("tax questions and amounts", () => {
     const spouse = { facts: { is_spouse_of_taxpayer: true, age: 68 } };
     expect(values(await compute({ ...single, adjusted_gross_income: 100000 }, [taxpayer, {}], [senior]))).toEqual([[senior, 4500]]);
     expect(values(await compute({ ...joint, age: 70 }, [taxpayer, spouse], [senior]))).toEqual([[senior, 12000]]);
-    expect(values(await compute({ ...joint, age: 58 }, [{ facts: { is_taxpayer: true, age: 70 } }, spouse], [senior]))).toEqual([[senior, 12000]]);
   });
 
-  it("uses the return age beside a child or a spouse and adds a missing taxpayer last", async () => {
-    const facts = { ...single, adjusted_gross_income: 100000 };
-    const spouse = { facts: { is_spouse_of_taxpayer: true, age: 68 } };
-    expect(values(await compute(facts, [child(10), { facts: { is_taxpayer: true } }], [senior]))).toEqual([[senior, 4500]]);
-    expect(values(await compute(facts, [child(10)], [senior]))).toEqual([[senior, 4500]]);
-    expect(values(await compute({ ...joint, age: 70 }, [spouse], [senior]))).toEqual([[senior, 12000]]);
-    const { inputs } = buildRequest({ program: fiit, period: "2026", facts, members: [child(10)], outputsOverride: [senior] }).request.dataset;
+  it("gives the return's age to the taxpayer in the list, wherever they stand", async () => {
+    const facts = { ...single, adjusted_gross_income: 100000 }, members = [child(10), { facts: { is_taxpayer: true } }];
+    expect(values(await compute(facts, members, [senior]))).toEqual([[senior, 4500]]);
+    const { inputs } = buildRequest({ program: fiit, period: "2026", facts, members, outputsOverride: [senior] }).request.dataset;
     const at = (member: number, slot: string) => inputs.find((i) => i.entity_id === `person:${member}` && i.name.endsWith(`#input.${slot}`))?.value.value;
     expect([at(1, "age"), at(1, "individual_is_child_of_taxpayer_or_descendant_of_such_child")]).toEqual(["10", true]);
     expect([at(2, "age"), at(2, "is_taxpayer")]).toEqual(["70", true]);
   });
 
-  it("never uses a single person with both marks for both filers", async () => {
-    const both = { facts: { is_taxpayer: true, is_spouse_of_taxpayer: true, age: 68 } };
-    const facts = { ...joint, age: 70 };
-    expect(values(await compute(facts, [both, { facts: { is_taxpayer: true } }], [senior]))).toEqual([[senior, 12000]]);
-    for (const members of [[both], [both, {}]]) expect((await compute(facts, members, [senior])).error).toBe(askSpouse);
+  const deduction = (facts: Facts, ...members: (Facts | undefined)[]) => call(tools.lookup_value, {
+    program: slug, period: "2026", output: senior, facts, members: members.map((facts) => ({ facts })),
+  });
+  const [filer, wife] = [{ is_taxpayer: true }, { is_spouse_of_taxpayer: true }], both = { ...filer, ...wife };
+  const alone = { filing_status: 0, adjusted_gross_income: 100000 }, open = { adjusted_gross_income: 100000 };
+  const noNumber = { qualified_individual_social_security_number_included_on_return: false };
+
+  // Each call, and the marks that say who files in the same family, with the amount by 26 U.S.C. 151(d)(5)(C).
+  it("gives no amount where the call doesn't say who files, and the amount by law once it does", async () => {
+    const older = { ...filer, age: 70 }, wife60 = { ...wife, age: 60 }, wife68 = { ...wife, age: 68 };
+    for (const [facts, members, said, byLaw] of [
+      // The spouse's mark on the taxpayer, and the taxpayer's on the return.
+      [{ ...joint, ...filer, age: 70 }, [{ ...wife, age: 70 }, { age: 60 }], [older, wife60], 6000],
+      [{ ...joint, ...filer, age: 60 }, [{ ...wife, age: 60 }, { age: 70 }], [{ ...filer, age: 60 }, { ...wife, age: 70 }], 6000],
+      // No Social Security number for one of two people with the taxpayer's mark.
+      [{ ...joint, age: 70 }, [{ ...older, ...noNumber }, { ...both, age: 60 }], [{ ...older, ...noNumber }, wife60], 0],
+      [{ ...joint, age: 70 }, [older, { ...both, ...noNumber }], [older, { ...wife, ...noNumber }], 6000],
+      // Two or three people with the taxpayer's mark.
+      [{ ...joint, age: 64 }, [{ ...filer, age: 64 }, { ...filer, age: 65 }, { ...wife, age: 64 }], [{ ...filer, age: 64 }, { ...wife, age: 64 }, { age: 65 }], 0],
+      [{ ...joint, age: 70 }, [{ ...both, age: 70 }, { ...filer, age: 60 }, wife68], [older, { age: 60 }, wife68], 12000],
+      [{ ...joint, age: 70 }, [{ ...both, age: 70 }, { ...filer, age: 60 }], [older, wife60], 6000],
+      [{ ...joint, age: 60 }, [{ ...both, age: 60 }, { ...filer, age: 70 }], [{ ...filer, age: 60 }, { ...wife, age: 70 }], 6000],
+      [{ ...joint, adjusted_gross_income: 180000 }, [older, { ...filer, age: 60 }], [older, wife60], 4200],
+      [alone, [older, { ...filer, age: 80 }], [older, { age: 80 }], 4500],
+      // Both marks on one person.
+      [joint, [{ ...both, age: 70 }, { ...both, age: 68 }], [older, wife68], 12000],
+      [{ ...joint, age: 70 }, [{ ...both, age: 68 }], [older, wife68], 12000],
+      [alone, [{ ...both, age: 70 }], [older], 4500],
+      [{ ...alone, ...filer, filing_status: 3, age: 70 }, [{ ...both, age: 60 }, { age: 65 }], [older, wife60, { age: 65 }], 4500],
+      // Nobody with a mark of their own as the taxpayer.
+      [joint, [{ age: 70 }, { age: 68 }], [older, wife68], 12000],
+      [{ ...joint, ...filer }, [{ age: 70 }, wife68], [older, wife68], 12000],
+      [{ ...joint, ...both }, [{ age: 70 }, { age: 68 }, { age: 10 }], [older, wife68, { age: 10 }], 12000],
+      [{ ...joint, age: 70 }, [wife68], [older, wife68], 12000],
+      [{ ...alone, ...filer, age: 40 }, [{ age: 80 }], [{ ...filer, age: 40 }, { age: 80 }], 0],
+      [{ ...alone, age: 70 }, [child(10).facts], [older, child(10).facts], 4500],
+      [{ ...alone, ...filer }, [{ age: 20, taxpayer_is_parent_of_individual: true }], [older], 4500],
+      // Another age on the return than the taxpayer's.
+      [{ ...joint, age: 58 }, [older, wife68], [older, wife68], 12000],
+      [{ ...alone, age: 60 }, [older], [older], 4500],
+      // The return's own marks where there's no list.
+      [{ ...alone, ...wife, filing_status: 3, age: 70 }, [], [{ ...filer, age: 60 }, { ...wife, age: 70 }], 0],
+    ] as [Facts, Facts[], Facts[], number][]) {
+      const call = JSON.stringify([facts, members]), result = await deduction(facts, ...members);
+      expect(result, call).toMatchObject({ kind: "filers_unclear", program: slug, error: "This call doesn't say who files." });
+      for (const words of ["If the user hasn't said who files, ask them.", "with is_taxpayer: true and an age", "never both on one person"]) expect(result).toHaveProperty("hint", expect.stringContaining(words));
+      const { age, is_taxpayer, is_spouse_of_taxpayer, ...rest } = facts;
+      expect((await deduction(rest, ...said)).value, call).toBe(byLaw);
+    }
   });
 
-  it("requires personal marks or a return age and never assigns a role by age or position", async () => {
-    const [filer, wife] = [{ is_taxpayer: true }, { is_spouse_of_taxpayer: true }], both = { ...filer, ...wife };
-    const alone = { filing_status: 0, adjusted_gross_income: 100000 };
-    const deduction = async (facts: Facts, members: (Facts | undefined)[]) => {
-      const { error, value } = await call(tools.lookup_value, { program: slug, period: "2026", output: senior, facts, members: members.map((one) => ({ facts: one })) });
-      return error ?? value;
-    };
+  it("keeps the other results of a call that doesn't say who files", async () => {
+    const members = [{ facts: { age: 70 } }, { facts: { age: 68 } }];
+    const result = await compute({ ...joint, taxable_income: 60000 }, members, [senior]);
+    expect(values(result)).toEqual([[headline, 6704], [senior, null]]);
+    expect(result.not_calculated).toEqual({ outputs: [senior], missing_inputs: ["is_taxpayer"], hint: expect.stringContaining("This call doesn't say who files.") });
+    // A question for the visitor on another result comes first, and names that result.
+    const asked = await compute({ ...joint, taxable_income: 60000 }, members, [senior, tax]);
+    expect(asked.not_calculated).toMatchObject({ outputs: [tax, senior], question: gains });
+    expect(await call(tools.lookup_value, { program: slug, period: "2029", output: senior, facts: joint, members })).toMatchObject({ value: 0 });
+  });
+
+  it("asks for the spouse's age, or how they file, once the call says who files", async () => {
     for (const [facts, members, expected] of [
-      [{ ...alone, ...filer }, [{ age: 70 }], askAge], [{ ...alone, ...filer, age: 70 }, [{ age: 70 }], 4500],
-      [{ ...alone, ...filer }, [{ age: 10 }, { age: 70 }], askAge], [{ ...alone, ...filer, age: 70 }, [child(10).facts], 4500],
-      [{ ...alone, ...filer, age: 40 }, [{ age: 80 }], 0], [{ ...alone, ...filer, age: 70 }, [{ age: 70 }, { age: 80 }], 4500],
-      [{ ...alone, ...filer }, [{ age: 70 }, { age: 80 }], askAge],
-      [{ ...alone, ...filer }, [child(20).facts, { age: 70 }], askAge], [alone, [{ ...both, age: 70 }], 4500], [{ ...alone, age: 70 }, [{ ...both, age: 70 }], 4500],
-      [{ ...joint, ...filer }, [{ age: 70 }, { ...wife, age: 68 }], askAge], [{ ...joint, ...filer }, [{ age: 70 }, { age: 68 }], askBoth],
-      [{ ...joint, ...filer, age: 70 }, [{ age: 70 }, { age: 60 }, { age: 68 }], askSpouse],
-      [{ ...joint, ...filer }, [{ ...filer, age: 70 }, { age: 60 }, { age: 68 }], askSpouse],
-      [{ ...joint, ...filer, age: 70 }, [filer, { age: 60 }], askSpouse], [{ ...joint, ...filer, age: 70 }, [{}, { age: 60 }], askSpouse],
-      [{ ...joint, ...filer, age: 70 }, [{ age: 70 }, { ...wife, age: 68 }], 12000], [{ ...joint, ...filer, age: 70 }, [{ ...wife, age: 68 }], 12000],
-      [joint, [{ ...both, age: 70 }, { ...both, age: 68 }], askBoth], [{ ...joint, age: 70 }, [{ ...both, age: 70 }, { ...both, age: 68 }], askSpouse],
-      [{ ...joint, age: 70 }, [{ ...both, age: 70 }], askSpouse],
-      [{ ...joint, age: 70 }, [{ ...both, age: 68 }, both], askSpouse], [{ ...joint, age: 70 }, [{ ...filer, age: 68 }, filer], askSpouse],
-      [{ ...joint, ...both }, [{ age: 70 }, { age: 68 }, { age: 10 }], askBoth], [{ ...joint, ...both, age: 70 }, [{ age: 70 }, { age: 68 }, { is_taxpayer: false, age: 80 }], askSpouse],
-      [{ ...joint, ...filer }, [{ age: 70 }, { age: 68 }, { age: 80 }], askBoth],
-      [{ adjusted_gross_income: 100000, ...filer, age: 60 }, [{ age: 80 }], `${intro} How old will your spouse be at the end of 2026? ${status}`],
-    ] as [Facts, (Facts | undefined)[], number | string][]) expect(await deduction(facts, members), JSON.stringify([facts, members])).toBe(expected);
-    const open = await compute({ ...alone, ...filer }, [{ facts: { age: 70 } }, { facts: { age: 80 } }], [senior]);
-    expect(open).toHaveProperty("hint", expect.stringContaining("Put is_taxpayer into the taxpayer's own facts instead of the shared ones."));
+      [joint, [filer], askBoth], [joint, [{ ...filer, age: 70 }], askSpouse], [joint, [{ ...filer, age: 70 }, wife], askSpouse], [{ ...joint, age: 70 }, [filer, { age: 60 }], askSpouse],
+      [joint, [{ age: 70 }], askSpouse], [{ ...alone, ...filer }, [{ age: 70 }], 4500], [{ ...alone, age: 70 }, [{ age: 70 }], 4500], [alone, [filer, { age: 80 }], askAge],
+      [open, [{ ...filer, age: 60 }, { age: 80 }], `${intro} ${status}`], [open, [filer, wife], `${askBoth} ${status}`],
+      [{ ...joint, age: 70, ...noNumber }, [], askSpouse],
+    ] as [Facts, Facts[], number | string][]) {
+      const { error, value } = await deduction(facts, ...members);
+      expect(error ?? value, JSON.stringify([facts, members])).toBe(expected);
+    }
+    expect(await deduction(joint, { ...filer, age: 70 })).toHaveProperty("hint", expect.stringContaining("list the spouse too, with is_spouse_of_taxpayer: true and an age"));
+  });
+
+  it("asks how they file for each result that rests on it", async () => {
+    const couple = [{ ...filer, age: 64 }, { ...wife, age: 62 }].map((facts) => ({ facts }));
+    expect(values(await compute(open, couple, [senior]))).toEqual([[senior, 0]]);
+    for (const name of ["senior_deduction_amount_per_qualified_individual", "senior_deduction_eligible"]) {
+      expect((await compute(open, couple, [name])).error).toBe(`${intro} ${status}`);
+    }
   });
 
   it("asks how a couple files when only the spouse is 65, and asks nothing where the income leaves $0", async () => {
@@ -252,23 +297,12 @@ describe.skipIf(!hasEngine)("tax questions and amounts", () => {
     expect((await couple({ age: 68 })).error).toBe(`${intro} ${status}`);
     expect((await couple({})).error).toBe(`${intro} How old will your spouse be at the end of 2026? ${status}`);
     expect(values(await couple({ age: 60 }))).toEqual([[senior, 0]]);
-    const two = [60, 68].map((years) => ({ facts: { is_taxpayer: true, age: years } }));
-    expect((await compute({ adjusted_gross_income: 100000 }, two, [senior])).error).toBe(`${askAge} ${status}`);
     for (const [adjusted_gross_income, filing_status] of [[175000, 0], [250000, 1], [250000, undefined]] as const) {
       const facts = (income: number): Facts => ({ adjusted_gross_income: income, ...(filing_status !== undefined && { filing_status }) });
       expect((await look(senior, facts(adjusted_gross_income))).value).toBe(0);
       expect((await look(senior, facts(adjusted_gross_income - 1))).error).toContain(intro);
       expect((await look("senior_deduction_eligible", facts(adjusted_gross_income))).error).toContain(intro);
     }
-  });
-
-  it("asks about both ages for two taxpayers or two unmarked people on a joint return", async () => {
-    const filer = (age: number) => ({ facts: { is_taxpayer: true, age } });
-    expect((await compute(joint, [filer(70), filer(68)], [senior])).error).toBe(askBoth);
-    expect((await compute({ ...joint, adjusted_gross_income: 180000 }, [filer(70), filer(60)], [senior])).error).toBe(askBoth);
-    const open = await compute(joint, [{ facts: { age: 70 } }, { facts: { age: 68 } }], [senior]);
-    expect(open.error).toBe(`${intro} How old will you and your spouse be at the end of 2026?`);
-    expect(open).toHaveProperty("hint", expect.stringContaining("An age in members counts for the return only on a person marked is_taxpayer or is_spouse_of_taxpayer."));
   });
 
   it("asks for the income where the deduction is $0 without it and the result asked for isn't", async () => {
@@ -293,60 +327,12 @@ describe.skipIf(!hasEngine)("tax questions and amounts", () => {
     }
   });
 
-  const deduction = (facts: Facts, ...members: Facts[]) => call(tools.lookup_value, {
-    program: slug, period: "2026", output: senior, facts, members: members.map((facts) => ({ facts })),
-  });
-
-  it("never counts a mother as a third senior or borrows a son's age for his parent", async () => {
-    const both = { is_taxpayer: true, is_spouse_of_taxpayer: true };
-    const couple = { ...joint, is_taxpayer: true };
-    const mother = { age: 80 };
-    expect((await deduction(couple, { ...both, age: 70 }, { ...both, age: 68 }, mother)).error).toBe(askBoth);
-    expect((await deduction(couple, { is_taxpayer: true, age: 70 }, { is_spouse_of_taxpayer: true, age: 68 }, mother)).value).toBe(12000);
-    const alone = { filing_status: 0, adjusted_gross_income: 100000, is_taxpayer: true };
-    const son = { age: 20, taxpayer_is_parent_of_individual: true };
-    expect((await deduction(alone, son)).error).toBe(askAge);
-    expect((await deduction({ ...alone, age: 70 }, son)).value).toBe(4500);
-  });
-
-  it("doesn't turn two personal denials of shared marks into identified spouses", async () => {
-    const facts = { adjusted_gross_income: 100000, is_taxpayer: true, is_spouse_of_taxpayer: true };
-    const younger = { age: 60, is_spouse_of_taxpayer: false }, older = { age: 68, is_taxpayer: false };
-    expect((await deduction(facts, younger, older)).error).toBe(`${askBoth} ${status}`);
-    for (const [filing_status, expected] of [[1, 6000], [2, 0]]) {
-      expect((await deduction({ ...facts, filing_status }, { ...younger, is_taxpayer: true }, { ...older, is_spouse_of_taxpayer: true })).value).toBe(expected);
-    }
-  });
-
-  it("never counts a spouse living apart on a non-joint return or picks between two taxpayers", async () => {
-    const spouse = { is_spouse_of_taxpayer: true, age: 68 };
+  it("never counts a mother as a third senior or a spouse living apart", async () => {
+    expect((await deduction({ ...joint, ...filer }, { ...filer, age: 70 }, { ...wife, age: 68 }, { age: 80 })).value).toBe(12000);
     for (const filing_status of [3, 0, 4]) {
-      const facts = { filing_status, adjusted_gross_income: 100000, is_taxpayer: true };
-      expect((await deduction(facts, { age: 70 }, spouse)).error).toBe(askAge);
-      expect((await deduction({ ...facts, age: 60 }, spouse)).value).toBe(0);
-      expect((await deduction(facts, { age: 70, is_taxpayer: true }, spouse)).value).toBe(4500);
-    }
-    const alone = { filing_status: 0, adjusted_gross_income: 100000 };
-    expect((await deduction({ ...alone, age: 40, is_taxpayer: true }, { age: 80 })).value).toBe(0);
-    expect((await deduction(alone, { age: 70, is_taxpayer: true }, { age: 80, is_taxpayer: true })).error).toBe(askAge);
-  });
-
-  it("counts nobody twice and passes over nobody where the return's age stands beside two taxpayer marks", async () => {
-    const [filer, both] = [{ is_taxpayer: true }, { is_taxpayer: true, is_spouse_of_taxpayer: true }];
-    const open = { adjusted_gross_income: 100000 };
-    // The last number is the law's for the couple on a joint return, 26 U.S.C. 151(d)(5)(C)(i) to (iii).
-    for (const [facts, one, other, question, byLaw] of [
-      [{ ...joint, age: 70 }, { ...both, age: 70 }, { ...filer, age: 60 }, askSpouse, 6000],
-      [{ ...joint, adjusted_gross_income: 180000, age: 70 }, { ...both, age: 70 }, { ...filer, age: 60 }, askSpouse, 4200],
-      [{ ...joint, age: 60 }, { ...both, age: 60 }, { ...filer, age: 70 }, askSpouse, 6000],
-      [{ ...open, age: 60 }, { ...filer, age: 60 }, { ...filer, age: 70 }, `${askSpouse} ${status}`, 6000],
-      [{ ...open, age: 60 }, { ...both, age: 60 }, { ...filer, age: 70 }, `${askSpouse} ${status}`, 6000],
-    ] as [Facts, Facts, Facts, string, number][]) {
-      expect((await deduction(facts, one, other)).error, JSON.stringify([facts, one, other])).toBe(question);
-      const marked = [{ age: one.age, is_taxpayer: true }, { age: other.age, is_spouse_of_taxpayer: true }] as Facts[];
-      expect((await deduction({ ...facts, filing_status: 1 }, ...marked)).value).toBe(byLaw);
-      // (v): nothing for married people who file separately.
-      expect((await deduction({ ...facts, filing_status: 2 }, ...marked)).value).toBe(0);
+      const facts = { ...alone, ...filer, filing_status };
+      expect((await deduction(facts, { ...filer, age: 70 }, { ...wife, age: 68 })).value).toBe(4500);
+      expect((await deduction({ ...facts, age: 60 }, filer, { ...wife, age: 68 })).value).toBe(0);
     }
   });
 

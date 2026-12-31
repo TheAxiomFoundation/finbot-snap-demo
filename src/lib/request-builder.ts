@@ -385,6 +385,7 @@ export function queryKey(output: CatalogOutput): string {
 }
 
 export interface BuiltRequest {
+  /** For a result on the senior deduction: who files, or null where the call doesn't say it. */
   senior?: ReturnType<typeof seniorFilers>;
   request: ExecutionRequest;
   queried: CatalogOutput[];
@@ -667,40 +668,33 @@ const RETURN_SCOPED_MEMBER_FACTS: Record<string, { slots: string[]; filerRoles: 
   "us-fiit": { slots: ["filing_status"], filerRoles: ["is_taxpayer", "is_spouse_of_taxpayer"] },
 };
 
-/** Only personal marks identify filers. Merge everything else before checking
- *  relationships, then keep only the roles the return can use. */
+/** The facts, and the link below, that make somebody the taxpayer's relative or dependent. */
+const RELATIVES = [
+  "individual_is_child_of_taxpayer_or_descendant_of_such_child", "taxpayer_is_parent_of_individual", "person_is_child_within_federal_tax_child_definition",
+  "individual_is_sibling_stepsibling_or_descendant_of_such_relative", "ctc_child_satisfies_dependency_rules", "ctc_person_satisfies_dependency_rules",
+  "ctc_child_deduction_allowed", "ctc_child_satisfies_subsection_c", "spouse_is_dependent_of_another_taxpayer",
+];
+
+/** Who files, as the call says it, or null: nobody is picked, added or counted twice.
+ *  Without a list the return is the taxpayer's own, and so is a list of one person
+ *  without a mark. In any other list one person has a mark of their own as the
+ *  taxpayer, and at most one other as the spouse. */
 export function seniorFilers({ members = [], facts = {} }: BuildOptions) {
   const { age, is_taxpayer, is_spouse_of_taxpayer, ...shared } = facts;
-  const people: Facts[] = members.map((m) => Object.assign({}, shared, m.facts));
-  const relative = (p: Facts) => p.individual_is_child_of_taxpayer_or_descendant_of_such_child ||
-    p.taxpayer_is_parent_of_individual || p.person_is_child_within_federal_tax_child_definition ||
-    p.individual_is_sibling_stepsibling_or_descendant_of_such_relative ||
-    p.ctc_child_satisfies_dependency_rules || p.ctc_person_satisfies_dependency_rules ||
-    p.ctc_child_deduction_allowed || p.ctc_child_satisfies_subsection_c || p.spouse_is_dependent_of_another_taxpayer;
-  const candidates = people.filter((p, i) => !relative(p) &&
-    !members[i].relations?.some((r) => /(?:child|dependent)_of_tax_unit$/.test(shortName(r))));
-  const taxpayers = candidates.filter((p) => p.is_taxpayer === true);
-  let taxpayer = taxpayers.length === 1 ? taxpayers[0] : undefined;
-  if (!taxpayer && age !== undefined && !relative(shared)) {
-    taxpayer = { ...shared, is_taxpayer: true };
-    people.push(taxpayer);
-  }
-  if (taxpayer && age !== undefined) taxpayer.age ??= age;
-  if (!people.length) people.push(shared);
-
-  const joint = Number(facts.filing_status) === 1;
-  const spouses = candidates.filter((p) => p !== taxpayer && p.is_spouse_of_taxpayer === true);
-  // With the return's age for the taxpayer, somebody of that age with both marks can be the same person.
-  const twice = spouses[0]?.is_taxpayer === true && Number(spouses[0].age ?? age) === Number(taxpayer?.age);
-  const spouse = spouses.length === 1 && !twice ? spouses[0] : null;
-  // With status open, an unresolved shared mark can prompt a question, never an amount.
-  const possibleSpouse = facts.filing_status === undefined && (spouses.length || (taxpayer && taxpayers.length > 1) || candidates.some((p) =>
-    p !== taxpayer && p.is_spouse_of_taxpayer !== false && (is_spouse_of_taxpayer || (is_taxpayer && p.is_taxpayer !== false))));
+  const listed: MemberSpec[] = members.length ? members : [{ facts }];
+  const people: Facts[] = listed.map((m) => ({ ...shared, ...m.facts }));
+  if (people.length === 1 && people[0].is_spouse_of_taxpayer !== true) people[0].is_taxpayer ??= true;
+  const able = people.filter((p, i) => !RELATIVES.some((name) => p[name]) &&
+    !listed[i].relations?.some((r) => /(?:child|dependent)_of_tax_unit$/.test(shortName(r))));
+  const [taxpayer, another] = able.filter((p) => p.is_taxpayer === true);
+  const [spouse, third] = able.filter((p) => p.is_spouse_of_taxpayer === true);
+  if (!taxpayer || another || taxpayer.is_spouse_of_taxpayer === true || third) return null;
+  if (age != null && Number(taxpayer.age ??= age) !== Number(age)) return null;
   for (const p of people) {
     if (p !== taxpayer && p.is_taxpayer === true) delete p.is_taxpayer;
-    if ((!joint || p !== spouse) && p.is_spouse_of_taxpayer === true) delete p.is_spouse_of_taxpayer;
+    if ((p !== spouse || Number(facts.filing_status) !== 1) && p.is_spouse_of_taxpayer === true) delete p.is_spouse_of_taxpayer;
   }
-  return { people, taxpayer, spouse: joint ? spouse : undefined, possibleSpouse: possibleSpouse ? spouse : undefined };
+  return { people, taxpayer, spouse };
 }
 
 export function buildRequest(given: BuildOptions): BuiltRequest {
@@ -1003,7 +997,6 @@ export function buildRequest(given: BuildOptions): BuiltRequest {
   const shared = Object.fromEntries(Object.entries(facts).filter(([name]) => memberSlotNames.has(name)));
   const senior = program.slug === "us-fiit" && requested.some((o) => o.name.startsWith("senior_deduction"))
     ? seniorFilers({ ...options, facts: shared }) : undefined;
-  if (senior) memberCount = senior.people.length;
 
   // Member checks: the judgments that gate whether a member counts inside
   // relation aggregators (e.g. ctc_qualifying_child, snap_member_eligible).
@@ -1208,7 +1201,7 @@ export function buildRequest(given: BuildOptions): BuiltRequest {
       // A related SSN denial can keep the assumption off. Use the same
       // default for the question as for the engine in that case.
       if (senior && memberFacts[SENIOR_SSN] === undefined) memberFacts[SENIOR_SSN] = defaultFor(slotsByName.get(SENIOR_SSN)!) as FactScalar;
-      if (i === 0) member1Facts = memberFacts;
+      if (i === 0 || memberFacts === senior?.taxpayer) member1Facts = memberFacts;
       for (const slot of memberSlots) {
         record(slot, memberEntity, memberId, memberFacts[slot.name]);
       }
@@ -1246,9 +1239,10 @@ export function buildRequest(given: BuildOptions): BuiltRequest {
     // MAGI, a TaxUnit rule, adds the §911 exclusion, a Person rule). The
     // engine then evaluates that rule at the query instance itself, so its
     // member-scope inputs must resolve there. Mirror member 1's values — the
-    // primary filer/applicant — onto every non-member query instance; slots
-    // that already have a non-member-scope record keep it. The records keep
-    // the slot's own entity: the engine resolves inputs by entity_id only.
+    // primary filer/applicant, or the taxpayer that the call names — onto every
+    // non-member query instance; slots that already have a non-member-scope
+    // record keep it. The records keep the slot's own entity: the engine
+    // resolves inputs by entity_id only.
     for (const entityId of queryInstances.values()) {
       for (const slot of memberSlots) {
         if (nonMemberSlots.has(slot.name)) continue;
@@ -1305,7 +1299,7 @@ export function buildRequest(given: BuildOptions): BuiltRequest {
     },
     queried,
     requested,
-    ...(senior && { senior }),
+    ...(senior !== undefined && { senior }),
     memberCheckNames,
     memberCheckIds,
     memberChecksScope,

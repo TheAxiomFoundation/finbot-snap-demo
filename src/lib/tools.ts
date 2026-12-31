@@ -68,7 +68,7 @@ const MembersSchema = z
     })
   )
   .describe(
-    "One entry per household/tax-unit member. Member facts use member-entity slots (e.g. member_age). Top-level facts that name member-scope slots apply to EVERY listed member as a shared base (use for taxpayer-level facts like SSN-on-return); per-member facts override. For the senior deduction, put is_taxpayer in the taxpayer's own facts and is_spouse_of_taxpayer in the spouse's own facts. Omit members to synthesize them from a recognized count input listed in describe_program. On a program with no member entity (describe_program member_entity: null), entries take no facts and only set its household-count input."
+    "One entry per household/tax-unit member. Member facts use member-entity slots (e.g. member_age). Top-level facts that name member-scope slots apply to EVERY listed member as a shared base (use for taxpayer-level facts like SSN-on-return); per-member facts override. For the senior deduction, list the person who files with is_taxpayer: true and an age, and on a joint return the spouse with is_spouse_of_taxpayer: true and an age: each mark in that person's own facts, never both on one person. Omit members to synthesize them from a recognized count input listed in describe_program. On a program with no member entity (describe_program member_entity: null), entries take no facts and only set its household-count input."
   );
 
 const PeriodSchema = z

@@ -75,25 +75,27 @@ export const restsOnTaxableIncome = (slug: string, name: string) =>
 
 const incomeQuestion = (year: string) => `What's your adjusted gross income for ${year}? That's your income before the standard or itemized deductions.`;
 
-/** Questions for the same people whose records went to the engine. A person
- *  without an SSN on the return contributes nothing at any age or income. */
-export function seniorQuestions(options: BuildOptions, year: string, amountsOnly: boolean, filers = seniorFilers(options)) {
-  const { taxpayer, spouse, possibleSpouse } = filers;
-  const { facts = {} } = options;
-  const status = amount(facts.filing_status), income = amount(facts.adjusted_gross_income);
+const statusQuestion = "How do you file: single, jointly, separately, as head of household or as a surviving spouse?";
+
+/** What the assistant is told wherever the call has to say who files. */
+const WHO_FILES =
+  "For the senior deduction, list the person who files in members, with is_taxpayer: true and an age. On a joint return, list the spouse too, with is_spouse_of_taxpayer: true and an age. " +
+  "Put each mark into that person's own facts, never both on one person, and none on anybody else. An age in the top-level facts has to be the taxpayer's. Facts about a child or another relative belong in that person's own entry.";
+
+/** Questions about the people whose records went to the engine, or none where the
+ *  deduction is $0 whatever is still open. A person without an SSN on the return
+ *  adds nothing at any age. Until it's said how they file, there can be a spouse. */
+export function seniorQuestions({ facts = {} }: BuildOptions, year: string, amountsOnly: boolean, { taxpayer, spouse }: NonNullable<BuiltRequest["senior"]>) {
+  const status = amount(facts.filing_status), income = amount(facts.adjusted_gross_income), couple = status === null || status === 1;
   // 26 USC 151(d)(5)(C)(iii): from these incomes on it's $0 at any age.
-  const settled = status === 2 || (amountsOnly && income !== null && income >= (status === null || status === 1 ? 250_000 : 175_000));
-  // A shared no also covers an unidentified filer, unless someone overrides it.
-  if (settled || (facts[SENIOR_SSN] === false && filers.people.every((p) => p[SENIOR_SSN] === false))) return {};
-  const relevantAge = (p?: Facts | null) => p?.[SENIOR_SSN] === false ? 0 : amount(p?.age);
-  const age = relevantAge(taxpayer);
-  const partner = spouse === undefined ? possibleSpouse : spouse;
-  const other = partner === undefined ? 0 : relevantAge(partner);
+  if (status === 2 || (amountsOnly && income !== null && income >= (couple ? 250_000 : 175_000))) return {};
+  const ageOf = (p?: Facts) => (p?.[SENIOR_SSN] === false ? 0 : amount(p?.age));
+  const age = ageOf(taxpayer), other = couple ? ageOf(spouse) : 0;
   if (age !== null && other !== null && Math.max(age, other) < 65) return {};
-  const who = age === null ? (other === null ? "you and your spouse" : "you") : "your spouse";
+  const who = [...(age === null ? ["you"] : []), ...(other === null && (spouse || status === 1) ? ["your spouse"] : [])].join(" and ");
   return {
-    age: (age === null || other === null) && `How old will ${who} be at the end of ${year}?`,
-    status: status === null && "How do you file: single, jointly, separately, as head of household or as a surviving spouse?",
+    age: who && `How old will ${who} be at the end of ${year}?`,
+    status: status === null && statusQuestion,
     income: income === null && incomeQuestion(year),
   };
 }
@@ -112,14 +114,17 @@ function taxGap(options: BuildOptions, { outputs, period }: ShapedResult, senior
   const tax = TAXABLE_INCOME[slug];
   if (taxes.length && amount(facts[tax.input]) === null) ask(taxes, [tax.input], `What's your ${tax.name} for ${year}? That's ${tax.means}.`);
   const seniors = names.filter((name) => name.startsWith("senior_deduction") && name !== "senior_deduction_phaseout_threshold");
-  if (seniors.length && year >= "2025" && year <= "2028") {
+  const filers = seniors.length && year >= "2025" && year <= "2028" ? (senior === undefined ? seniorFilers(options) : senior) : undefined;
+  if (filers) {
     const amounts = seniors.filter((name) => !["senior_deduction_eligible", "senior_deduction_qualified_individual"].includes(name));
     const start = questions.length;
-    const open = seniorQuestions(options, year, amounts.length === seniors.length, senior);
+    const open = seniorQuestions(options, year, amounts.length === seniors.length, filers);
     if (open.age) ask(seniors, ["age"], open.age);
-    if (open.status) ask(seniors, ["filing_status"], open.status);
-    // A deduction of $0 settles neither of these two. Both rest on the income, the amount for each person on the filing status too.
+    // A deduction of $0 settles none of these: they rest on the filing status, the income or both.
+    const onStatus = seniors.filter((name) => /_(eligible|amount_per_qualified_individual)$/.test(name));
     const onIncome = amounts.filter((name) => /_(modified_adjusted_gross_income|amount_per_qualified_individual)$/.test(name));
+    if (open.status) ask(seniors, ["filing_status"], open.status);
+    else if (onStatus.length && amount(facts.filing_status) === null) ask(onStatus, ["filing_status"], statusQuestion);
     if (open.income && amounts.length) ask(amounts, ["adjusted_gross_income"], open.income);
     else if (onIncome.length && amount(facts.adjusted_gross_income) === null) ask(onIncome, ["adjusted_gross_income"], incomeQuestion(year));
     if (questions.length > start) questions[start] = `The senior deduction counts only people whose Social Security numbers are on the return. It's up to $6,000 for you if you're 65 or older by the end of ${year}, and up to $6,000 for your spouse on a joint return if they are. Married people who file separately don't get it. It gets smaller above $75,000 of income, or $150,000 on a joint return. ${questions[start]}`;
@@ -135,22 +140,28 @@ function taxGap(options: BuildOptions, { outputs, period }: ShapedResult, senior
     if (value || country) ask(["us_tariff_duty"], [...(value ? ["customs_value"] : []), ...(country ? ["country_of_origin"] : [])],
       value ? `What did you pay for the goods, in US dollars${country ? ", and which country were they made in" : ""}?` : "Which country were the goods made in?");
   }
+  if (filers === null) {
+    seniors.forEach((name) => missing.add(name));
+    inputs.push("is_taxpayer");
+  }
   if (!missing.size) return null;
   const stated = tax && inputs.includes(tax.input) ? ` or ${tax.stated}` : "";
-  let hint = `Give no amount or verdict for these results. If the user has stated the missing facts (a zero counts)${stated}, call again with them. Otherwise the app asks the question. If this answer already has another calculation of this tax, put the question yourself.`;
-  if (inputs.includes("age") && options.members?.length) hint += " An age in members counts for the return only on a person marked is_taxpayer or is_spouse_of_taxpayer.";
-  if (inputs.includes("age") && options.members?.length && facts.is_taxpayer === true) hint += " Put is_taxpayer into the taxpayer's own facts instead of the shared ones.";
-  if (inputs.includes("age") && options.members?.length && facts.is_spouse_of_taxpayer === true) hint += " Put is_spouse_of_taxpayer into the spouse's own facts instead of the shared ones.";
+  let hint = "Give no amount or verdict for these results.";
+  if (filers === null) hint += " This call doesn't say who files. Correct it and call again. If the user hasn't said who files, ask them.";
+  if (questions.length) hint += ` If the user has stated the missing facts (a zero counts)${stated}, call again with them. Otherwise the app asks the question. If this answer already has another calculation of this tax, put the question yourself.`;
+  if (filers === null || inputs.includes("age")) hint += ` ${WHO_FILES}`;
   if (overLimit) hint += ` With one employer, call again with wages of ${OASDI_LIMIT_2026}. With several employers, call once for each employer with that employer's wages up to ${OASDI_LIMIT_2026}. Give the amounts by employer without adding them.`;
-  return { outputs: [...missing], inputs, question: questions.join(" "), hint };
+  return { outputs: [...missing], inputs, ...(questions.length && { question: questions.join(" ") }), hint };
 }
 
-/** The question stands alone when every requested result needs an answer. */
+/** The question, or what the assistant has to correct, stands alone when every requested result waits for it. */
 export function questionInstead(program: string, { outputs, not_calculated }: Pick<ShapedResult, "outputs" | "not_calculated">) {
-  if (!not_calculated?.question || !outputs.every((o) => not_calculated.outputs.includes(o.name))) return null;
-  const missing = not_calculated.missing_inputs.includes(TAXABLE_INCOME[program]?.input)
-    ? { kind: TAXABLE_INCOME_MISSING } : { kind: "tax_facts_missing", missing_output: not_calculated.outputs[0] };
-  return { error: not_calculated.question, ...missing, program, hint: `Nothing was calculated. ${not_calculated.hint}` };
+  if (!not_calculated || !outputs.every((o) => not_calculated.outputs.includes(o.name))) return null;
+  const { question, missing_inputs, outputs: [missing_output] } = not_calculated;
+  if (!question && !missing_inputs.includes("is_taxpayer")) return null;
+  const missing = missing_inputs.includes(TAXABLE_INCOME[program]?.input) ? { kind: TAXABLE_INCOME_MISSING }
+    : question ? { kind: "tax_facts_missing", missing_output } : { kind: "filers_unclear" };
+  return { error: question ?? "This call doesn't say who files.", ...missing, program, hint: `Nothing was calculated. ${not_calculated.hint}` };
 }
 
 /** The results by age, for an age that nobody stated: the ages that are eligible
