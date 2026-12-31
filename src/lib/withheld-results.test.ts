@@ -1136,9 +1136,10 @@ describe("an open chat", () => {
       ["section_911_amount_excluded_from_gross_income", 100000, "$100,000 of your foreign income is left out of your tax.", "abroad"],
       ["amount_excluded_from_gross_income_by_reason_of_section_112", 900, "Your combat pay of $900 is tax-free.", "military"],
     ] as const) {
-      const [one, alone, , later] = withoutPausedResults([turn(output, value, `${line}\n${others}`), turn(output, value, line), user("And now?"), { role: "assistant", content: others } as CoreMessage]).messages;
+      const [one, alone, , later] = withoutPausedResults([turn(output, value, `${line}\n${others}`), turn(output, value, line), user("And now?"), { role: "assistant", content: `Your senior deduction is $4,500.\n${others}` } as CoreMessage]).messages;
       expect(one, line).toMatchObject({ content: others, toolInvocations: [{ result: { kind: "result_withheld", reason } }] });
       expect(alone.content).toBe(REASONS[reason].answer);
+      // Another turn that repeats the deduction's amount loses that line only.
       expect(later.content).toBe(others);
     }
   });

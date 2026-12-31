@@ -162,8 +162,9 @@ function withoutCash<M extends ChatMessage>(messages: readonly M[]): readonly M[
 
 /** An open chat's messages without the results that no tool gives any more. In a
  *  turn that had one, the assistant's lines that name it are gone, and in the
- *  chat's other turns those that hold a credit's amount. A line that names the
- *  minimum tax stays: it can hold the regular tax. The rest stays too. */
+ *  chat's other turns those that name a credit or the senior deduction and hold
+ *  an amount. A line that names the minimum tax stays: it can hold the regular
+ *  tax. The rest stays too. */
 function withoutWithheld<M extends ChatMessage>(messages: readonly M[]): readonly M[] {
   const named = new Map(messages.flatMap(partsOf).filter((part) => part.type === "tool-call").map((part) => [part.toolCallId, part] as const));
   // A turn runs to the visitor's next message, over all messages in between.
@@ -187,7 +188,8 @@ function withoutWithheld<M extends ChatMessage>(messages: readonly M[]): readonl
     if (message.role !== "assistant") return message;
     const here = held.get(turns[i]) ?? [];
     const about = (line: string) => Object.keys(REASONS).filter((reason) => REASONS[reason].words.test(line) &&
-      (reason === "credits" ? UNDER_TAX.some((one) => here.includes(one)) || DOLLARS.test(line) : reason !== "minimum_tax" && here.includes(reason)));
+      (reason === "credits" ? UNDER_TAX.some((one) => here.includes(one)) || DOLLARS.test(line)
+        : reason !== "minimum_tax" && (here.includes(reason) || (reason === "senior" && DOLLARS.test(line)))));
     const text = (words: string) => {
       const kept = words.split("\n").filter((line) => about(line).length === 0).join("\n");
       return kept.trim() || !words.trim() ? kept : [...new Set(words.split("\n").flatMap(about))].map((reason) => REASONS[reason].answer).join("\n\n");
