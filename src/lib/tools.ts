@@ -14,7 +14,7 @@ import { z } from "zod";
 import { getCatalog, getProgram, searchOutputs, type CatalogProgram } from "./catalog";
 import { citationUrl, fetchCitation } from "./citations";
 import { programDisclosures } from "./catalog-overlay";
-import { computeProgram, questionInstead } from "./missing-number";
+import { computeProgram, onlySenior, questionInstead } from "./missing-number";
 import { describeProgramPayload } from "./describe";
 import { EngineError } from "./engine";
 import { isPaused, pausedReply, pausedSnapOf } from "./paused-programs";
@@ -68,7 +68,7 @@ const MembersSchema = z
     })
   )
   .describe(
-    "One entry per household/tax-unit member. Member facts use member-entity slots (e.g. member_age). Top-level facts that name member-scope slots apply to EVERY listed member as a shared base (use for taxpayer-level facts like SSN-on-return); per-member facts override. For the senior deduction, list the person who files with is_taxpayer: true and their age at the end of the year, and on a joint return the spouse with is_spouse_of_taxpayer: true and that age: each mark in that person's own facts, never both on one person. Omit members to synthesize them from a recognized count input listed in describe_program. On a program with no member entity (describe_program member_entity: null), entries take no facts and only set its household-count input."
+    "One entry per household/tax-unit member. Member facts use member-entity slots (e.g. member_age). Top-level facts that name member-scope slots apply to EVERY listed member as a shared base (use for taxpayer-level facts like SSN-on-return); per-member facts override. Omit members to synthesize them from a recognized count input listed in describe_program. On a program with no member entity (describe_program member_entity: null), entries take no facts and only set its household-count input."
   );
 
 const PeriodSchema = z
@@ -583,6 +583,8 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
             }
           });
           const sent = { program, period, facts, members };
+          // Nothing else was asked for, so the tax's own question isn't for the visitor.
+          if (!validExtras?.length && extraErrors.some(({ kind }) => kind === "result_withheld") && onlySenior(sent, extra_outputs)) return withheldReply(program.slug, "senior");
           const options = withSettledFacts({ ...sent, extraOutputs: validExtras });
           // What was asked besides on how the office handles a case stands beside
           // an amount that is withheld for a fact that the calculation doesn't use.

@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { getProgram, type CatalogProgram } from "./catalog";
 import * as engine from "./engine";
 import { buildRequest, computeProgram, queryKey, type BuildOptions, type Facts, type ShapedResult } from "./request-builder";
-import { tools } from "./tools";
 import { engineAvailable, memberCheck, output } from "../../scripts/snap-scenarios";
 
 // A member gate that a compute also asks for as an output used to be queried
@@ -148,14 +147,9 @@ describe("results for a member gate that is also a requested output, canned resp
   });
 
   it("a lookup of the gate itself says who fails it", async () => {
-    // On the tax program: the tools give no SNAP result for Florida, nor for a
-    // household in which somebody can't get SNAP.
     cannedEngine(fiit, "person:2", [SENIOR_GATE]);
-    const result = (await tools.lookup_value.execute!(
-      { program: fiit.slug, output: SENIOR_GATE, period: "2026", facts: { filing_status: 0 }, members: [{ facts: { is_taxpayer: true, age: 70 } }, { facts: { age: 40 } }] },
-      { toolCallId: "member-check-requested-test", messages: [] }
-    )) as Record<string, any>;
-    expect(result.value).toBe("holds");
+    const result = await computeProgram({ program: fiit, period: "2026", facts: { filing_status: 0 }, members: [{ facts: { is_taxpayer: true, age: 70 } }, { facts: { age: 40 } }], outputsOverride: [SENIOR_GATE] });
+    expect(output(result, SENIOR_GATE)).toBe("holds");
     expect(result.member_checks).toEqual([
       { member: 1, checks: [expect.objectContaining({ name: SENIOR_GATE, value: "holds" })] },
       { member: 2, checks: [expect.objectContaining({ name: SENIOR_GATE, value: "not_holds" })] },

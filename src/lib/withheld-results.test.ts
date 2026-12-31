@@ -3,7 +3,7 @@
  *  without them, and what the app writes itself. */
 import type { CoreMessage } from "ai";
 import { convertArrayToReadableStream } from "ai/test";
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { compiledRules, hostedOnly } from "../../scripts/missing-numbers";
 import { engineAvailable } from "../../scripts/snap-scenarios";
@@ -58,6 +58,16 @@ const tools = createTools((event) => sent.push(event));
 const call = async (tool: { execute?: unknown }, args: object) => (tool.execute as (args: object, options: object) => Promise<Result>)(args, { toolCallId: "t", messages: [] });
 const compute = (facts: Facts, members?: MemberSpec[], extra_outputs?: string[]) => call(tools.compute, { program: slug, period: "2026", facts, members, extra_outputs });
 const look = (output: string, facts: Facts = {}) => call(tools.lookup_value, { program: slug, period: "2026", output, facts });
+/** The senior deduction is on the list. These tests show what the tools give once it's off. */
+function withoutSeniorOnTheList() {
+  const list = WITHHELD_RESULTS[slug], { senior, ...others } = list.reasons;
+  beforeAll(() => {
+    WITHHELD_RESULTS[slug] = { ...list, reasons: others, inputs: list.inputs.filter((name) => name !== "qualified_individual_social_security_number_included_on_return") };
+  });
+  afterAll(() => {
+    WITHHELD_RESULTS[slug] = list;
+  });
+}
 const values = (result: Result) => (result.outputs ?? []).map((o) => [o.name, o.value]);
 
 const SINGLE = { filing_status: 0, taxable_income: 43900, adjusted_gross_income: 60000, employee_compensation_includible_in_gross_income: 60000 };
@@ -112,6 +122,7 @@ describe("the tools", () => {
     }
     expect(await look("eitc")).toMatchObject({ error: CREDITS_REPLY });
     expect(await look("alternative_minimum_tax")).toMatchObject({ error: MINIMUM_TAX_REPLY });
+    expect(await look("senior_deduction", { filing_status: 0, age: 70, adjusted_gross_income: 100000 })).toMatchObject({ error: "Axiom can't calculate the senior deduction yet. The IRS can tell you whether you qualify and for how much." });
     expect(runCompiled).not.toHaveBeenCalled();
     // The counter counts: any other result does reach the engine, whether or not one is there.
     await look(headline, SINGLE).catch(() => null);
@@ -145,15 +156,29 @@ describe("the tools", () => {
   it("name none of them in the prompt or before a question", () => {
     const prompt = buildSystemPrompt();
     for (const { reply } of Object.values(REASONS)) expect(prompt).toContain(reply);
+    expect(prompt).not.toMatch(/social_security_number_included_on_return|senior's SSN/);
     // Only what the assistant looks up once, to be refused.
-    expect(named(prompt).sort()).toEqual(["alternative_minimum_tax", "ctc_after_advance_payments", "eitc"]);
+    expect(named(prompt).sort()).toEqual(["alternative_minimum_tax", "ctc_after_advance_payments", "eitc", "senior_deduction"]);
     expect(named(prefetchSection("What's my federal income tax on $60,000?"))).toEqual([]);
     expect(detectProgramSlugs("What's my federal income tax on $60,000?")).toEqual([slug]);
     for (const question of ["What's my EITC?", "How much child tax credit do I get?"]) expect(detectProgramSlugs(question), question).toEqual([]);
   });
 });
 
+it("answers a call for the senior deduction alone with its reply, and asks for no taxable income", async () => {
+  const facts = { filing_status: 0, age: 70, adjusted_gross_income: 100000 }, senior = "senior_deduction";
+  for (const names of [[senior], [senior, "senior_deduction_eligible"]]) {
+    const refused = await compute(facts, undefined, names);
+    expect(refused).toMatchObject({ kind: "result_withheld", reason: "senior", error: REASONS.senior.reply });
+    expect(JSON.stringify(refused)).not.toContain("taxable income");
+  }
+  if (!hasEngine) return;
+  // The tax itself, or a credit beside it, still needs it.
+  for (const names of [undefined, [senior, "eitc"], ["eitc"]]) expect(await compute(facts, undefined, names)).toMatchObject({ error: QUESTION });
+});
+
 describe.skipIf(!hasEngine)("tax questions and amounts", () => {
+  withoutSeniorOnTheList();
   const senior = "senior_deduction";
   const intro = "The senior deduction counts only people whose Social Security numbers are on the return. It's up to $6,000 for you if you're 65 or older by the end of 2026, and up to $6,000 for your spouse on a joint return if they are. Married people who file separately don't get it. It gets smaller above $75,000 of income, or $150,000 on a joint return.";
   const age = "How old will you be at the end of 2026?";
@@ -514,7 +539,7 @@ describe.skipIf(!hasEngine)("tax questions and amounts", () => {
 });
 
 describe.skipIf(!hasEngine)("a federal tax, on the compiled rules", () => {
-  it("keeps the regular tax and senior deduction beside the IRS referrals", async () => {
+  it("keeps the regular tax beside the IRS referrals", async () => {
     const abroad = "Axiom can't calculate yet how much income from abroad or from a US territory is left out of your federal tax. The IRS can tell you what applies to you.";
     const military = "Axiom can't calculate yet how much pay from a combat zone is free of federal tax. The IRS can tell you what applies to you.";
     const replies = [
@@ -522,10 +547,11 @@ describe.skipIf(!hasEngine)("a federal tax, on the compiled rules", () => {
       ["income_excluded_from_gross_income_under_section_933", abroad], ["amount_excluded_from_gross_income_by_reason_of_section_112", military],
       ["section_57_a_5_specified_private_activity_bond_interest", MINIMUM_TAX_REPLY],
       ["section_58_a_tax_shelter_farm_loss_adjustment_after_insolvency", MINIMUM_TAX_REPLY], ["alternative_minimum_tax_foreign_tax_credit", MINIMUM_TAX_REPLY],
+      ["senior_deduction", REASONS.senior.reply],
     ];
     const facts = { filing_status: 0, age: 70, is_taxpayer: true, adjusted_gross_income: 100000, taxable_income: 43900 };
-    const result = await compute(facts, undefined, ["senior_deduction", ...replies.map(([name]) => name)]);
-    expect(values(result)).toEqual([[headline, 5020], ["senior_deduction", 4500]]);
+    const result = await compute(facts, undefined, replies.map(([name]) => name));
+    expect(values(result)).toEqual([[headline, 5020]]);
     for (const [name, error] of replies) {
       const refused = await look(name, facts);
       expect(refused).toMatchObject({ kind: "result_withheld", error });
@@ -624,13 +650,14 @@ describe.skipIf(!hasEngine)("a federal tax, on the compiled rules", () => {
     expect((await call(tools.compute, { program: none.slug, period: "2026" })).outputs![0].value).toBe(0);
   });
 
-  it("gives the results that don't need it, such as the deduction for older people", async () => {
-    // 26 USC 151(d)(5)(C): $6,000 less 6% of what the income has above $75,000.
+  it("gives the results that don't need it, such as the income where the deduction for older people starts to fall", async () => {
+    // 26 USC 151(d)(5)(C)(iii).
+    const threshold = "senior_deduction_phaseout_threshold";
     const older: Facts = { adjusted_gross_income: 100000, filing_status: 0, taxpayer_is_individual: true, is_taxpayer: true, age: 70, qualified_individual_social_security_number_included_on_return: true };
-    expect(await look("senior_deduction", older)).toMatchObject({ value: 4500 });
+    expect(await look(threshold, older)).toMatchObject({ value: 75000 });
     sent.length = 0;
-    const result = await compute(older, undefined, ["senior_deduction", "eitc"]);
-    expect(values(result)).toEqual([["senior_deduction", 4500]]);
+    const result = await compute(older, undefined, [threshold, "eitc"]);
+    expect(values(result)).toEqual([[threshold, 75000]]);
     expect(result.not_calculated).toBeUndefined();
     expect(result.applied!.notes.filter((note) => note.startsWith("WARNING"))).toEqual([]);
     expect(result.extra_outputs_errors).toEqual([expect.objectContaining({ name: "eitc", kind: "result_withheld" })]);
@@ -656,8 +683,8 @@ describe.skipIf(!hasEngine)("a federal tax, on the compiled rules", () => {
     for (const one of [...unstated, ...single]) expect(incomeLine([one])).toBe("This is for a taxable income of $62,800, filing as single.");
     for (const one of couple) expect(incomeLine([one])).toBe("This is for a taxable income of $62,800, filing jointly.");
     expect(incomeLine([unstated[0], couple[0]])).toBe("$8,528 is for a taxable income of $62,800, filing as single. $7,040 is for a taxable income of $62,800, filing jointly.");
-    // The deduction for older people in the same call: the sentence names the tax.
-    const both = await compute({ taxable_income: 62800, filing_status: 1, adjusted_gross_income: 90000 }, undefined, ["senior_deduction"]);
+    // Another result in the same call: the sentence names the tax.
+    const both = await compute({ taxable_income: 62800, filing_status: 1, adjusted_gross_income: 90000 }, undefined, ["senior_deduction_phaseout_threshold"]);
     expect(incomeLine([{ toolName: "compute", args: { program: slug }, result: both }])).toBe("$7,040 is for a taxable income of $62,800, filing jointly.");
     // The rules read whole dollars: 5,800 + 22% of 12,401.
     const [cents] = await run({ taxable_income: 62800.6 });
@@ -709,6 +736,7 @@ describe.skipIf(!hasEngine)("a federal tax, on the compiled rules", () => {
 });
 
 describe("the answer", () => {
+  withoutSeniorOnTheList();
   const END = [{ type: "step-finish", finishReason: "stop" }, { type: "finish", finishReason: "stop" }];
   const text = (textDelta: string) => ({ type: "text-delta", textDelta });
   const result = (program: string, value: object, toolName = "compute", facts?: Facts) => [{ type: "tool-result", toolCallId: "x", toolName, args: { program, facts }, result: value }, { type: "step-finish", finishReason: "tool-calls" }];
@@ -742,6 +770,37 @@ describe("the answer", () => {
       const refused = result(slug, { error: REASONS[reason].reply, kind: "result_withheld", reason }, "lookup_value");
       expect((await shown([...tax, ...refused, text("$5,020"), ...END])).endsWith(REASONS[reason].reply)).toBe(true);
     }
+  });
+
+  it("takes out only a line on what was refused", async () => {
+    const refusal = (reason: string) => result(slug, { error: REASONS[reason].reply, kind: "result_withheld", reason, program: slug }, "lookup_value");
+    const others = ["Your rent in Puerto Rico is $900.", "Your rent abroad is $900.", "Your military pay is $900 a month.", "Your savings are $500."];
+    const own: Record<string, string[]> = {
+      credits: ["Your EITC is $3,923."], minimum_tax: ["Your alternative minimum tax is $0."], senior: ["**Your senior deduction: $4,500**", "The deduction for people 65 or older is $6,000."],
+      abroad: ["You can exclude up to $100,000 of foreign earned income.", "Your $50,000 from Puerto Rico isn't taxed."], military: ["All $900 of your combat pay is tax-free."],
+    };
+    expect(Object.keys(own).sort()).toEqual(Object.keys(REASONS).sort());
+    for (const [reason, lines] of Object.entries(own)) {
+      expect(await shown([...refusal(reason), text([...lines, ...others].join("\n")), ...END]), reason).toBe(`${others.join("\n")}\n\n${REASONS[reason].answer}`);
+    }
+  });
+
+  it.skipIf(!hasEngine)("keeps the question on gains when another call of the answer gives the regular tax", async () => {
+    const gains = "How much did you gain in 2026 on things you'd owned for more than a year, and how much did you get in qualified dividends?";
+    const open = result(slug, await compute({ filing_status: 0 }, undefined, ["capital_gains_tax"]));
+    const regular = result(slug, await look(headline, { filing_status: 0, taxable_income: 43900 }), "lookup_value");
+    const both = result(slug, await compute({ filing_status: 0, taxable_income: 43900, long_term_capital_gains: 0 }, undefined, ["capital_gains_tax"]));
+    expect(await shown([...open, ...END])).toBe(`${QUESTION} ${gains}`);
+    for (const calls of [[...open, ...regular], [...regular, ...open]]) {
+      const answer = await shown([...calls, text("The tax is $5,020."), ...END]);
+      expect(answer.startsWith(`${gains}\n\nThe tax is $5,020.`), answer).toBe(true);
+      expect(answer).not.toContain(QUESTION);
+    }
+    // Once the tax on gains is there too, nothing is open.
+    expect(await shown([...open, ...regular, ...both, text("The tax is $5,020."), ...END])).not.toContain(gains);
+    // Asked again without the gains: the question comes once.
+    const again = result(slug, await compute({ filing_status: 0, taxable_income: 43900 }, undefined, ["capital_gains_tax"]));
+    expect((await shown([...open, ...again, text("The tax is $5,020."), ...END])).split(gains).length).toBe(2);
   });
 
   it("settles an earlier tariff refusal for no code or the same digits, keeping other goods separate", async () => {
@@ -1060,12 +1119,28 @@ describe("an open chat", () => {
     expect(messages).toEqual(turn({ ...now, hint: expect.any(String) }, "Your rent is $900.", CREDITS_ANSWER));
   });
 
-  it("keeps amounts mentioning travel or military pay in a different turn, but removes repeated credit amounts", () => {
+  it("keeps amounts mentioning travel or military pay, but removes repeated credit amounts", () => {
     const words = "While you're abroad for a week, SNAP stays at $298.\nYour military pay is $900.";
     const old = { role: "assistant", content: `${words}\nYour tax is $5,020.`, toolInvocations: [{ toolName: "compute", args: { program: slug }, result: EARLIER }] };
     const { messages } = withoutPausedResults([user("My tax?"), old, user("And SNAP?"), { role: "assistant", content: `${words}\nYour EITC is $3,923.` }]);
-    expect(messages[1].content).toBe("Your tax is $5,020.");
+    expect(messages[1].content).toBe(`${words}\nYour tax is $5,020.`);
     expect(messages[3].content).toBe(words);
+  });
+
+  it("loses only the lines on what each turn's results were for", () => {
+    const facts = { filing_status: 0, age: 66, is_taxpayer: true, adjusted_gross_income: 100000 };
+    const turn = (output: string, value: unknown, content: string) => ({ role: "assistant", content, toolInvocations: [{ toolCallId: "a", toolName: "lookup_value", args: { program: slug, period: "2026", output, facts }, result: { program: slug, name: output, value } }] }) as unknown as CoreMessage;
+    const others = "Your rent abroad was $900.\nYour military pay is $900.\nThe EITC doesn't read your rent.";
+    for (const [output, value, line, reason] of [
+      ["senior_deduction", 4500, "Your senior deduction is $4,500.", "senior"], ["senior_deduction_eligible", "holds", "Yes, you qualify for the senior deduction.", "senior"],
+      ["section_911_amount_excluded_from_gross_income", 100000, "$100,000 of your foreign income is left out of your tax.", "abroad"],
+      ["amount_excluded_from_gross_income_by_reason_of_section_112", 900, "Your combat pay of $900 is tax-free.", "military"],
+    ] as const) {
+      const [one, alone, , later] = withoutPausedResults([turn(output, value, `${line}\n${others}`), turn(output, value, line), user("And now?"), { role: "assistant", content: others } as CoreMessage]).messages;
+      expect(one, line).toMatchObject({ content: others, toolInvocations: [{ result: { kind: "result_withheld", reason } }] });
+      expect(alone.content).toBe(REASONS[reason].answer);
+      expect(later.content).toBe(others);
+    }
   });
 
   it("stays as it is where no result is withheld any more", () => {

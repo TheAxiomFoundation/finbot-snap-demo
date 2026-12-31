@@ -39,7 +39,9 @@ const TAXABLE_INCOME: Record<string, { input: string; name: string; means: strin
 /** What a tool returns in place of a result when nothing else was asked for. */
 export const TAXABLE_INCOME_MISSING = "taxable_income_missing";
 
-interface Gap { outputs: string[]; inputs: string[]; reason?: string; question?: string; hint: string }
+/** `questions`: the parts of the question, where different results wait for them. Any
+ *  result on a program's taxable income settles the part under the program's name. */
+interface Gap { outputs: string[]; inputs: string[]; reason?: string; question?: string; questions?: Array<{ result: string; question: string }>; hint: string }
 
 /** A stated amount, as the engine reads it, or null. It would also read true as
  *  $1, and false or an empty text as $0. */
@@ -104,11 +106,12 @@ export function seniorQuestions({ facts = {} }: BuildOptions, year: string, amou
 function taxGap(options: BuildOptions, { outputs, period }: ShapedResult, senior?: BuiltRequest["senior"]): Gap | null {
   const { program: { slug }, facts = {} } = options;
   const names = outputs.map((o) => o.name), year = period?.slice(0, 4);
-  const missing = new Set<string>(), inputs: string[] = [], questions: string[] = [];
+  const missing = new Set<string>(), inputs: string[] = [], questions: string[] = [], waiting: string[] = [];
   const ask = (affected: string[], slots: string[], question: string) => {
     affected.forEach((name) => missing.add(name));
     inputs.push(...slots);
     questions.push(question);
+    waiting.push(slots[0] === TAXABLE_INCOME[slug]?.input ? slug : affected[0]);
   };
   const taxes = names.filter((name) => restsOnTaxableIncome(slug, name) && !withheldFor(slug, name));
   const tax = TAXABLE_INCOME[slug];
@@ -151,17 +154,18 @@ function taxGap(options: BuildOptions, { outputs, period }: ShapedResult, senior
   if (questions.length) hint += ` If the user has stated the missing facts (a zero counts)${stated}, call again with them. Otherwise the app asks the question. If this answer already has another calculation of this tax, put the question yourself.`;
   if (filers === null || inputs.includes("age")) hint += ` ${WHO_FILES}`;
   if (overLimit) hint += ` With one employer, call again with wages of ${OASDI_LIMIT_2026}. With several employers, call once for each employer with that employer's wages up to ${OASDI_LIMIT_2026}. Give the amounts by employer without adding them.`;
-  return { outputs: [...missing], inputs, ...(questions.length && { question: questions.join(" ") }), hint };
+  const apart = new Set(waiting).size > 1 && { questions: questions.map((question, i) => ({ result: waiting[i], question })) };
+  return { outputs: [...missing], inputs, ...(questions.length && { question: questions.join(" ") }), ...apart, hint };
 }
 
 /** The question, or what the assistant has to correct, stands alone when every requested result waits for it. */
 export function questionInstead(program: string, { outputs, not_calculated }: Pick<ShapedResult, "outputs" | "not_calculated">) {
   if (!not_calculated || !outputs.every((o) => not_calculated.outputs.includes(o.name))) return null;
-  const { question, missing_inputs, outputs: [missing_output] } = not_calculated;
+  const { question, questions, missing_inputs, outputs: [missing_output] } = not_calculated;
   if (!question && !missing_inputs.includes("is_taxpayer")) return null;
   const missing = missing_inputs.includes(TAXABLE_INCOME[program]?.input) ? { kind: TAXABLE_INCOME_MISSING }
     : question ? { kind: "tax_facts_missing", missing_output } : { kind: "filers_unclear" };
-  return { error: question ?? "This call doesn't say who files.", ...missing, program, hint: `Nothing was calculated. ${not_calculated.hint}` };
+  return { error: question ?? "This call doesn't say who files.", ...missing, program, ...(questions && { questions }), hint: `Nothing was calculated. ${not_calculated.hint}` };
 }
 
 /** The results by age, for an age that nobody stated: the ages that are eligible
@@ -180,13 +184,14 @@ function withoutAmounts({ unstated_ages, notes }: ShapedResult["applied"], names
   };
 }
 
+/** Whether these results are all that a call asks for: the senior deduction, without
+ *  a taxable income for the tax. */
+export const onlySenior = ({ program, facts }: Pick<BuildOptions, "program" | "facts">, names: string[] = []) =>
+  program.slug === "us-fiit" && amount(facts?.taxable_income) === null && names.length > 0 && names.every((name) => /(^|#)senior_deduction/.test(name));
+
 /** The request builder's calculation, for the tools. */
 export async function computeProgram(options: BuildOptions): Promise<ShapedResult> {
-  const { program, facts, extraOutputs } = options;
-  if (program.slug === "us-fiit" && amount(facts?.taxable_income) === null && extraOutputs?.length &&
-      extraOutputs.every((name) => /(^|#)senior_deduction/.test(name))) {
-    options = { ...options, outputsOverride: extraOutputs, extraOutputs: undefined };
-  }
+  if (onlySenior(options, options.extraOutputs)) options = { ...options, outputsOverride: options.extraOutputs, extraOutputs: undefined };
   const built = buildRequest(options);
   return withholdMissing(options, await calculate(options, built), built.senior);
 }
@@ -208,6 +213,6 @@ export function withholdMissing(options: BuildOptions, result: ShapedResult, sen
       ...withoutAmounts({ ...applied, notes: applied.notes.filter((note) => !gap.outputs.some((name) => note.startsWith(`WARNING: ${name} is $0`))) }, gap.outputs),
     },
     provenance: Object.fromEntries(Object.entries(result.provenance).filter(([name]) => !gap.outputs.includes(name))),
-    not_calculated: { outputs: gap.outputs, missing_inputs: gap.inputs, ...(gap.question && { question: gap.question }), hint: gap.hint },
+    not_calculated: { outputs: gap.outputs, missing_inputs: gap.inputs, ...(gap.question && { question: gap.question }), ...(gap.questions && { questions: gap.questions }), hint: gap.hint },
   };
 }

@@ -12,15 +12,16 @@
  *   heating or cooling was stated.
  * - Under every federal tax result it prints that no credit is in it
  *   (withheld-results.ts).
- * - An answer in which a tool refused a credit or the alternative minimum tax
+ * - An answer in which a tool refused a result of the federal tax (REASONS)
  *   ends with its reply. Where nothing was calculated beside it, a line that
- *   names one and holds a dollar amount is taken out.
+ *   names it, a credit or the alternative minimum tax and holds a dollar amount
+ *   is taken out.
  * - In an answer in which a tool refused a paused State's SNAP, a line with a
  *   SNAP word and a dollar amount is taken out. No other answer's text is
  *   changed.
  * - Earlier SNAP results for a paused State, earlier cash amounts and earlier
- *   credits leave the history of an open chat before the model reads it
- *   (withoutPausedResults).
+ *   results that no tool gives any more leave the history of an open chat before
+ *   the model reads it (withoutPausedResults).
  *
  * It reads words, not meaning: a SNAP amount the model writes from memory,
  * without a tool, still goes out.
@@ -35,7 +36,7 @@ import { givenLines, type Given } from "./snap-given";
 import { isOtherResult } from "./snap-member-facts";
 import { SNAP_TABLE_VALUES, type ChatTurn } from "./snap-household";
 import { STATE_NAMES } from "./state-names";
-import { creditsLine, incomeLine, REASONS, taxLines, withoutWithheldResult } from "./withheld-results";
+import { creditsLine, incomeLine, REASONS, reasonsIn, taxLines, withoutWithheldResult } from "./withheld-results";
 
 const SNAP = /\b(snap|food[- ]?stamps?|food (assistance|benefits?)|nutrition assistance|calfresh|ebt)\b/i;
 /** Cash assistance in an earlier answer, by the names of the States' programs. */
@@ -67,6 +68,8 @@ export interface ToolOutcome {
   args: unknown;
   result: unknown;
 }
+/** What the line under a federal tax says isn't in it. */
+const UNDER_TAX = ["credits", "minimum_tax"];
 const fields = (value: unknown) => (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
 
 /** The paused programs a tool refused in this call. */
@@ -158,21 +161,22 @@ function withoutCash<M extends ChatMessage>(messages: readonly M[]): readonly M[
 }
 
 /** An open chat's messages without the results that no tool gives any more. In a
- *  turn that had one, the assistant's lines that name a credit are gone; in the
- *  chat's other turns, those that also hold an amount. The rest stays. */
+ *  turn that had one, the assistant's lines that name it are gone, and in the
+ *  chat's other turns those that hold a credit's amount. A line that names the
+ *  minimum tax stays: it can hold the regular tax. The rest stays too. */
 function withoutWithheld<M extends ChatMessage>(messages: readonly M[]): readonly M[] {
   const named = new Map(messages.flatMap(partsOf).filter((part) => part.type === "tool-call").map((part) => [part.toolCallId, part] as const));
   // A turn runs to the visitor's next message, over all messages in between.
   let turn = 0;
   const turns = messages.map((message) => (message.role === "user" ? ++turn : turn));
-  const held = new Set<number>();
+  const held = new Map<number, string[]>();
   const cut = messages.map((message, i) => {
     const call = (one: Record<string, unknown>) => {
       const { toolName, args } = named.get(one.toolCallId) ?? one;
       const program = one.result === undefined ? null : calculatedFor({ toolName: String(toolName), args, result: one.result });
       const result = program ? withoutWithheldResult(program, one.result) : one.result;
-      if (result === one.result) return one;
-      held.add(turns[i]);
+      if (!program || result === one.result) return one;
+      held.set(turns[i], [...(held.get(turns[i]) ?? []), ...reasonsIn(program.slug, one.result)]);
       return { ...one, result };
     };
     return withParts(message, (part) =>
@@ -181,11 +185,12 @@ function withoutWithheld<M extends ChatMessage>(messages: readonly M[]): readonl
   if (held.size === 0) return messages;
   return cut.map((message, i) => {
     if (message.role !== "assistant") return message;
+    const here = held.get(turns[i]) ?? [];
+    const about = (line: string) => Object.keys(REASONS).filter((reason) => REASONS[reason].words.test(line) &&
+      (reason === "credits" ? UNDER_TAX.some((one) => here.includes(one)) || DOLLARS.test(line) : reason !== "minimum_tax" && here.includes(reason)));
     const text = (words: string) => {
-      const reasons = held.has(turns[i]) ? [REASONS.credits, REASONS.abroad, REASONS.military] : [REASONS.credits];
-      const hidden = reasons.filter((reason) => reason.words.test(words));
-      const kept = words.split("\n").filter((line) => !(hidden.some(({ words }) => words.test(line)) && (held.has(turns[i]) || DOLLARS.test(line)))).join("\n");
-      return kept.trim() || !words.trim() ? kept : hidden.map(({ answer }) => answer).join("\n\n");
+      const kept = words.split("\n").filter((line) => about(line).length === 0).join("\n");
+      return kept.trim() || !words.trim() ? kept : [...new Set(words.split("\n").flatMap(about))].map((reason) => REASONS[reason].answer).join("\n\n");
     };
     const rest = withParts(message, (part) => (part.type === "text" && typeof part.text === "string" ? { ...part, text: text(part.text) } : part));
     return typeof rest.content === "string" ? { ...rest, content: text(rest.content) } : rest;
@@ -282,6 +287,8 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
     /** The last refusal for each program, and those for a member who can't get
      *  SNAP. */
     const refusals = new Map<string, string>();
+    /** The questions that a refusal is made of, by the result that waits for each. */
+    const questions = new Map<string, Record<string, unknown>[]>();
     const barred = new Map<string, string>();
     /** Programs whose question (WAITS) stands for the rest of the answer. */
     const asked = new Set<string>();
@@ -319,7 +326,10 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
       const gap = fields(not_calculated);
       const question = kind === TAXABLE_INCOME_MISSING || kind === "tax_facts_missing" ? error : gap.question;
       const missing = fields(outcome.result).missing_output ?? (Array.isArray(gap.outputs) && gap.outputs[0]);
-      if (question) refusals.set(String(missing || tax), String(question));
+      if (question) {
+        refusals.set(String(missing || tax), String(question));
+        questions.set(String(missing || tax), list(fields(outcome.result).questions ?? gap.questions));
+      }
       for (const one of [{ name, value }, ...list(outputs)]) if (one.value != null) {
         calculated.add(String(one.name));
         if (restsOnTaxableIncome(tax, String(one.name))) calculated.add(tax);
@@ -354,14 +364,17 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
     };
     /** The federal tax line covers credits and the minimum tax. */
     const withheld = () => Object.keys(REASONS).filter((reason) => refused.has(reason) &&
-      (!["credits", "minimum_tax"].includes(reason) || !creditsLine(outcomes)));
+      (!UNDER_TAX.includes(reason) || !creditsLine(outcomes)));
+    /** Once one of a refusal's questions is settled, the others that nothing has settled or asked again. */
+    const stillOpen = (key: string) =>
+      (questions.get(key) ?? []).filter(({ result }) => !calculated.has(String(result)) && !refusals.has(String(result))).map(({ question }) => String(question)).join(" ") || [];
     /** The refusals to show. Once the chat has a result for a program, only a
      *  paused State's, a member's and the question are; the model reads the
      *  others. */
     const shown = () => [
       ...[...paused].map(pausedReply),
       ...new Set([...barred.values(), ...uncorrected.values()]),
-      ...[...refusals].flatMap(([program, text]) => (calculated.has(program) ? [] : [text])),
+      ...[...refusals].flatMap(([program, text]) => (calculated.has(program) ? stillOpen(program) : [text])),
     ];
     const release = (atEnd: boolean): string => {
       let text = held;
@@ -378,7 +391,8 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
         text = written.join("\n\n");
       }
       if (withheld().length > 0 && !outcomes.some(calculatedFor)) {
-        text = text.split("\n").filter((line) => !(DOLLARS.test(line) && (refused.has("abroad") || refused.has("military") || Object.values(REASONS).some(({ words }) => words.test(line))))).join("\n");
+        const named = Object.keys(REASONS).filter((reason) => UNDER_TAX.includes(reason) || refused.has(reason));
+        text = text.split("\n").filter((line) => !(DOLLARS.test(line) && named.some((reason) => REASONS[reason].words.test(line)))).join("\n");
       }
       for (const reply of new Set(replies)) {
         if (sent.includes(reply)) text = text.replace(reply, "");

@@ -148,11 +148,29 @@
         "outputs": [
           "amount_excluded_from_gross_income_by_reason_of_section_112"
         ]
+      },
+      "senior": {
+        "sections": [],
+        "sections_only": true,
+        "carried_by": [
+          "qualified_individual_social_security_number_included_on_return",
+          "taxable_year_begins_before_senior_deduction_termination",
+          "adjusted_gross_income"
+        ],
+        "outputs": [
+          "senior_deduction",
+          "senior_deduction_amount_per_qualified_individual",
+          "senior_deduction_eligible",
+          "senior_deduction_modified_adjusted_gross_income",
+          "senior_deduction_qualified_individual"
+        ]
       }
     },
     "inputs": [
       "active_service_compensation_as_commissioned_officer_excluding_pensions_and_retirement_pay",
       "active_service_compensation_as_enlisted_member_excluding_pensions_and_retirement_pay",
+      "adjusted_gross_income",
+      "age",
       "amounts_paid_for_services_as_employee_of_united_states_or_agency",
       "amounts_received_for_services_performed_as_employee_of_united_states_or_agency",
       "amounts_received_for_services_performed_as_employee_of_united_states_or_agency_attributable_to_period_before_change",
@@ -254,6 +272,7 @@
       "possession_is_northern_mariana_islands",
       "prior_deficiency_denial_without_required_eligibility_information",
       "puerto_rico_source_income_attributable_to_puerto_rican_residence_period_before_change",
+      "qualified_individual_social_security_number_included_on_return",
       "qualified_retirement_penalty",
       "qualifying_child_marital_status_requires_section_151_entitlement",
       "qualifying_child_name_age_and_tin_included_on_return",
@@ -289,6 +308,7 @@
       "standard_deduction",
       "subsidized_state_work_activity_service_compensation",
       "tax_unit_itemizes",
+      "taxable_year_begins_before_senior_deduction_termination",
       "taxable_year_closed_by_reason_of_taxpayer_death",
       "taxable_year_is_full_12_months",
       "taxable_year_months",

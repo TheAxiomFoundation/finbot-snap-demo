@@ -1,5 +1,5 @@
 /**
- * Federal credits, minimum tax and income exclusions the chatbot doesn't give.
+ * Federal credits, minimum tax, income exclusions and the senior deduction, which the chatbot doesn't give.
  *
  * withheld-results.json has their names, read from the compiled rules by
  * scripts/withheld-results.ts. The calculation stays as it is. The tools take
@@ -30,6 +30,7 @@ export const CREDITS_ANSWER = `${CREDITS_REPLY} See its pages on the [child tax 
 export const MINIMUM_TAX_REPLY = "Axiom can't calculate the alternative minimum tax yet. The IRS can tell you whether you owe it.";
 const ABROAD = "Axiom can't calculate yet how much income from abroad or from a US territory is left out of your federal tax. The IRS can tell you what applies to you.";
 const MILITARY = "Axiom can't calculate yet how much pay from a combat zone is free of federal tax. The IRS can tell you what applies to you.";
+const SENIOR = "Axiom can't calculate the senior deduction yet. The IRS can tell you whether you qualify and for how much.";
 
 /** The names of the credits, in a line of an answer. Other words for them ("tax
  *  credit for my kids") can mean another credit. */
@@ -40,8 +41,10 @@ const CREDITS = /\b((additional )?child tax credits?|a?ctc|earned[- ]income (tax
 export const REASONS: Record<string, { reply: string; answer: string; words: RegExp }> = {
   credits: { reply: CREDITS_REPLY, answer: CREDITS_ANSWER, words: CREDITS },
   minimum_tax: { reply: MINIMUM_TAX_REPLY, answer: MINIMUM_TAX_REPLY, words: /\balternative minimum tax\b/i },
-  abroad: { reply: ABROAD, answer: ABROAD, words: /\b(abroad|foreign (earned )?income|US territory|Puerto Rico|American Samoa|Guam|Northern Mariana Islands)\b/i },
-  military: { reply: MILITARY, answer: MILITARY, words: /\b(combat[- ](zone|pay)|military pay)\b/i },
+  // Rent abroad or a soldier's pay isn't about what is left out of the tax.
+  abroad: { reply: ABROAD, answer: ABROAD, words: /(?=.*\b(abroad|overseas|foreign|US territory|Puerto Rico|American Samoa|Guam|Northern Mariana Islands)\b)(?=.*\b(exclu\w*|tax\w*|left out)\b)/i },
+  military: { reply: MILITARY, answer: MILITARY, words: /(?=.*\b(combat|military)\b)(?=.*\b(exclu\w*|tax\w*|left out)\b)/i },
+  senior: { reply: SENIOR, answer: SENIOR, words: /\bsenior (bonus |tax )?deduction\b|\bdeduction for (seniors|(older )?(people|adults|taxpayers)( aged?| who are)? (65|older))\b/i },
 };
 
 /** The replies that stand with the program in the list and on its page. */
@@ -122,11 +125,18 @@ export function withoutWithheld(program: CatalogProgram, result: ShapedResult): 
   };
 }
 
+/** The reasons for which the tools no longer give what an earlier result holds. */
+export function reasonsIn(slug: string, result: unknown): string[] {
+  const { name, outputs } = (result ?? {}) as { name?: string; outputs?: Array<{ name?: string } | null> };
+  const names = [name, ...(Array.isArray(outputs) ? outputs.map((o) => o?.name) : [])];
+  return [...new Set(names.flatMap((one) => (one && withheldFor(slug, one)) || []))];
+}
+
 /** An earlier call's result as the tools would give it now. */
 export function withoutWithheldResult(program: CatalogProgram, result: unknown): unknown {
   const held = (result ?? {}) as Partial<ShapedResult> & { name?: string };
   const outputs = Array.isArray(held.outputs) ? held.outputs : null;
-  const reason = [held.name, ...(outputs ?? []).map((o) => o?.name)].flatMap((name) => (name ? [withheldFor(program.slug, name) ?? []].flat() : []))[0];
+  const [reason] = reasonsIn(program.slug, result);
   if (!reason) return result;
   if (!outputs) return withheldReply(program.slug, reason);
   const { provenance, ...shown } = withoutWithheld(program, { citations: [], provenance: {}, ...held, outputs, applied: { notes: [], ...held.applied } } as unknown as ShapedResult);

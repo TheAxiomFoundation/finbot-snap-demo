@@ -1677,7 +1677,7 @@ export interface ShapedResult {
   primary_output: string;
   outputs: ShapedOutput[];
   /** Outputs without a value, and why (missing-number.ts). */
-  not_calculated?: { outputs: string[]; missing_inputs: string[]; question?: string; hint: string };
+  not_calculated?: { outputs: string[]; missing_inputs: string[]; question?: string; questions?: Array<{ result: string; question: string }>; hint: string };
   /** Per member, the judgments gating whether that member counts inside
    *  relation aggregators, with `requires` (the facts to set) and
    *  `failed_because` attached on failure. */
