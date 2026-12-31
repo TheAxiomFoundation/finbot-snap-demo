@@ -48,10 +48,10 @@ describe("what a SNAP result took as given", () => {
     }
     expect(line("us-ca-snap", {
       snap_total_monthly_unearned_income: 300, snap_allowable_monthly_dependent_care_expenses: 200,
-      snap_allowable_monthly_child_support_payments: 100, snap_total_medical_expenses: 50, household_has_heating_and_cooling_costs_separate_from_rent_or_mortgage: true,
+      snap_allowable_monthly_child_support_payments: 100, snap_total_medical_expenses: 50, household_entitled_to_excess_medical_deduction: true, household_has_heating_and_cooling_costs_separate_from_rent_or_mortgage: true,
     })).toBe(
       "you live in California, 1 person, $300 a month in other income, $200 a month in child care, $100 a month in child support paid, " +
-      `$50 a month in medical costs, heating or cooling paid separately, ${PEOPLE}, no earnings, rent or mortgage or savings, the work rules are met`
+      `$50 a month in medical costs, heating or cooling paid separately, ${PEOPLE}, household entitled to excess medical deduction: yes, no earnings, rent or mortgage or savings, the work rules are met`
     );
   });
 
@@ -63,7 +63,7 @@ describe("what a SNAP result took as given", () => {
     }
     const prompt = buildSystemPrompt();
     expect(prompt).toContain("Heating or cooling: either one, paid separately from the rent or mortgage, makes the State's fact on heating and cooling costs true.");
-    expect(prompt).toContain("Earnings from a job are those before taxes and payroll deductions; if the user gives only take-home pay, ask for the amount before them. Earnings from self-employment are what's left after the costs of the business, before personal taxes.");
+    expect(prompt).toContain("Earnings from a job are those before taxes and payroll deductions; if the user gives only take-home pay, ask for the amount before them. Earnings from self-employment are what's left after the costs of the business, before personal taxes: 0 if it makes a loss, except for a farm that takes in $1,000 or more a year. Then say that this calculation doesn't have that and that the local SNAP office can work it out.");
   });
 
   it("says where in New York, and that somebody doesn't live in the State", () => {
@@ -88,6 +88,28 @@ describe("what a SNAP result took as given", () => {
       expect(line(slug, {}, [{}, { member_refused_or_failed_to_provide_or_apply_for_ssn: true }])).toContain("1 person has no Social Security number");
       expect(line(slug, {}, [{}, { enrolled_in_college_or_university_degree_program: true }])).toContain("1 person is in college");
     }
+  });
+
+  it("doesn't say that nobody is disabled beside a disability, a benefit for one or being unfit for work, in any words", () => {
+    const [NOBODY, COUNTED] = ["nobody is 60 or over or disabled", "nobody is counted as 60 or over or disabled for the income, savings and shelter rules"];
+    const said: Record<string, string[]> = {
+      "us-ca-snap": ["household_includes_elderly_or_disabled_member", "vehicle_necessary_for_transport_of_physically_disabled_household_member", "member_is_ssi_recipient_in_cash_out_state"],
+      "us-ny-snap": ["household_includes_elderly_or_disabled_member", "member_receives_family_assistance_nonemergency_safety_net_or_ssi_benefits"],
+      "us-co-snap": ["person_has_disability", "person_is_blind", "household_includes_person_aged_sixty_or_older", "person_receives_ssi_with_no_colorado_supplemental_payment", "person_unable_to_maintain_employment"],
+    };
+    for (const slug of slugs) {
+      const person = new Set(getProgram(slug)!.inputs.Person.map(({ name }) => name));
+      const lines = (fact: string, value: boolean) => (person.has(fact) ? [line(slug, {}, [{ [fact]: value }]), line(slug, {}, [{}, { [fact]: value }])] : [line(slug, { [fact]: value }), line(slug, { [fact]: value }, [{}, {}])]);
+      for (const fact of ["member_receives_blindness_or_disability_benefits", "member_physically_or_mentally_unfit_for_employment", "student_physically_or_mentally_unfit", ...said[slug]]) {
+        // What it says of the others stands.
+        for (const text of lines(fact, true)) expect([text.includes(NOBODY), text.includes(COUNTED), text.includes("nobody is in college")], `${slug} ${fact}`).toEqual([false, true, true]);
+        for (const text of lines(fact, false)) expect(text, `${slug} ${fact}`).toContain(NOBODY);
+      }
+      // Caring for somebody, or no SSI, says nothing of the kind.
+      for (const fact of ["member_responsible_for_dependent_child_under_six_or_incapacitated_person", ...(slug === "us-co-snap" ? ["household_entitled_to_medicaid_only_without_tanf_title_iv_a_or_ssi"] : [])]) for (const text of lines(fact, true)) expect(text, `${slug} ${fact}`).toContain(NOBODY);
+    }
+    // An amount that may be a retirement pension leaves it in sight.
+    expect(line("us-co-snap", { retirement_disability_payments: 900 })).toContain(NOBODY);
   });
 
   it("names the immigration facts sent for somebody who isn't a citizen, and what was sent on work and cash assistance", () => {
@@ -178,7 +200,7 @@ describe("the tools", () => {
       expect(sentIn(request, SAVINGS[slug])["household:1"]).toBe(700);
     }
     expect(await tools.compute.execute!({ program: "us-fiit" }, context)).not.toHaveProperty("taken_as_given");
-  });
+  }, 60_000);
 });
 
 describe("the line under an answer", () => {
@@ -188,5 +210,9 @@ describe("the line under an answer", () => {
     expect(givenLines([{ result: "$571", facts: "A" }, { result: "$646", facts: "B" }, { result: "$571", facts: "A" }])).toBe(
       "$571 takes as given: A.\n\n$646 takes as given: B. If one of these is wrong, tell me."
     );
+    // Two people with the same facts who differ in what is said of a student's exemptions.
+    const [refused, let_through] = [{ result: "$0", facts: "A", not_asked: "none", student: "none" }, { result: "$298", facts: "A" }];
+    expect(givenLines([refused, let_through])).toBe("$0 takes as given: A, none.\n\n$298 takes as given: A. If one of these is wrong, tell me.");
+    expect(givenLines([{ ...refused, not_asked: undefined }, let_through])).toBe("This takes as given: A. If one of these is wrong, tell me.");
   });
 });

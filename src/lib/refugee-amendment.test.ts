@@ -117,6 +117,13 @@ const compute = (members: Facts[], extra: Partial<Parameters<typeof computeProgr
 // Through the assistant's tool, so on a State whose SNAP isn't paused.
 const lookup = async (facts: Facts, period = "2026-10", output = CHECK) =>
   (await tools.lookup_value.execute!({ program: "us-co-snap", output, period, ...answers("us-co-snap"), members: [{ facts: { snap_member_is_elderly_or_disabled: Number(facts.member_age) >= 60, ...facts } }] }, context)) as Record<string, unknown>;
+/** The same from the calculation itself. The tool leaves some of these people
+ *  open: a parolee, who may be a Cuban or Haitian entrant (45 CFR 401.2), and
+ *  somebody whose quarters are given by their number alone. */
+const calculated = async (facts: Facts, period = "2026-10", output = CHECK) => {
+  const { outputs } = await computeProgram({ program: getProgram("us-co-snap")!, period, ...answers("us-co-snap"), members: [{ facts: { snap_member_is_elderly_or_disabled: Number(facts.member_age) >= 60, ...facts } }], outputsOverride: [output] });
+  return outputs.find((o) => o.name === output)!;
+};
 const citizenshipFailure = (failed: Array<{ name: string; amended_by?: unknown }> | undefined) => failed?.find((f) => f.name === CHECK);
 type Entry = { name: string; value?: unknown; amended_by?: Record<string, unknown> };
 type Result = Awaited<ReturnType<typeof computeProgram>>;
@@ -246,11 +253,12 @@ describe.skipIf(!hasEngine)("real-engine refugee starter", () => {
     // past the wait, whom the 2025 CFR's (a)(6)(iii) allowed.
     for (const facts of [PAROLEE_40Q, PAROLEE_PAST_WAIT]) {
       const at = JSON.stringify(facts);
-      const now = await lookup(facts);
+      expect(await lookup(facts), at).toMatchObject({ kind: "member_cannot_get_snap" });
+      const now = await calculated(facts);
       expect(now.value, at).toBe("not_holds");
       citesOnly(now.amended_by, at);
       // The redundant flag both earlier encodings read changes nothing.
-      expect((await lookup({ ...facts, member_is_qualified_alien_subject_to_five_year_wait: true })).amended_by, at).toEqual(now.amended_by);
+      expect((await calculated({ ...facts, member_is_qualified_alien_subject_to_five_year_wait: true })).amended_by, at).toEqual(now.amended_by);
       const result = await compute([facts]);
       expect(memberEntries(result).length, at).toBe(1);
       for (const failed of citizenshipFailures(result)) citesOnly(failed.amended_by, at);
@@ -260,12 +268,13 @@ describe.skipIf(!hasEngine)("real-engine refugee starter", () => {
     // boolean, the earlier one through a number. A lookup of the detailed
     // rule names the law it applied, whichever input the facts use.
     const detailed = "snap_member_qualified_alien_status_eligible";
-    const asNumber = await lookup(LPR_40Q, "2026-10", detailed);
+    expect(await lookup(LPR_40Q, "2026-10", detailed)).toMatchObject({ kind: "member_cannot_get_snap" });
+    const asNumber = await calculated(LPR_40Q, "2026-10", detailed);
     citesOnly(asNumber.amended_by);
     const asFlag = await lookup({ ...LPR_40Q, member_is_qualified_alien_with_forty_qualifying_quarters: true }, "2026-10", detailed);
     expect(asFlag.value).toBe("holds");
     expect(asFlag.amended_by).toEqual(asNumber.amended_by);
-    expect((await lookup(LPR_40Q, "2025-06", detailed)).amended_by).toBeUndefined();
+    expect((await calculated(LPR_40Q, "2025-06", detailed)).amended_by).toBeUndefined();
     // Round 4: Colorado with the check as an extra output.
     const co = await computeProgram({
       program: getProgram("us-co-snap")!,

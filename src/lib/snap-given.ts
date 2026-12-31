@@ -7,7 +7,10 @@
  * rests on it.
  */
 import type { InputRecord } from "./engine";
-import { buildRequest, isMemberCountSlot, labelFor, type BuildOptions } from "./request-builder";
+import { buildRequest, isMemberCountSlot, labelFor, PAYS_FOR_CARE, type BuildOptions } from "./request-builder";
+import { LINE_SENTENCES, medicalCounts } from "./snap-cases";
+import { memberFacts } from "./snap-household";
+import { WEEKLY_PAY } from "./snap-members";
 
 type Value = string | number | boolean;
 
@@ -62,12 +65,21 @@ const WORK = [
   "member_provided_employment_status_or_availability_information", "member_reported_to_referred_suitable_employer_if_referred",
   "member_accepted_bona_fide_suitable_employment_offer_if_offered", "member_voluntarily_quit_or_reduced_work_below_30_hours_without_good_cause",
 ];
+const STUDENT_UNFIT = "student_physically_or_mentally_unfit";
+/** A disability, a benefit for one, or being unfit for work, under any of the inputs' names. Colorado's amount
+ *  of retirement and disability payments isn't one: it doesn't say which. */
+const DISABLED = /^(?!.*(_without_|non_ssi)).*(disab|unfit|blind|elderly|sixty|(^|_)ssi(_|$)|condition_preventing|unable_to_maintain_employment)/;
+const saysDisabled = (options: BuildOptions) =>
+  memberFacts(options).some((own) => Object.entries(own).some(([name, value]) => value === true && DISABLED.test(name)));
 const MONTHS_USED = ["snap_abawd_countable_months_in_three_year_period", "abawd_snap_benefit_months_in_36_month_period"];
 /** Any other fact, about a person or the household, that says a work rule
  *  wasn't met. */
 const WORK_FAILED = /^(?!student).*(work|abawd|employment).*(disqualified|noncompliance|sanctioned|failed)|(disqualified|failed|sanctioned|quit).*(work|abawd|employment|job)/;
 /** New York's facts about a person's cash assistance or SSI. */
 const CASH = /family_assistance|safety_net|ssi_benefits/;
+
+/** Beside a disability in other words: the rules go by the one input. */
+const NOT_COUNTED = "nobody is counted as 60 or over or disabled for the income, savings and shelter rules";
 
 /** Facts about each person, and what it means when they hold. */
 const PEOPLE: Array<{ when: (is: (slot: string) => boolean) => boolean; one: string; all: string; none: string }> = [
@@ -103,8 +115,8 @@ export function takenAsGiven(options: BuildOptions): string {
   const household = `${program.primary_entity.toLowerCase()}:1`;
   const value = (slot: string) => sent.get(slot)?.get(household);
   const amount = (slot: string | undefined) => Number((slot && value(slot)) ?? 0);
-  // The builder sets the last one itself, from the earnings.
-  const named = new Set<string>([STATE, CITY, NASSAU_SUFFOLK, ...HEATING, "household_has_earned_income_budgeted_for_snap"]);
+  // The builder sets the last two itself, from the earnings and the care costs.
+  const named = new Set<string>([STATE, CITY, NASSAU_SUFFOLK, ...HEATING, "household_has_earned_income_budgeted_for_snap", PAYS_FOR_CARE]);
 
   const state = program.display_name.replace(/ SNAP$/, "");
   const places = [
@@ -132,7 +144,11 @@ export function takenAsGiven(options: BuildOptions): string {
     // Two different amounts for one thing: the second is named below.
     if (or && (sum === 0 || amount(or) === sum)) named.add(or);
     const total = sum || amount(or);
-    if (total === 0) zeros.push(none);
+    // Costs that the calculation leaves out aren't taken as given (snap-cases.ts has the sentence on them).
+    if (total > 0 && none === "medical costs" && !medicalCounts((slot) => [...(sent.get(slot)?.values() ?? [])])) continue;
+    // Pay that was stated for a week and with 0 for the month, such as a pupil's.
+    if (total === 0 && none === "earnings" && WEEKLY_PAY.some((slot) => [...(sent.get(slot)?.values() ?? [])].some((pay) => Number(pay) > 0))) facts.push("none of the weekly pay counted as income");
+    else if (total === 0) zeros.push(none);
     else facts.push(some(dollars(total)));
   }
   const heating = HEATING.filter((slot) => sent.has(slot));
@@ -143,7 +159,7 @@ export function takenAsGiven(options: BuildOptions): string {
   const holds = (id: string, slot: string) => sent.get(slot)?.get(id) === true;
   for (const { when, one, all, none } of PEOPLE) {
     const count = people.filter((id) => when((slot) => holds(id, slot))).length;
-    if (count === 0) facts.push(none);
+    if (count === 0) facts.push(none === PEOPLE[0].none && saysDisabled(options) ? NOT_COUNTED : none);
     else if (count === people.length && count > 1) facts.push(all);
     else facts.push(people.length === 1 ? `the person ${one}` : count === 1 ? `1 person ${one}` : `${count} people: each ${one}`);
     if (none !== EVERYBODY_CITIZEN || count === 0) continue;
@@ -156,6 +172,8 @@ export function takenAsGiven(options: BuildOptions): string {
     });
     facts.push(`${facts.pop()}: ${statuses.join("; ")}`);
   }
+  // What a student's amount rests on, if the line on age and disability doesn't say it.
+  if (people.length === 1 && holds(people[0], STUDENT_UNFIT) && !holds(people[0], "snap_member_is_elderly_or_disabled")) facts.push("the person is disabled or too ill to work");
   // Whatever else was sent for the household in place of its default.
   for (const slot of program.inputs[program.primary_entity] ?? []) {
     const used = value(slot.name);
@@ -201,23 +219,48 @@ export interface Given {
   /** The result in a word, to tell two of them apart: "$571". */
   result: string;
   facts: string;
+  /** What no input asks, said after the facts (snap-cases.ts). */
+  not_asked?: string;
+  /** For a student whom the rules refuse, what the benefit says of the exemptions: no other student shares the line. */
+  student?: string;
+  /** Sentences that fit this result; givenLines says where they stand. */
+  sentences?: string[];
   /** Sentences that belong to this result (snap-cases.ts). */
   printed_notes?: string[];
+  /** What nobody was asked, in a sentence of its own: once, after all others. */
+  closing?: string;
 }
 
 /** The result of a first month whose amount is withheld. */
 export const FIRST_MONTH = "The first month";
 
-/** The line under an answer: one for each calculation whose facts differ. */
-export function givenLines(given: readonly Given[]): string {
-  const byFacts = new Map<string, string[]>();
-  for (const { result, facts } of given) byFacts.set(facts, [...new Set([...(byFacts.get(facts) ?? []), result])]);
-  const notesOn = (facts: string) => [...new Set(given.flatMap((one) => (one.facts === facts ? one.printed_notes ?? [] : [])))].join(" ");
-  const lines = byFacts.size === 1
-    ? [...byFacts.keys()].map((facts) => `This takes as given: ${facts}.`)
-    : [...byFacts].map(([facts, results]) => `${listed(results, "and")} takes as given: ${facts}.${notesOn(facts) && ` ${notesOn(facts)}`}`);
+/** The line under an answer: one for each calculation whose facts differ, and
+ *  for each of two students if the rules refuse one of them. Of
+ *  the sentences that fit, an answer has at most two. One that fits every
+ *  amount stands once, at the end, unless the assistant wrote it (`said`);
+ *  one that fits only some stands beside those. */
+export function givenLines(given: readonly Given[], said: (words: string) => boolean = () => false): string {
+  const all = (group: readonly Given[]) => [group[0].facts, ...new Set(group.flatMap(({ not_asked }) => not_asked ?? []))].join(", ");
+  const together = (parts: Given[][], by: (part: Given[]) => string) => {
+    const groups = new Map<string, Given[]>();
+    for (const part of parts) groups.set(by(part), [...(groups.get(by(part)) ?? []), ...part]);
+    return [...groups.values()];
+  };
+  const groups = together(together(given.map((one) => [one]), ([{ facts, student = "" }]) => `${facts}\n${student}`), all);
+  const notesOn = (group: Given[]) => [...new Set(group.flatMap((one) => one.printed_notes ?? []))].join(" ");
+  const fits = (group: Given[], words: string) => group.some((one) => one.sentences?.includes(words));
+  // A first month without an amount isn't one that a sentence could fit.
+  const amounts = groups.filter((group) => group.some(({ result }) => result !== FIRST_MONTH));
+  const notes = new Set(given.flatMap((one) => one.printed_notes ?? []));
+  const sentences = LINE_SENTENCES.filter((words) => amounts.some((group) => fits(group, words))).slice(0, Math.max(0, 2 - notes.size));
+  const everywhere = sentences.filter((words) => amounts.every((group) => fits(group, words)));
+  const beside = (group: Given[]) => [notesOn(group), ...sentences.filter((words) => !everywhere.includes(words) && fits(group, words))].filter(Boolean).join(" ");
+  const lines = groups.length === 1
+    ? [`This takes as given: ${all(groups[0])}.`]
+    : groups.map((group) => `${listed([...new Set(group.map(({ result }) => result))], "and")} takes as given: ${all(group)}.${beside(group) && ` ${beside(group)}`}`);
   // With one line its sentences come last, with several each beside its line.
-  const last = byFacts.size === 1 ? notesOn(given[0].facts) : "";
+  const closing = [...new Set(given.flatMap((one) => one.closing ?? []))];
+  const last = [groups.length === 1 ? notesOn(groups[0]) : "", ...[...everywhere, ...closing].filter((words) => !said(words))].filter(Boolean).join(" ");
   return lines.length > 0 ? `${lines.join("\n\n")} If one of these is wrong, tell me.${last && `\n\n${last}`}` : "";
 }
 

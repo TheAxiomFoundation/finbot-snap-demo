@@ -236,12 +236,21 @@ describe("the server log", () => {
       ["unstated_citizenship", { program: NY, facts, members: [{ facts: { member_is_refugee: true } }] }],
       ["age_contradicts_answer", { program: NY, facts, members: [{ facts: { member_age: 67 } }] }],
       ["household_facts_missing", { program: NY, facts }, [{ role: "user", text: "How much SNAP in New York?" }]],
+      ["energy_aid_missing", { program: "us-ca-snap", facts: { ...answers("us-ca-snap").facts, household_size: 1, snap_member_is_elderly_or_disabled: true }, members: [{ facts: { member_age: 70, member_is_us_citizen: true } }] }],
+      ["fact_missing", { program: NY, facts, members: [{ facts: { member_age: 40, member_weekly_wages: 1373 } }] }],
       ["snap_not_determined", { program: CO, facts: answers(CO).facts }],
       ["not_boolean_input", { program: NY, facts, members: [{ facts: { member_is_refugee: "1373" } }] }],
       ["program_paused", { program: "us-ga-snap", facts: { household_size: 3 } }],
     ];
     for (const [kind, args, chat] of refusals) {
-      vi.mocked(runCompiled).mockImplementation(mockRun(kind === "snap_not_determined" ? (rule) => (rule === "snap_eligible" ? "not_holds" : passing(rule)) : passing));
+      const run = mockRun(kind === "snap_not_determined" ? (rule) => (rule === "snap_eligible" ? "not_holds" : passing(rule)) : passing);
+      const HEATING = "#input.household_has_heating_and_cooling_costs_separate_from_rent_or_mortgage";
+      vi.mocked(runCompiled).mockImplementation(async (slug, request) => {
+        // The calculation with the allowance, or with the month's earnings, gives something else than the one without it.
+        if (kind === "fact_missing" && request.dataset.inputs.some((i) => i.name.endsWith("#input.snap_gross_monthly_earned_income") && Number(i.value.value) > 0)) throw new EngineError("1373");
+        if (kind === "energy_aid_missing" && request.dataset.inputs.some((i) => i.name.endsWith(HEATING) && i.value.value === true)) throw new EngineError("1373");
+        return run(slug, request);
+      });
       for (const name of ["compute", "lookup_value"] as const) {
         const { result, calls } = await use(name, name === "compute" ? args : { ...args, output: "snap_benefit" }, chat);
         expect(result.kind, `${name} ${kind}`).toBe(kind);

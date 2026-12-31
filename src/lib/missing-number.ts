@@ -1,7 +1,10 @@
 /**
- * SNAP's first month in California and New York, when a household may get only
- * a part. The rules take that share as an input, and the pinned release doesn't
- * have it: it stands at 0 when nobody states it.
+ * Two numbers that the rules take as an input, and that stand at 0 when nobody
+ * states them:
+ * - the share of SNAP's first month in California and New York, when a household
+ *   may get only a part. The pinned release doesn't have it.
+ * - the taxable income of the federal and New York's income tax. The rules don't
+ *   work it out from other incomes, so the app asks for it. A stated $0 counts.
  *
  * Such an output goes out without a value, and with the reason. Every other
  * output of the same calculation goes out as it is. Which outputs rest on a
@@ -10,6 +13,7 @@
  */
 import lists from "./missing-number-outputs.json";
 import { computeProgram as calculate, type BuildOptions, type Facts, type ShapedOutput, type ShapedResult } from "./request-builder";
+import { withheldFor } from "./withheld-results";
 
 const OUTPUTS: Record<string, Record<string, string[]>> = lists;
 const FIRST_MONTH = {
@@ -28,7 +32,18 @@ export const FIRST_MONTH_REASON = "Axiom can't calculate the part of the first m
 export const FIRST_MONTH_OFFICE = "Your State's SNAP office can tell you what you get for the first month.";
 export const FULL_MONTH_ONLY = "The SNAP calculated here is for a full month.";
 
-interface Gap { outputs: string[]; inputs: string[]; reason: string; hint: string }
+/** The income taxes, and the taxable income that each is calculated on. */
+const TAXABLE_INCOME: Record<string, { input: string; name: string; means: string; stated: string }> = {
+  "us-fiit": { input: "taxable_income", name: "taxable income", means: "your income after deductions", stated: "has named an income and the deductions from it" },
+  "us-ny-income-tax": {
+    input: "ny_pit_pilot_state_taxable_income", name: "New York taxable income",
+    means: "the taxable income on your New York return, after New York's own deductions and exclusions", stated: "has named a New York income and all of New York's deductions and exclusions from it",
+  },
+};
+/** What a tool returns in place of a result when nothing else was asked for. */
+export const TAXABLE_INCOME_MISSING = "taxable_income_missing";
+
+interface Gap { outputs: string[]; inputs: string[]; reason?: string; question?: string; hint: string }
 
 /** A stated amount, as the engine reads it, or null. It would also read true as
  *  $1, and false or an empty text as $0. */
@@ -58,6 +73,34 @@ function firstMonthGap(slug: string, facts: Facts, { outputs, provenance }: Shap
   };
 }
 
+/** Whether a result rests on the taxable income of an income tax. */
+export const restsOnTaxableIncome = (slug: string, name: string) =>
+  Object.hasOwn(TAXABLE_INCOME, slug) && OUTPUTS[slug][TAXABLE_INCOME[slug].input].includes(name);
+
+/** An income tax, and what else rests on a taxable income that nobody stated. */
+function taxableIncomeGap(slug: string, facts: Facts, { outputs, period }: ShapedResult): Gap | null {
+  const names = outputs.map((o) => o.name).filter((one) => restsOnTaxableIncome(slug, one) && !withheldFor(slug, one));
+  if (names.length === 0) return null;
+  const { input, name, means, stated } = TAXABLE_INCOME[slug];
+  if (amount(facts[input]) !== null) return null;
+  return {
+    outputs: names,
+    inputs: [input],
+    question: `What's your ${name} for ${period.slice(0, 4)}? That's ${means}.`,
+    hint:
+      `The call states no \`${input}\`, so nothing that rests on it was calculated. Give no amount for it, $0 included. ` +
+      `If the user has said what it is (a zero counts), or ${stated}, call again with it. ` +
+      `Otherwise the app puts the question for it to the user: don't answer it yourself, and wait for the next message. If this answer already has another calculation of this tax, put the question yourself.`,
+  };
+}
+
+/** The question for the taxable income in place of a result that has nothing
+ *  without it, or null. */
+export function questionInstead(program: string, { outputs, not_calculated }: Pick<ShapedResult, "outputs" | "not_calculated">) {
+  if (!not_calculated?.question || !outputs.every((o) => not_calculated.outputs.includes(o.name))) return null;
+  return { error: not_calculated.question, kind: TAXABLE_INCOME_MISSING, program, hint: `Nothing was calculated. ${not_calculated.hint}` };
+}
+
 /** The results by age, for an age that nobody stated: the ages that are eligible
  *  have no amount either. The note beside them names it once. */
 function withoutAmounts({ unstated_ages, notes }: ShapedResult["applied"], names: string[]) {
@@ -80,9 +123,9 @@ export async function computeProgram(options: BuildOptions): Promise<ShapedResul
 }
 
 export function withholdMissing({ program, facts = {} }: BuildOptions, result: ShapedResult): ShapedResult {
-  const gap = firstMonthGap(program.slug, facts, result);
+  const gap = firstMonthGap(program.slug, facts, result) ?? taxableIncomeGap(program.slug, facts, result);
   if (!gap) return result;
-  const applied = { ...result.applied, disclosures: [...result.applied.disclosures, gap.reason] };
+  const applied = { ...result.applied, disclosures: [...result.applied.disclosures, ...(gap.reason ? [gap.reason] : [])] };
   return {
     ...result,
     outputs: result.outputs.map((o) => {
@@ -96,6 +139,6 @@ export function withholdMissing({ program, facts = {} }: BuildOptions, result: S
       ...withoutAmounts({ ...applied, notes: applied.notes.filter((note) => !gap.outputs.some((name) => note.startsWith(`WARNING: ${name} is $0`))) }, gap.outputs),
     },
     provenance: Object.fromEntries(Object.entries(result.provenance).filter(([name]) => !gap.outputs.includes(name))),
-    not_calculated: { outputs: gap.outputs, missing_inputs: gap.inputs, hint: gap.hint },
+    not_calculated: { outputs: gap.outputs, missing_inputs: gap.inputs, ...(gap.question && { question: gap.question }), hint: gap.hint },
   };
 }
