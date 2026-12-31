@@ -118,7 +118,7 @@ function taxGap(options: BuildOptions, { outputs, period }: ShapedResult, senior
     const open = seniorQuestions(options, year, amounts.length === seniors.length, senior);
     if (open.age) ask(seniors, ["age"], open.age);
     if (open.status) ask(seniors, ["filing_status"], open.status);
-    // A deduction of $0 settles neither of these two. They rest on the income alone.
+    // A deduction of $0 settles neither of these two. Both rest on the income, the amount for each person on the filing status too.
     const onIncome = amounts.filter((name) => /_(modified_adjusted_gross_income|amount_per_qualified_individual)$/.test(name));
     if (open.income && amounts.length) ask(amounts, ["adjusted_gross_income"], open.income);
     else if (onIncome.length && amount(facts.adjusted_gross_income) === null) ask(onIncome, ["adjusted_gross_income"], incomeQuestion(year));

@@ -690,9 +690,11 @@ export function seniorFilers({ members = [], facts = {} }: BuildOptions) {
 
   const joint = Number(facts.filing_status) === 1;
   const spouses = candidates.filter((p) => p !== taxpayer && p.is_spouse_of_taxpayer === true);
-  const spouse = spouses.length === 1 ? spouses[0] : null;
+  // With the return's age for the taxpayer, somebody of that age with both marks can be the same person.
+  const twice = spouses[0]?.is_taxpayer === true && Number(spouses[0].age ?? age) === Number(taxpayer?.age);
+  const spouse = spouses.length === 1 && !twice ? spouses[0] : null;
   // With status open, an unresolved shared mark can prompt a question, never an amount.
-  const possibleSpouse = facts.filing_status === undefined && (spouses.length || candidates.some((p) =>
+  const possibleSpouse = facts.filing_status === undefined && (spouses.length || (taxpayer && taxpayers.length > 1) || candidates.some((p) =>
     p !== taxpayer && p.is_spouse_of_taxpayer !== false && (is_spouse_of_taxpayer || (is_taxpayer && p.is_taxpayer !== false))));
   for (const p of people) {
     if (p !== taxpayer && p.is_taxpayer === true) delete p.is_taxpayer;

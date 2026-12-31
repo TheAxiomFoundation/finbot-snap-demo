@@ -70,15 +70,21 @@ const statuses = [0, 1, 2, 3, 4, undefined];
 // Independently enumerate the indices named by the original call. At
 // $100,000 AGI, §151(d)(5)(C) leaves $4,500 single, $6,000 per senior
 // jointly and nothing separately. A null expectation means a question.
-function byLaw(people: Facts[]) {
+// Where no single mark names the taxpayer, the return's age stands for one
+// more person, after those in the list.
+function byLaw(people: Facts[], returnAge?: number) {
   const indices = people.map((_, i) => i);
   const named = indices.filter((i) => people[i].is_taxpayer);
-  const first = named.length === 1 ? named[0] : -1;
+  const added = named.length !== 1 && returnAge !== undefined;
+  const first = added ? people.length : named.length === 1 ? named[0] : -1;
   const others = indices.filter((i) => i !== first && people[i].is_spouse_of_taxpayer !== false);
   const spouses = others.filter((i) => people[i].is_spouse_of_taxpayer);
-  const second = spouses.length === 1 ? spouses[0] : -1;
-  const single = Number(people[first]?.age) >= 65 ? 4500 : 0;
-  const together = [first, second].filter((i) => Number(people[i]?.age) >= 65).length * 6000;
+  // Somebody of the return's age with both marks can be that added taxpayer, and nobody counts twice.
+  const same = (i: number) => added && people[i].is_taxpayer === true && people[i].age === returnAge;
+  const second = spouses.length === 1 && !same(spouses[0]) ? spouses[0] : -1;
+  const senior = (i: number) => Number(i === people.length ? returnAge : people[i]?.age) >= 65;
+  const single = senior(first) ? 4500 : 0;
+  const together = [first, second].filter(senior).length * 6000;
   function amount(facts: Facts) {
     if (facts.filing_status === 2) return 0;
     if (first < 0) return null;
@@ -86,7 +92,9 @@ function byLaw(people: Facts[]) {
       case 1: return second < 0 ? null : together;
       case undefined:
         // Keep a certain zero for a younger filer or a younger couple.
-        if (spouses.length > 1 || together) return null;
+        if (together || (spouses.length && second < 0)) return null;
+        // One of two people with the taxpayer's mark can be the spouse, if nobody else is marked as one.
+        if (!spouses.length && named.length > 1) return null;
         if (!spouses.length && others.some((i) => facts.is_spouse_of_taxpayer ||
             (facts.is_taxpayer && people[i].is_taxpayer !== false))) return null;
         return 0;
@@ -96,19 +104,19 @@ function byLaw(people: Facts[]) {
   return { first, second, amount };
 }
 
-it("never gives a wrong or unsupported amount across personal and shared marks, ages and filing statuses", () => {
-  // Exercise both production steps without a compiled-engine invocation per
-  // case. Price the outgoing roles independently of the original list.
+/** Exercises both production steps without a compiled-engine invocation per
+ *  case. Prices the outgoing roles independently of the original list. */
+function checkEveryMark(most: number, returnAge?: number) {
   const calls = shared.flatMap((marks) => statuses.map((filing_status): Facts =>
-    ({ adjusted_gross_income: 100000, ...marks, ...(filing_status !== undefined && { filing_status }) })));
+    ({ adjusted_gross_income: 100000, ...marks, ...(filing_status !== undefined && { filing_status }), ...(returnAge !== undefined && { age: returnAge }) })));
   let checked = 0;
-  for (let n = 1; n <= 4; ++n) {
+  for (let n = 1; n <= most; ++n) {
     for (let pattern = 0; pattern < choices.length ** n; ++pattern) {
       for (const flip of [0, 1]) {
         const people: Facts[] = Array.from({ length: n }, (_, i) => ({
           ...choices[Math.floor(pattern / choices.length ** i) % choices.length], age: 64 + (i + flip) % 2,
         }));
-        const expected = byLaw(people);
+        const expected = byLaw(people, returnAge);
         const members = people.map((facts) => ({ facts }));
         for (const facts of calls) {
           const options = { program, period, facts, members };
@@ -117,7 +125,8 @@ it("never gives a wrong or unsupported amount across personal and shared marks, 
           const open = seniorQuestions(options, period, true, sent);
           const status = facts.filing_status;
           let count = 0;
-          for (let i = 0; i < n; ++i) {
+          if (sent.people.length !== Math.max(n, expected.first + 1)) throw new Error(JSON.stringify({ facts, people, expected, sent }));
+          for (let i = 0; i < sent.people.length; ++i) {
             const p = sent.people[i];
             if (!!p.is_taxpayer !== (i === expected.first) || !!p.is_spouse_of_taxpayer !== (status === 1 && i === expected.second)) {
               throw new Error(JSON.stringify({ facts, people, expected, sent }));
@@ -135,7 +144,16 @@ it("never gives a wrong or unsupported amount across personal and shared marks, 
       }
     }
   }
-  expect(checked).toBe(2 * 4 * 6 * (9 + 9 ** 2 + 9 ** 3 + 9 ** 4));
+  return checked;
+}
+
+it("never gives a wrong or unsupported amount across personal and shared marks, ages and filing statuses", () => {
+  expect(checkEveryMark(4)).toBe(2 * 4 * 6 * (9 + 9 ** 2 + 9 ** 3 + 9 ** 4));
+}, 2000);
+
+// Everybody in the list is 64 or 65: the return's age is that of some of them, or of nobody.
+it.each([65, 64, 70, 60])("nor where the return's age is stated: %i", (returnAge: number) => {
+  expect(checkEveryMark(3, returnAge)).toBe(2 * 4 * 6 * (9 + 9 ** 2 + 9 ** 3));
 }, 2000);
 
 const ssn = "qualified_individual_social_security_number_included_on_return";

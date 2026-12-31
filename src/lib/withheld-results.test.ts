@@ -331,6 +331,25 @@ describe.skipIf(!hasEngine)("tax questions and amounts", () => {
     expect((await deduction(alone, { age: 70, is_taxpayer: true }, { age: 80, is_taxpayer: true })).error).toBe(askAge);
   });
 
+  it("counts nobody twice and passes over nobody where the return's age stands beside two taxpayer marks", async () => {
+    const [filer, both] = [{ is_taxpayer: true }, { is_taxpayer: true, is_spouse_of_taxpayer: true }];
+    const open = { adjusted_gross_income: 100000 };
+    // The last number is the law's for the couple on a joint return, 26 U.S.C. 151(d)(5)(C)(i) to (iii).
+    for (const [facts, one, other, question, byLaw] of [
+      [{ ...joint, age: 70 }, { ...both, age: 70 }, { ...filer, age: 60 }, askSpouse, 6000],
+      [{ ...joint, adjusted_gross_income: 180000, age: 70 }, { ...both, age: 70 }, { ...filer, age: 60 }, askSpouse, 4200],
+      [{ ...joint, age: 60 }, { ...both, age: 60 }, { ...filer, age: 70 }, askSpouse, 6000],
+      [{ ...open, age: 60 }, { ...filer, age: 60 }, { ...filer, age: 70 }, `${askSpouse} ${status}`, 6000],
+      [{ ...open, age: 60 }, { ...both, age: 60 }, { ...filer, age: 70 }, `${askSpouse} ${status}`, 6000],
+    ] as [Facts, Facts, Facts, string, number][]) {
+      expect((await deduction(facts, one, other)).error, JSON.stringify([facts, one, other])).toBe(question);
+      const marked = [{ age: one.age, is_taxpayer: true }, { age: other.age, is_spouse_of_taxpayer: true }] as Facts[];
+      expect((await deduction({ ...facts, filing_status: 1 }, ...marked)).value).toBe(byLaw);
+      // (v): nothing for married people who file separately.
+      expect((await deduction({ ...facts, filing_status: 2 }, ...marked)).value).toBe(0);
+    }
+  });
+
   it("applies the SSN condition to each filer and leaves the unstated assumption visible", async () => {
     const ssn = "qualified_individual_social_security_number_included_on_return";
     const taxpayer = { age: 70, is_taxpayer: true }, spouse = { age: 68, is_spouse_of_taxpayer: true };
