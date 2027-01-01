@@ -16,7 +16,7 @@
  * - An answer in which a tool refused a credit or the alternative minimum tax
  *   ends with its reply. Where nothing was calculated beside it, a line that
  *   names one and holds a dollar amount is taken out.
- * - After all of that come the replies on the other results that no tool gives
+ * - After all of this come the replies on the other results that no tool gives
  *   (SHORT_REPLIES), once each. They change nothing that stands before them.
  * - In an answer in which a tool refused a paused State's SNAP, a line with a
  *   SNAP word and a dollar amount is taken out. No other answer's text is
@@ -301,8 +301,6 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
      *  was calculated, and so was one for a full month. */
     const month = { withheld: false, first: false, full: false };
     let [wrote, smallerAllowance, benefit] = [false, false, false];
-    /** Whether words of the assistant's are in the answer, and whether it was ended. */
-    let [spoke, ended] = [false, false];
     let closing: TextStreamPart<TOOLS> | undefined;
     let held = "";
     let sent = "";
@@ -352,15 +350,6 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
     /** The results whose reply ends the answer: a tool refused one in it. The line
      *  under a federal tax says it for all of them. */
     const withheld = () => (creditsLine(outcomes) ? [] : Object.keys(REASONS).filter((reason) => refused.has(reason)));
-    /** The replies on the other results that a tool withheld (SHORT_REPLIES). */
-    const shortReplies = () => [...new Set(Object.keys(SHORT_REPLIES).filter((reason) => refused.has(reason)).map((reason) => SHORT_REPLIES[reason]))];
-    /** They come last, once, after everything that release() writes. */
-    const ending = (): string => {
-      if (ended) return "";
-      ended = true;
-      const replies = shortReplies().filter((words) => !holds(sent, words));
-      return [...(sent.trim() && replies.length > 0 ? [""] : []), ...replies].join("\n\n");
-    };
     /** The refusals to show. Once the chat has a result for a program, only a
      *  paused State's, a member's and the question are; the model reads the
      *  others. */
@@ -386,7 +375,6 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
       if (withheld().length > 0 && !outcomes.some(calculatedFor)) {
         text = text.split("\n").filter((line) => !(DOLLARS.test(line) && Object.values(REASONS).some(({ words }) => words.test(line)))).join("\n");
       }
-      spoke ||= text.trim() !== "";
       for (const reply of new Set(replies)) {
         if (sent.includes(reply)) text = text.replace(reply, "");
         else if (atEnd && !text.includes(reply)) text = [reply, text].filter((t) => t.trim()).join("\n\n");
@@ -401,21 +389,19 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
         given.forEach((one, i) => { given[i] = { ...one, printed_notes: one.printed_notes?.filter((words) => !holdsNote(sent + text, words)) }; });
       }
       if (atEnd && given.length > 0 && (sent + text).trim()) text = `${text.trimEnd()}\n\n${givenLines(given, (words) => holdsNote(sent + text, words))}`;
-      // The tax is named where its line stands beside another reply, or beside no words of the assistant's.
-      const ends = atEnd ? [incomeLine(outcomes, !spoke || shortReplies().length > 0), creditsLine(outcomes), ...withheld().map((reason) => REASONS[reason].answer)] : [];
+      const ends = atEnd ? [...((sent + text).trim() ? [incomeLine(outcomes, [...refused].some((reason) => SHORT_REPLIES[reason])), creditsLine(outcomes)] : []), ...withheld().map((reason) => REASONS[reason].answer)] : [];
       for (const words of ends) if (words && !holds(sent + text, words)) text = `${text.trimEnd()}\n\n${words}`.trimStart();
       if (text.trim() === "") return "";
       if (sent && !/\s$/.test(sent) && !/^\s/.test(text)) text = `\n\n${text}`;
       sent += text;
       return text;
     };
-    return withYearSentence<TextStreamPart<TOOLS>, TOOLS>(new TransformStream<TextStreamPart<TOOLS>, TextStreamPart<TOOLS>>({
+    return withShortReplies<TextStreamPart<TOOLS>, TOOLS>(withYearSentence<TextStreamPart<TOOLS>, TOOLS>(new TransformStream<TextStreamPart<TOOLS>, TextStreamPart<TOOLS>>({
       transform(part, controller) {
         if (part.type === "text-delta") {
           wrote ||= part.textDelta.trim() !== "";
           if ((aboutSnap && given.length === 0) || paused.size > 0 || refusals.size > 0 || barred.size > 0 || uncorrected.size > 0 || withheld().length > 0) held += part.textDelta;
           else {
-            spoke ||= part.textDelta.trim() !== "";
             sent += part.textDelta;
             controller.enqueue(part);
           }
@@ -429,27 +415,49 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
           const between = part.type === "step-finish" && !last;
           const text = between && withheld().length > 0 ? "" : release(last);
           if (text) controller.enqueue({ type: "text-delta", textDelta: text });
-          if (last) {
-            given.length = 0;
-            // What release() adds at a second look stands before the short replies too.
-            const rest = release(true) + ending();
-            if (rest) controller.enqueue({ type: "text-delta", textDelta: rest });
-          }
+          if (last) given.length = 0;
         }
         // With the sentence to come, the closing event waits for the last text.
         if (part.type === "finish" && wrote && smallerAllowance && !benefit) closing = part;
         else controller.enqueue(part);
       },
       flush(controller) {
-        const text = release(true) + ending();
+        const text = release(true);
         if (text) controller.enqueue({ type: "text-delta", textDelta: text });
         if (!closing) return;
         // Text of its own: what stands before it isn't touched.
         if (sent.trim()) controller.enqueue({ type: "text-delta", textDelta: `\n\n${SMALLER_ALLOWANCE}` });
         controller.enqueue(closing);
       },
-    }));
+    })));
   };
+}
+
+/** The answer as it is, and then the reply for each other result that a tool withheld
+ *  in it (SHORT_REPLIES), once, unless the answer has it already. The closing event
+ *  waits for them. */
+function withShortReplies<IN, TOOLS extends ToolSet>(answer: TransformStream<IN, TextStreamPart<TOOLS>>): TransformStream<IN, TextStreamPart<TOOLS>> {
+  const reasons = new Set<string>();
+  let sent = "";
+  let closing: TextStreamPart<TOOLS> | undefined;
+  const readable = answer.readable.pipeThrough(new TransformStream<TextStreamPart<TOOLS>, TextStreamPart<TOOLS>>({
+    transform(part, controller) {
+      if (part.type === "text-delta") sent += part.textDelta;
+      if (part.type === "tool-result") for (const reason of withheldIn(part as unknown as ToolOutcome)) reasons.add(reason);
+      if (part.type === "finish") closing = part;
+      else controller.enqueue(part);
+    },
+    flush(controller) {
+      for (const [reason, reply] of Object.entries(SHORT_REPLIES)) {
+        if (!reasons.has(reason) || holds(sent, reply)) continue;
+        const textDelta = sent ? `\n\n${reply}` : reply;
+        sent += textDelta;
+        controller.enqueue({ type: "text-delta", textDelta });
+      }
+      if (closing) controller.enqueue(closing);
+    },
+  }));
+  return { readable, writable: answer.writable };
 }
 
 // -- The compare column ------------------------------------------------------

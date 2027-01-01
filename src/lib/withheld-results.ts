@@ -218,10 +218,10 @@ const dollars = (value: number) => `${value < 0 ? "-" : ""}$${Math.abs(Math.roun
 
 /** The sentence that says what each federal tax of an answer is for, with the
  *  taxable income and the filing status as the calculation read them, or null.
- *  It gives the amount, unless one tax is all that the answer calculated and the
- *  text before it speaks of nothing else (`named`). */
-export function incomeLine(outcomes: readonly Outcome[], named = false): string | null {
-  let onlyOne = true;
+ *  It gives the amount, unless one tax is all that the answer calculated and no
+ *  tool was asked for another result (`another`). */
+export function incomeLine(outcomes: readonly Outcome[], another = false): string | null {
+  let onlyOne = !another;
   const amounts = new Map<string, Set<string>>();
   for (const outcome of outcomes.filter(gave)) {
     const { outputs, stated } = federal(outcome) ?? { outputs: [], stated: {} };
@@ -234,11 +234,11 @@ export function incomeLine(outcomes: readonly Outcome[], named = false): string 
     amounts.set(basis, new Set([...(amounts.get(basis) ?? []), ...taxes.map(dollars)]));
   }
   if (amounts.size === 0) return null;
-  if (!named && onlyOne && amounts.size === 1 && !taxedGains(outcomes).some) return `This is ${[...amounts.keys()][0]}`;
+  if (onlyOne && amounts.size === 1 && !taxedGains(outcomes).some) return `This is ${[...amounts.keys()][0]}`;
   return [...amounts].map(([basis, taxes]) => {
     // A $0 beside another amount says nothing.
-    const shown = [...taxes].filter((tax) => tax !== "$0" || taxes.size === 1);
-    return `${shown.join(", ").replace(/, ([^ ]*)$/, " and $1")} ${shown.length > 1 ? "are" : "is"} ${basis}`;
+    const named = [...taxes].filter((tax) => tax !== "$0" || taxes.size === 1);
+    return `${named.join(", ").replace(/, ([^ ]*)$/, " and $1")} ${named.length > 1 ? "are" : "is"} ${basis}`;
   }).join(" ");
 }
 

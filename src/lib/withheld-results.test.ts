@@ -696,22 +696,116 @@ describe("the answer", () => {
     expect(await shown([...asked, ...withhold("senior"), text("Your federal tax is $0."), ...END], "My federal tax and my senior deduction?")).toBe(`${QUESTION}\n\n${SENIOR}`);
   });
 
-  it("is the same with and without one of the other refused results, but for its reply at the end", async () => {
-    const question = result("us-ny-snap", { error: "How much money ...?", kind: "household_facts_missing", program: "us-ny-snap" });
-    const georgia = result("us-ga-snap", { error: pausedReply("us-ga-snap"), kind: "program_paused", program: "us-ga-snap" });
-    const first = result("us-ca-snap", { outputs: [{ name: "snap_benefit", value: null }], not_calculated: { outputs: ["snap_benefit"] }, taken_as_given: { result: "The first month", facts: "A" } });
-    const words = ["Your rent is $900.\nYour SNAP is $485.\nYour EITC is $3,923.\nYour alternative minimum tax is $300.\nYour federal tax is $0.", "You owe nothing.", ""];
-    const others: object[][] = [[], refused, minimum, asked, question, georgia, snap, first, payroll, lookedUp(THRESHOLD, 75000, {})];
-    for (const ask of ["SNAP, my taxes and my credits?", "My taxes and my credits?"]) for (const one of others) for (const two of [[], refused, asked, snap]) for (const written of words) {
-      const today = await shown([...one, ...two, text(written), ...END], ask);
-      for (const [reason, reply] of Object.entries(SHORT_REPLIES)) {
-        const end = today.includes(reply) ? "" : reply;
-        for (const parts of [[...withhold(reason), ...one, ...two], [...one, ...two, ...withhold(reason, "compute"), ...withhold(reason)]]) {
-          expect(await shown([...parts, text(written), ...END], ask), `${reason}: ${written}`).toBe([today, end].filter(Boolean).join("\n\n"));
+  it("is today's answer with the reply at its end, character by character, in random answers", async () => {
+    // Mulberry32, so that a failure comes again.
+    let state = 20270101;
+    const random = () => {
+      state = (state + 0x6d2b79f5) | 0;
+      let mixed = Math.imul(state ^ (state >>> 15), 1 | state);
+      mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
+      return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
+    };
+    const pick = <T,>(items: readonly T[]): T => items[Math.floor(random() * items.length)]!;
+    const some = <T,>(items: readonly T[], most: number): T[] => Array.from({ length: Math.floor(random() * (most + 1)) }, () => pick(items));
+    const YEAR = "The income tax amounts here are for 2026. Axiom doesn't have the amounts for later years yet.";
+    const WATER = "If you pay for any of these, ask your county CalFresh office whether it changes your result.";
+    const applied = { notes: [], facts_applied: {} };
+    /** Federal results, each for the last year that the rules have. */
+    const federal = (outputs: Array<[name: string, value: number]>, facts_applied: object, toolName = "compute") => {
+      const all = outputs.map(([name, value]) => ({ name, value }));
+      return result(slug, { ...(toolName === "compute" ? { outputs: all } : all[0]), applied: { notes: [], facts_applied }, calculated_year: 2026 }, toolName);
+    };
+    const gains = { long_term_capital_gains: 45450 };
+    const TAXES = {
+      one: federal([[headline, 5020]], { taxable_income: 43900 }),
+      "looked up": federal([[headline, 5020]], { taxable_income: 43900 }, "lookup_value"),
+      equal: federal([[headline, 1200], ["capital_gains_tax", 1200]], { taxable_income: 57450, ...gains }),
+      unequal: federal([[headline, 5752], ["capital_gains_tax", 4500]], { taxable_income: 80000, ...gains }),
+      "no tax on gains": federal([[headline, 4552], ["capital_gains_tax", 0]], { taxable_income: 40000, ...gains }),
+      zero: federal([[headline, 0]], { taxable_income: 0 }),
+      threshold: federal([[THRESHOLD, 75000]], {}, "lookup_value"),
+    };
+    const OTHERS = {
+      snap, payroll,
+      utilities: result("us-ca-snap", { name: "snap_net_income", value: 500, taken_as_given: { result: "$500", facts: "B" }, applied }, "lookup_value"),
+      "first month": result("us-ca-snap", { outputs: [{ name: "snap_benefit", value: null }], not_calculated: { outputs: ["snap_benefit"] }, taken_as_given: { result: "The first month", facts: "C" } }),
+    };
+    /** Calls that gave no result. */
+    const NONE = [
+      refused, minimum, asked,
+      result("us-ny-snap", { error: "How much money ...?", kind: "household_facts_missing", program: "us-ny-snap" }),
+      result("us-ga-snap", { error: pausedReply("us-ga-snap"), kind: "program_paused", program: "us-ga-snap" }),
+    ];
+    /** A call for one of these results: as the tools answered it until now, and as they do. */
+    const WITHHELD: Array<[reason: string, name: string, value: number | string]> = [
+      ["senior", "senior_deduction", 4500], ["senior", "senior_deduction_eligible", "holds"], ["minimum_tax_parts", "section_59_h_limitation_coordination_adjustment", 300],
+      ["abroad", "section_911_amount_excluded_from_gross_income", 100000], ["military", "amount_excluded_from_gross_income_by_reason_of_section_112", 900], ["property_tax_deferral", DEFERRAL, 4000],
+    ];
+    const call = ([reason, name, value]: (typeof WITHHELD)[number]) => {
+      const program = reason === "property_tax_deferral" ? illinois.slug : slug;
+      const error = { error: SHORT_REPLIES[reason], kind: "result_withheld", reason, program };
+      const year = program === slug ? { calculated_year: 2026 } : {};
+      if (program === slug && random() < 0.3) {
+        // Asked for beside the tax, in one call.
+        const both = { outputs: [{ name: headline, value: 5020 }], ...STATED, ...year };
+        return { reason, taxed: true, before: result(slug, { ...both, outputs: [...both.outputs, { name, value }] }), now: result(slug, { ...both, extra_outputs_errors: [{ name, ...error }] }) };
+      }
+      return { reason, taxed: false, before: result(program, { name, value, applied, ...year }, "lookup_value"), now: result(program, error, "lookup_value") };
+    };
+    const LINES = ["Your rent is $900.", "Your SNAP is $485.", "Your EITC is $3,923.", "You may get the EITC.", "Your alternative minimum tax is $300.", "Your federal tax is $0.", "Your senior deduction is $4,500.", "You can defer $4,000.", "Bring your ID.", ""];
+    const count = { "beside an income tax result": 0, "beside another program's": 0, alone: 0, utilities: 0, equal: 0, unequal: 0, zero: 0, "no words": 0, question: 0, "line taken out": 0 };
+    for (let n = 0; n < 6000; n++) {
+      const withheld = [call(pick(WITHHELD)), ...some(WITHHELD, 1).map(call)];
+      const taxes = some(Object.keys(TAXES) as Array<keyof typeof TAXES>, 1);
+      const others = some(Object.keys(OTHERS) as Array<keyof typeof OTHERS>, 1);
+      const calls = [...taxes.map((name) => TAXES[name]), ...others.map((name) => OTHERS[name]), ...some(NONE, 2)].map((parts) => ({ before: parts as object[], now: parts as object[], without: parts as object[] }));
+      // The withheld ones stand anywhere among the others.
+      for (const { before, now } of withheld) calls.splice(Math.floor(random() * (calls.length + 1)), 0, { before, now, without: [] });
+      const words = random() < 0.25 ? "" : LINES.filter(() => random() < 0.6).join("\n");
+      const end = [...(words.match(/[^]{1,40}/g) ?? []).map(text), ...(random() < 0.1 ? [] : END)];
+      const ask = pick(["SNAP, my taxes and my credits?", "My taxes and my credits?"]);
+      const answer = (which: "before" | "now" | "without") => shown([...calls.flatMap((one) => one[which]), ...end], ask);
+      const replies = [...new Set(Object.keys(SHORT_REPLIES).filter((reason) => withheld.some((one) => one.reason === reason)).map((reason) => SHORT_REPLIES[reason]))];
+      const withReplies = (today: string) => replies.filter((reply) => !today.includes(reply)).reduce((all, reply) => (all ? `${all}\n\n${reply}` : reply), today);
+      const [now, given, without] = [await answer("now"), await answer("before"), await answer("without")];
+      const taxed = taxes.length > 0 || withheld.some((one) => one.taxed);
+      const place = JSON.stringify([words, calls.map((one) => one.now)]);
+      if (taxed || others.length > 0) {
+        // Beside another result: today's answer, in which the tools gave the value. The
+        // sentence on the year stands above an income tax result, and goes with the last one.
+        expect(now, place).toBe(withReplies(taxed ? given : given.replace(YEAR, "").trimStart()));
+        count[taxed ? "beside an income tax result" : "beside another program's"]++;
+      } else {
+        // Nothing else was calculated: today's answer without these calls.
+        expect(now, place).toBe(withReplies(without));
+        count.alone++;
+        const has = (all: string, line: string) => all.split("\n").includes(line);
+        if (has(given, "Bring your ID.") && !has(now, "Bring your ID.")) count.question++;
+        if (has(given, "Your EITC is $3,923.") && !has(now, "Your EITC is $3,923.") && has(now, "Bring your ID.")) {
+          count["line taken out"]++;
+          // None that only names a credit goes with it.
+          expect(has(now, "You may get the EITC."), place).toBe(has(given, "You may get the EITC."));
         }
       }
+      if (now.includes(`${WATER}\n\n${replies[0]}`)) count.utilities++;
+      for (const name of ["equal", "unequal", "zero"] as const) if (taxes.includes(name)) count[name]++;
+      if (!words) count["no words"]++;
     }
-  }, 60_000);
+    for (const [kind, times] of Object.entries(count)) expect(times, kind).toBeGreaterThan(20);
+  }, 120_000);
+
+  it("takes out the line with an amount for a refused credit, and keeps one that only names it", async () => {
+    const ask = "My senior deduction, my earned income credit and my alternative minimum tax?";
+    const keep = ["You may get the earned income credit.", "The child tax credit is for parents.", "The alternative minimum tax is another tax.", "Your rent is $900.", "Your senior deduction is $4,500.", "Your foreign tax credit was $700."];
+    const go = ["Your EITC is $3,923.", "You get $2,200 as child tax credit.", "Your alternative minimum tax is $58,760."];
+    const words = [keep[0], go[0], keep[1], keep[2], go[1], keep[3], keep[4], go[2], keep[5]].join("\n");
+    for (const other of [refused, minimum]) {
+      const answer = await shown([...withhold("senior"), ...other, text(words), ...END], ask);
+      expect(answer).toBe(`${keep.join("\n")}\n\n${other === refused ? CREDITS_ANSWER : MINIMUM_TAX_REPLY}\n\n${SHORT_REPLIES.senior}`);
+    }
+    // No credit was refused: every line stays.
+    expect(await shown([...withhold("senior"), text(words), ...END], ask)).toBe(`${words}\n\n${SHORT_REPLIES.senior}`);
+  });
 
   it("ends with the reply on each of the other results once, whatever the assistant wrote", async () => {
     const ask = "How much can I leave out?";
@@ -731,25 +825,37 @@ describe("the answer", () => {
     expect(await shown([...all, ...minimum, text("Let's see."), ...END], ask)).toBe(["Let's see.", MINIMUM_TAX_REPLY, ...Object.values(SHORT_REPLIES).filter((reply) => reply !== MINIMUM_TAX_REPLY)].join("\n\n"));
   });
 
-  it("names the amount of the federal tax where no words of the assistant's or another reply stand beside it", async () => {
+  it("leaves the line on the federal tax as it is today, and writes none where the assistant wrote nothing", async () => {
     const ask = "My federal tax before credits, and how much Illinois property tax can I defer?";
     const lookedUpTax = result(slug, { name: headline, value: 5020, ...STATED }, "lookup_value");
-    for (const one of [tax, lookedUpTax, [...tax, ...refused], [...tax, ...minimum]]) for (const words of ["", " \n"]) {
-      expect((await shown([...one, text(words), ...END], ask)).trim()).toBe(`${NAMED}\n\n${LINKED}`);
-      expect(await shown([...one, ...END], ask)).toBe(`${NAMED}\n\n${LINKED}`);
-    }
+    const twice = result(slug, { outputs: [{ name: headline, value: 1200 }, { name: "capital_gains_tax", value: 1200 }], applied: { notes: [], facts_applied: { taxable_income: 57450, long_term_capital_gains: 45450 } } });
+    for (const one of [tax, lookedUpTax, twice, [...tax, ...refused], [...tax, ...minimum]]) expect(await shown([...one, ...END], ask)).toBe("");
     for (const [reason, reply] of Object.entries(SHORT_REPLIES)) {
       const extra = result(slug, { outputs: [{ name: headline, value: 5020 }], ...STATED, extra_outputs_errors: [{ name: "x", error: reply, kind: "result_withheld", reason, program: slug }] });
-      for (const parts of [[...tax, ...withhold(reason)], [...withhold(reason), ...tax], [...lookedUpTax, ...withhold(reason)], extra]) for (const words of ["**$5,020**", "Here's your tax.", ""]) {
-        const answer = [words, NAMED, LINKED, reply].filter(Boolean).join("\n\n");
-        expect(await shown([...parts, text(words), ...END], ask), reason).toBe(answer);
-        expect(await shown([...parts, text(words)], ask), reason).toBe(answer);
+      for (const parts of [[...tax, ...withhold(reason)], [...withhold(reason), ...tax], [...lookedUpTax, ...withhold(reason)], extra]) {
+        // The amount is in the calculation's card.
+        expect(await shown([...parts, ...END], ask), reason).toBe(reply);
+        for (const words of ["**$5,020**", "Here's your tax."]) expect(await shown([...parts, text(words), ...END], ask), reason).toBe(`${words}\n\n${NAMED}\n\n${LINKED}\n\n${reply}`);
       }
+      expect(await shown([...twice, ...withhold(reason), ...END], ask), reason).toBe(reply);
     }
-    // The model wrote the sentence itself.
-    expect(await shown([...tax, ...withhold("senior"), text(`**$5,020**\n\n${NAMED}`), ...END], ask)).toBe(`**$5,020**\n\n${NAMED}\n\n${LINKED}\n\n${SHORT_REPLIES.senior}`);
-    // Without a taxable income there's no tax to name.
-    expect(await shown([...asked, ...END], ask)).toBe(QUESTION);
+  });
+
+  it("writes the reply after California's sentence on the smaller utility allowance, and before the answer closes", async () => {
+    const income = result("us-ca-snap", { name: "snap_net_income", value: 500, taken_as_given: { result: "$500", facts: "A" }, applied: { notes: [], facts_applied: {} } }, "lookup_value");
+    const ask = "I'm 70 in California. What's my CalFresh net income, and can I get the senior deduction?";
+    for (const parts of [[...income, ...withhold("senior")], [...withhold("senior"), ...income]]) {
+      const answer = (await shown([...parts, text("Your net income is **$500**."), ...END], ask)).split("\n\n");
+      expect(answer).toHaveLength(4);
+      expect([answer[0], answer[1], answer[3]]).toEqual(["Your net income is **$500**.", SNAP_LINE, SHORT_REPLIES.senior]);
+      expect(answer[2]).toMatch(/^This doesn't count California's smaller allowance .* whether it changes your result\.$/);
+    }
+    const stream = answerStream(chat(ask))({ tools: {}, stopStream() {} } as never) as unknown as TransformStream<object, { type: string }>;
+    const reader = convertArrayToReadableStream<object>([...income, ...withhold("senior"), text("$500"), ...END]).pipeThrough(stream).getReader();
+    const types: string[] = [];
+    for (let next = await reader.read(); !next.done; next = await reader.read()) types.push(next.value.type);
+    expect(types.slice(-3)).toEqual(["text-delta", "text-delta", "finish"]);
+    expect(types.filter((type) => type !== "text-delta")).toEqual(["tool-result", "step-finish", "tool-result", "step-finish", "step-finish", "finish"]);
   });
 
   it("leaves questions on another credit, an amount or a tax rate to the model", async () => {
