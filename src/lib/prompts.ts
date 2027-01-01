@@ -5,6 +5,7 @@
  */
 import { annualUpdateDigestNote, periodStartDate } from "./annual-updates";
 import { getCatalog, type CatalogProgram } from "./catalog";
+import { lastDay } from "./last-year";
 import { FINBOT_MODEL_NAME } from "./model";
 import { MODEL_PROVIDER, modelDisplayName } from "./model-label";
 import { isPaused, pausedReply } from "./paused-programs";
@@ -57,7 +58,8 @@ export function buildSystemPrompt(): string {
         : "";
       const period = defaultPeriodFor(p);
       const stale = annualUpdateDigestNote(p, periodStartDate(period));
-      return `- ${p.slug} — ${p.display_name} (${grain}, defaults to ${period}${stale}${incomplete}) → ${p.primary_output}`;
+      const ends = lastDay(p) ? `; its rules end on ${lastDay(p)}` : "";
+      return `- ${p.slug} — ${p.display_name} (${grain}, defaults to ${period}${ends}${stale}${incomplete}) → ${p.primary_output}`;
     })
     .join("\n");
 
@@ -133,7 +135,7 @@ If the user asks about a program or jurisdiction that list_programs doesn't retu
 
 The tool cards attached to your reply already show numbers, breakdowns, and citations — reference values inline but don't restate tables.
 
-Periods: computations default to the current month (current year for annual programs) — the digest above shows each program's default. Only pass \`period\` when the user asks about a different time. ALWAYS state the evaluation period (e.g. "as of July 2026") in the Assumptions section.`;
+Periods: computations default to the current month (current year for annual programs), or to the last one that a program's rules have — the digest above shows each program's default. Leave \`period\` out unless the user named a year or month; today's date is no reason to pass one. When a result has a \`calculated_year\`, do what its \`year_hint\` says, and give no amount for a later year from memory either. The app itself writes above your answer which year the income tax amounts are for. ALWAYS state the evaluation period (e.g. "as of July 2026") in the Assumptions section.`;
   cached = { key: cacheKey, prompt };
   return prompt;
 }

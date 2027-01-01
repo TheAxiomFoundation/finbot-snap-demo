@@ -11,7 +11,8 @@
  *   benefit, it writes the sentence on the State's smaller allowance, unless
  *   heating or cooling was stated.
  * - Under every federal tax result it prints that no credit is in it
- *   (withheld-results.ts).
+ *   (withheld-results.ts). Above a result for the last year that an income tax's
+ *   rules have, it says which year that is (last-year.ts).
  * - An answer in which a tool refused a credit or the alternative minimum tax
  *   ends with its reply. Where nothing was calculated beside it, a line that
  *   names one and holds a dollar amount is taken out.
@@ -28,6 +29,7 @@
 import type { StreamTextTransform, TextStreamPart, ToolSet } from "ai";
 
 import { getProgram } from "./catalog";
+import { withYearSentence } from "./last-year";
 import { FIRST_MONTH_OFFICE, FIRST_MONTH_REASON, FULL_MONTH_ONLY, restsOnTaxableIncome, TAXABLE_INCOME_MISSING } from "./missing-number";
 import { isPaused, isSnapSlug, PAUSED_PROGRAMS, pausedReply, pausedSnapOf, pausedStatesIn } from "./paused-programs";
 import { THE_BENEFIT } from "./snap-cases";
@@ -389,7 +391,7 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
       sent += text;
       return text;
     };
-    return new TransformStream<TextStreamPart<TOOLS>, TextStreamPart<TOOLS>>({
+    return withYearSentence<TextStreamPart<TOOLS>, TOOLS>(new TransformStream<TextStreamPart<TOOLS>, TextStreamPart<TOOLS>>({
       transform(part, controller) {
         if (part.type === "text-delta") {
           wrote ||= part.textDelta.trim() !== "";
@@ -422,7 +424,7 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
         if (sent.trim()) controller.enqueue({ type: "text-delta", textDelta: `\n\n${SMALLER_ALLOWANCE}` });
         controller.enqueue(closing);
       },
-    });
+    }));
   };
 }
 
