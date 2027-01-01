@@ -11,10 +11,8 @@
  *   benefit, it writes the sentence on the State's smaller allowance, unless
  *   heating or cooling was stated.
  * - Under every federal tax result it prints that no credit is in it
- *   (withheld-results.ts).
- * - Above a result for the last year that a program's rules have, it says so where
- *   the visitor didn't ask for that year; for a later one, its reply stands alone
- *   (last-year.ts).
+ *   (withheld-results.ts). Above a result for the last year that an income tax's
+ *   rules have, it says which year that is (last-year.ts).
  * - An answer in which a tool refused a credit or the alternative minimum tax
  *   ends with its reply. Where nothing was calculated beside it, a line that
  *   names one and holds a dollar amount is taken out.
@@ -31,7 +29,7 @@
 import type { StreamTextTransform, TextStreamPart, ToolSet } from "ai";
 
 import { getProgram } from "./catalog";
-import { LATER_YEAR } from "./last-year";
+import { withYearSentence } from "./last-year";
 import { FIRST_MONTH_OFFICE, FIRST_MONTH_REASON, FULL_MONTH_ONLY, restsOnTaxableIncome, TAXABLE_INCOME_MISSING } from "./missing-number";
 import { isPaused, isSnapSlug, PAUSED_PROGRAMS, pausedReply, pausedSnapOf, pausedStatesIn } from "./paused-programs";
 import { THE_BENEFIT } from "./snap-cases";
@@ -294,9 +292,6 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
     const calculated = new Set(history.flatMap((outcome) => snapResultFor(outcome) ?? []));
     const given: Array<Given & { program: string }> = [];
     const refused = new Set<string>();
-    /** By program: the sentence above its result, and the reply for a year without rules. */
-    const yearNotes = new Map<string, string>();
-    const laterYears = new Map<string, string>();
     /** On SNAP's first month: a tool withheld it in this answer, a result for it
      *  was calculated, and so was one for a full month. */
     const month = { withheld: false, first: false, full: false };
@@ -308,9 +303,7 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
       outcomes.push(outcome);
       for (const slug of refusedIn(outcome)) paused.add(slug);
       for (const reason of withheldIn(outcome)) refused.add(reason);
-      const { kind, program, error, taken_as_given, not_calculated, name, value, outputs, until_corrected, after_refusal, year_note } = fields(outcome.result);
-      if (year_note) yearNotes.set(String(fields(outcome.args).program), String(year_note));
-      if (kind === LATER_YEAR) laterYears.set(String(program), String(error));
+      const { kind, program, error, taken_as_given, not_calculated, name, value, outputs, until_corrected, after_refusal } = fields(outcome.result);
       if (kind === MEMBER_REFUSAL && until_corrected) uncorrected.set(String(program), String(error));
       else if (kind === MEMBER_REFUSAL) barred.set(String(program), String(error));
       if (SNAP_REFUSALS.has(String(kind))) refusals.set(String(program), String(error));
@@ -359,8 +352,6 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
       ...[...paused].map(pausedReply),
       ...new Set([...barred.values(), ...uncorrected.values()]),
       ...[...refusals].flatMap(([program, text]) => (calculated.has(program) ? [] : [text])),
-      // The sentence above the last year's result says it already.
-      ...[...laterYears].flatMap(([program, text]) => (yearNotes.has(program) ? [] : [text])),
     ];
     const release = (atEnd: boolean): string => {
       let text = held;
@@ -396,18 +387,15 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
       const ends = atEnd ? [...((sent + text).trim() ? [incomeLine(outcomes), creditsLine(outcomes)] : []), ...withheld().map((reason) => REASONS[reason].answer)] : [];
       for (const words of ends) if (words && !holds(sent + text, words)) text = `${text.trimEnd()}\n\n${words}`.trimStart();
       if (text.trim() === "") return "";
-      for (const words of new Set(yearNotes.values())) {
-        if (!sent.includes(words)) text = `${words}\n\n${text.replace(words, "").replace(words.replaceAll("'", "\u2019"), "").trim()}`;
-      }
       if (sent && !/\s$/.test(sent) && !/^\s/.test(text)) text = `\n\n${text}`;
       sent += text;
       return text;
     };
-    return new TransformStream<TextStreamPart<TOOLS>, TextStreamPart<TOOLS>>({
+    return withYearSentence<TextStreamPart<TOOLS>, TOOLS>(new TransformStream<TextStreamPart<TOOLS>, TextStreamPart<TOOLS>>({
       transform(part, controller) {
         if (part.type === "text-delta") {
           wrote ||= part.textDelta.trim() !== "";
-          if ((aboutSnap && given.length === 0) || paused.size > 0 || refusals.size > 0 || barred.size > 0 || uncorrected.size > 0 || withheld().length > 0 || yearNotes.size > 0 || laterYears.size > 0) held += part.textDelta;
+          if ((aboutSnap && given.length === 0) || paused.size > 0 || refusals.size > 0 || barred.size > 0 || uncorrected.size > 0 || withheld().length > 0) held += part.textDelta;
           else {
             sent += part.textDelta;
             controller.enqueue(part);
@@ -436,7 +424,7 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
         if (sent.trim()) controller.enqueue({ type: "text-delta", textDelta: `\n\n${SMALLER_ALLOWANCE}` });
         controller.enqueue(closing);
       },
-    });
+    }));
   };
 }
 

@@ -1,14 +1,18 @@
 /**
- * Programs whose rules end with a year, and the year a visitor asks about.
+ * Programs whose rules end with a year.
  *
  * The release says how long each rule holds (`versions` in the catalog). Where a
  * published result has a last day, the engine calculates nothing of the program
- * for a later period. So a call that names no year gets the last one that the
- * rules have, and the app says so above the amount (paused-answer.ts). Somebody
- * who asks for a later year gets no amount, and is offered the last one.
+ * for a later period. So a call without a period, or with one after that day, is
+ * calculated for the last year that the rules have. From the next January 1 on the
+ * app says above the answer which year that is, whatever the visitor or the
+ * assistant wrote. Today these programs are the income taxes, and the sentence
+ * names them.
  */
-import { getCatalog, type CatalogProgram } from "./catalog";
-import type { ChatTurn } from "./snap-household";
+import type { TextStreamPart, ToolSet } from "ai";
+
+import { periodStartDate } from "./annual-updates";
+import { getCatalog, type CatalogOutput, type CatalogProgram } from "./catalog";
 
 /** By program: the first day on which the rules of a published result end. */
 const LAST_DAYS = new Map(getCatalog().programs.flatMap(({ slug, certified_outputs, outputs }) => {
@@ -22,56 +26,93 @@ const LAST_DAYS = new Map(getCatalog().programs.flatMap(({ slug, certified_outpu
 /** The last day for which the program calculates, or undefined if its rules go on. */
 export const lastDay = ({ slug }: Pick<CatalogProgram, "slug">): string | undefined => LAST_DAYS.get(slug);
 
-export const LATER_YEAR = "year_not_available";
-export const yearNote = (year: number, later: number) => `This is for ${year}. Axiom doesn't have the ${later} amounts yet.`;
-export const laterYearReply = (later: number, last: number) => `Axiom doesn't have the ${later} amounts yet. I can calculate ${last}: just write "${last}".`;
-
-const NEXT_YEAR = /\b(next|coming|following|upcoming) (tax |calendar )?year\b|\b(proximo|siguiente|nuevo) ano\b|\bano (que viene|proximo|siguiente|entrante|nuevo)\b/;
-const IN_WORDS = /\b(?:twenty[- ]twenty[- ]|dos mil veinti)(six|seis|seven|siete|eight|ocho)\b/g;
-const WORDS: Record<string, number> = { six: 2026, seis: 2026, seven: 2027, siete: 2027, eight: 2028, ocho: 2028 };
-
-/** The years that a text names, from the one before `last` on: an earlier one is
- *  mostly somebody's year of birth. An amount of money isn't a year. */
-function yearsIn(text: string, last: number, now: Date): number[] {
-  const words = text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
-  return [
-    ...[...words.matchAll(/(?<![\d$.,])20\d\d(?!\d|[.,]\d|\s*(?:dollars|usd|bucks|dolares)\b)/g)].map(([year]) => Number(year)).filter((year) => year >= last - 1),
-    ...[...words.matchAll(IN_WORDS)].map(([, word]) => WORDS[word]),
-    ...(NEXT_YEAR.test(words) ? [now.getFullYear() + 1] : []),
-    ...(new RegExp(`\\b(after|beyond|despues del?) (the year |ano )?${last}\\b`).test(words) ? [last + 1] : []),
-  ];
+/** Whether the catalog says that one result holds on a day after the program's last
+ *  one: a version of its own covers the day, or it has none and rests on a condition
+ *  that the release answers by the year (the senior deduction ends with 2028). */
+export function holdsOn(program: CatalogProgram, output: CatalogOutput, day: string): boolean {
+  if (output.versions) return output.versions.some(({ effective_from, effective_to = day }) => effective_from <= day && day <= effective_to);
+  const byYear = new Set(Object.values(program.inputs).flat().filter((slot) => slot.default_by_period).map((slot) => slot.name));
+  return [output, ...program.outputs.filter(({ name }) => output.zero_unless?.includes(name))].some(({ requires }) => requires?.some(({ slot }) => byYear.has(slot)));
 }
 
-/** The year a visitor asks about, in English or Spanish: the latest one in their
- *  last message that names any. */
-export function yearNamed(chat: readonly ChatTurn[], last: number, now = new Date()): number | undefined {
-  const named = chat.filter(({ role }) => role === "user").map(({ text }) => yearsIn(text, last, now)).filter((years) => years.length > 0).at(-1);
-  return named && Math.max(...named);
-}
+/** What a result says about its year: the sentence goes to the visitor, this to the assistant. */
+interface ForLastYear { calculated_year: number; year_hint: string }
+export const yearSentence = (year: number) => `The income tax amounts here are for ${year}. Axiom doesn't have the amounts for later years yet.`;
 
-interface CallPeriod {
-  period?: string;
-  /** The sentence above the results. */
-  year_note?: string;
-  /** What the tools return in their place. */
-  refused?: { error: string; kind: string; program: string; hint: string };
-}
-
-/** The period to calculate for, and the sentence above its results or in their place.
- *  A later year in the call counts only if the visitor named one too: the assistant
- *  knows today's date. Without a chat (scripts, tests) the call's year counts. */
-export function periodFor(program: CatalogProgram, period: string | undefined, chat?: readonly ChatTurn[], now = new Date()): CallPeriod {
-  const last = Number(lastDay(program)?.slice(0, 4) ?? 0);
+/** The period to calculate for. `output` is given for a look-up: a single result that
+ *  holds in the period asked for keeps it. */
+export function periodFor(program: CatalogProgram, period: string | undefined, output?: CatalogOutput, now = new Date()): { period?: string; year?: ForLastYear } {
+  const last = lastDay(program);
   if (!last) return { period };
-  const called = period ? Number(period.slice(0, 4)) : 0;
-  const named = chat ? yearNamed(chat, last, now) : undefined;
-  if (called > last && (!chat || (named ?? 0) > last)) {
-    const hint = "Nothing was calculated. Reply with the sentences in `error`, word for word. Give no amount for that year, also not from memory, and calculate another year only if the user asked for it too.";
-    return { period, refused: { error: laterYearReply(called, last), kind: LATER_YEAR, program: program.slug, hint } };
-  }
-  const kept = called > last ? undefined : period;
-  const year = kept ? called : Math.min(last, now.getFullYear());
-  const later = Math.max(now.getFullYear(), called, named ?? 0);
-  const says = later > last && named !== year && (!kept || (chat !== undefined && year === last));
-  return { period: kept, ...(says && { year_note: yearNote(year, later) }) };
+  const later = period !== undefined && periodStartDate(period) > last;
+  if (later && output && holdsOn(program, output, periodStartDate(period))) return { period };
+  const at = later ? last.slice(0, period.length) : period;
+  const [lastYear, thisYear] = [Number(last.slice(0, 4)), now.getUTCFullYear()];
+  const year = at ? Number(at.slice(0, 4)) : Math.min(lastYear, thisYear);
+  if (year !== lastYear || !(later || thisYear > lastYear)) return { period: at };
+  return { period: at, year: { calculated_year: year, year_hint: `Call every income tax amount here ${year}. Don't call it the amount of a later year.` } };
+}
+
+/** The answer with the sentence on its year: once, before the first text after a
+ *  result for the last year. All other text goes through as it comes, in its order.
+ *  Only the same sentence, written by the assistant too, is taken out. */
+export function withYearSentence<IN, TOOLS extends ToolSet>(answer: TransformStream<IN, TextStreamPart<TOOLS>>): TransformStream<IN, TextStreamPart<TOOLS>> {
+  type Out = TransformStreamDefaultController<TextStreamPart<TOOLS>>;
+  let sentence = "";
+  let said = false;
+  /** The last two characters that went out, for the blank line before the sentence. */
+  let sent = "";
+  /** The end of the text, as long as it can be the beginning of the sentence. */
+  let held = "";
+  /** The assistant's own sentence was just taken out: the space after it goes too. */
+  let cut = false;
+  const write = (out: Out, text: string) => {
+    sent = (sent + text).slice(-2);
+    out.enqueue({ type: "text-delta", textDelta: text });
+  };
+  const say = (out: Out, text: string) => {
+    said = true;
+    write(out, [sent && "\n\n".slice(/\n*$/.exec(sent)![0].length), sentence, text && `\n\n${text}`].join(""));
+  };
+  const put = (out: Out, words: string) => {
+    const text = cut || (sentence && !said) ? words.trimStart() : words;
+    if (!text) return;
+    cut = false;
+    if (sentence && !said) say(out, text);
+    else write(out, text);
+  };
+  const plain = (text: string) => text.replaceAll("\u2019", "'");
+  const read = (out: Out, text: string) => {
+    held += text;
+    for (let at = plain(held).indexOf(sentence); at >= 0; at = plain(held).indexOf(sentence)) {
+      put(out, held.slice(0, at));
+      held = held.slice(at + sentence.length);
+      cut = true;
+    }
+    let keep = Math.min(held.length, sentence.length - 1);
+    while (keep > 0 && !sentence.startsWith(plain(held.slice(-keep)))) keep--;
+    put(out, held.slice(0, held.length - keep));
+    held = held.slice(held.length - keep);
+  };
+  const rest = (out: Out) => {
+    put(out, held);
+    held = "";
+  };
+  const readable = answer.readable.pipeThrough(new TransformStream<TextStreamPart<TOOLS>, TextStreamPart<TOOLS>>({
+    transform(part, out) {
+      if (part.type === "text-delta") {
+        if (sentence) read(out, part.textDelta);
+        else write(out, part.textDelta);
+        return;
+      }
+      rest(out);
+      // An answer without a word after its result still says the year.
+      if (sentence && !said && (part.type === "finish" || (part.type === "step-finish" && part.finishReason !== "tool-calls"))) say(out, "");
+      const { calculated_year } = ((part.type === "tool-result" && (part as unknown as { result?: unknown }).result) || {}) as Partial<ForLastYear>;
+      if (calculated_year) sentence ||= yearSentence(calculated_year);
+      out.enqueue(part);
+    },
+    flush: rest,
+  }));
+  return { readable, writable: answer.writable };
 }

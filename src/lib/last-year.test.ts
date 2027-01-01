@@ -1,13 +1,14 @@
-/** What a program gives after the last year of its rules: that year, and the app
- *  says so, or for a later one no amount. Most tests stand on two days, the last
- *  of 2026 and the first of 2027. */
+/** What the income taxes give after the last year of their rules: that year's
+ *  amounts, and one sentence of the app above them. The words of the visitor don't
+ *  matter, and no other program changes. */
 import { convertArrayToReadableStream } from "ai/test";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import fc from "fast-check";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { engineAvailable } from "../../scripts/snap-scenarios";
+import { answers, engineAvailable } from "../../scripts/snap-scenarios";
 import { getCatalog, getProgram } from "./catalog";
 import { describeProgramPayload } from "./describe";
-import { lastDay, LATER_YEAR, laterYearReply, periodFor, yearNamed, yearNote } from "./last-year";
+import { holdsOn, lastDay, periodFor, yearSentence } from "./last-year";
 import { answerStream, type ToolOutcome } from "./paused-answer";
 import { buildSystemPrompt } from "./prompts";
 import { defaultPeriodFor, type Facts } from "./request-builder";
@@ -18,237 +19,288 @@ import { CREDITS_ANSWER, CREDITS_REPLY } from "./withheld-results";
 const hasEngine = engineAvailable();
 if (process.env.REQUIRE_ENGINE === "1" && !hasEngine) throw new Error("REQUIRE_ENGINE=1 but no hosted or local engine is available");
 
-const [TODAY, LAST, FIRST] = ["2026-12-26T12:00:00Z", "2026-12-31T12:00:00Z", "2027-01-01T12:00:00Z"].map((day) => new Date(day));
+const TODAY = new Date("2026-12-26T12:00:00Z");
+/** The last moment of 2026 and the first of 2027, in UTC. */
+const [BEFORE, AFTER] = [new Date("2026-12-31T23:59:59.999Z"), new Date("2027-01-01T00:00:00Z")];
 afterEach(() => {
   vi.setSystemTime(TODAY);
 });
 
-const NOTE = "This is for 2026. Axiom doesn't have the 2027 amounts yet.";
-const REPLY = 'Axiom doesn\'t have the 2027 amounts yet. I can calculate 2026: just write "2026".';
+const SENTENCE = "The income tax amounts here are for 2026. Axiom doesn't have the amounts for later years yet.";
+const YEAR = { calculated_year: 2026, year_hint: "Call every income tax amount here 2026. Don't call it the amount of a later year." };
 const says = (...texts: string[]): ChatTurn[] => texts.map((text) => ({ role: "user", text }));
-const NO_YEAR = says("I'm single with $60,000 of taxable income. How much income tax do I owe?");
 
-type Result = Record<string, unknown> & { error?: string; kind?: string; year_note?: string; period?: string; value?: unknown; outputs?: Array<{ name: string; value: unknown }>; applied?: { period: string } };
-/** Each program whose rules end: its headline, and the facts of somebody with $60,000. */
-const TAXES: Array<[string, string, Facts]> = [
+type Result = Record<string, unknown> & { error?: string; kind?: string; period?: string; value?: unknown; outputs?: Array<{ name: string; value: unknown }>; applied?: { period: string } };
+type Tax = [string, string, Facts];
+/** Each income tax: its headline, and the facts of somebody with $60,000. */
+const TAXES: Tax[] = [
   ["us-fiit", "regular_tax_before_credits", { filing_status: 0, taxable_income: 60000 }],
   ["us-ny-income-tax", "ny_pit_pilot_main_income_tax", { ny_pit_pilot_state_taxable_income: 60000 }],
 ];
-/** A calculation and a look-up of the same result, as the answer gets them. */
-async function both([program, output, facts]: (typeof TAXES)[number], period?: string, chat?: ChatTurn[], extra_outputs?: string[]): Promise<ToolOutcome[]> {
-  const tools = createTools(undefined, chat);
-  const run = async (toolName: "compute" | "lookup_value", args: object) => {
-    const { _ms, ...result } = await (tools[toolName].execute as unknown as (args: object, options: object) => Promise<Result>)(args, { toolCallId: "t", messages: [] });
-    return { toolName, args, result };
-  };
-  return [await run("compute", { program, period, facts, extra_outputs }), await run("lookup_value", { program, period, output, facts })];
+async function run(toolName: "compute" | "lookup_value", args: object, chat?: ChatTurn[], tools = createTools(undefined, chat)): Promise<Result> {
+  const { _ms, ...result } = await (tools[toolName].execute as unknown as (args: object, options: object) => Promise<Result>)(args, { toolCallId: "t", messages: [] });
+  return result;
 }
-const results = async (...args: Parameters<typeof both>) => (await both(...args)).map(({ result }) => result as Result);
+/** The tax from a calculation and from a look-up. */
+async function both([program, output, facts]: Tax, period?: string, chat?: ChatTurn[]) {
+  const computed = await run("compute", { program, period, facts }, chat);
+  const looked = await run("lookup_value", { program, period, output, facts }, chat);
+  return { computed, looked, amounts: [computed.outputs?.find(({ name }) => name === output)?.value, looked.value] };
+}
 
 describe("the release's own data", () => {
-  // Another release can move a day or add a program; the texts follow it.
+  // Another release can move a day or add a program. One that isn't an income tax needs another sentence.
   it("names the programs whose rules end, and the day", () => {
     const ends = getCatalog().programs.flatMap((program) => (lastDay(program) ? [[program.slug, lastDay(program)]] : []));
     expect(Object.fromEntries(ends)).toEqual({ "us-fiit": "2026-12-31", "us-ny-income-tax": "2026-12-31" });
   });
 
-  it("stops the default period of these programs there, and no other program's", () => {
-    for (const program of getCatalog().programs) {
-      const annual = /^\d{4}$/.test(program.period);
-      expect(defaultPeriodFor(program, LAST), program.slug).toBe(annual ? "2026" : "2026-12");
-      expect(defaultPeriodFor(program, FIRST), program.slug).toBe(lastDay(program) ? "2026-12" : annual ? "2027" : "2027-01");
+  it("says which single results hold later all the same", () => {
+    const holding = (slug: string, day: string) => getProgram(slug)!.outputs.filter((output) => holdsOn(getProgram(slug)!, output, day)).map(({ name }) => name).sort();
+    for (const day of ["2027-01-01", "2029-01-01"]) {
+      expect(holding("us-fiit", day)).toEqual(["senior_deduction", "senior_deduction_eligible"]);
+      expect(holding("us-ny-income-tax", day)).toEqual([]);
     }
-    vi.setSystemTime(FIRST);
-    expect(describeProgramPayload(getProgram("us-fiit")!).default_period).toBe("2026-12");
-    const prompt = buildSystemPrompt();
-    for (const [slug] of TAXES) expect(prompt).toMatch(new RegExp(`- ${slug} — .*defaults to 2026-12; its rules end on 2026-12-31`));
-    expect(prompt).toContain("Leave `period` out unless the user named a year or month");
+    const fiit = getProgram("us-fiit")!, output = fiit.outputs.find(({ name }) => name === "income_tax_bracket_1_threshold")!;
+    const versions = [{ effective_from: "2026-01-01", effective_to: "2026-12-31" }, { effective_from: "2027-01-01", effective_to: "2027-12-31" }];
+    expect(["2026-12-31", "2027-01-01", "2027-12-31", "2028-01-01"].map((day) => holdsOn(fiit, { ...output, versions }, day))).toEqual([true, true, true, false]);
   });
 });
 
 describe("the period for a call", () => {
   const fiit = getProgram("us-fiit")!;
-  const at = (period: string | undefined, chat: ChatTurn[] | undefined, now: Date) => {
-    const { refused, ...rest } = periodFor(fiit, period, chat, now);
-    return refused ? refused.error : rest;
-  };
+  const at = (period: string | undefined, now: Date) => periodFor(fiit, period, undefined, now);
 
-  it("is the last year's where the visitor named none, whatever later one the call has", () => {
-    for (const period of [undefined, "2027", "2027-01", "2027-06"]) {
-      expect(at(period, NO_YEAR, FIRST), period).toEqual({ period: undefined, year_note: NOTE });
+  it("turns with midnight in UTC, whatever the server's own clock shows", () => {
+    for (const program of getCatalog().programs) {
+      const annual = /^\d{4}$/.test(program.period);
+      expect(defaultPeriodFor(program, BEFORE), program.slug).toBe(annual ? "2026" : "2026-12");
+      expect(defaultPeriodFor(program, AFTER), program.slug).toBe(lastDay(program) ? "2026-12" : annual ? "2027" : "2027-01");
     }
-    // The assistant may name the last year itself: the visitor still learns it.
-    for (const period of ["2026", "2026-12"]) expect(at(period, NO_YEAR, FIRST)).toEqual({ period, year_note: NOTE });
-    // While the year lasts there's nothing to say, unless the call named a later one.
-    for (const period of [undefined, "2026", "2026-12"]) expect(at(period, NO_YEAR, LAST)).toEqual({ period });
-    expect(at("2027", NO_YEAR, LAST)).toEqual({ period: undefined, year_note: NOTE });
+    expect(at(undefined, BEFORE)).toEqual({});
+    expect(at(undefined, AFTER)).toEqual({ year: YEAR });
+    const local = () => { throw new Error("the server's own clock"); };
+    const utc = Object.assign(new Date(AFTER), { getFullYear: local, getMonth: local, getDate: local });
+    expect(defaultPeriodFor(fiit, utc)).toBe("2026-12");
+    expect(at("2026", utc)).toEqual({ period: "2026", year: YEAR });
   });
 
-  it("is refused for a later year that the visitor named", () => {
-    for (const now of [LAST, FIRST]) {
-      for (const text of ["What will I owe for 2027?", "¿Cuánto debo para el año 2027?", "twenty twenty-seven"]) {
-        for (const period of ["2027", "2027-01", "2027-12"]) expect(at(period, says(text), now), text).toBe(REPLY);
-      }
-      expect(at("2028", says("And in 2028?"), now)).toBe(laterYearReply(2028, 2026));
-      // Without a chat, the call's own year counts.
-      for (const period of ["2027", "2027-03"]) expect(at(period, undefined, now)).toBe(REPLY);
+  it("is in the last year for every later one, and says so from January 1 on", () => {
+    for (const [period, last] of [["2027", "2026"], ["2027-01", "2026-12"], ["2027-06", "2026-12"], ["2029", "2026"]]) {
+      for (const now of [BEFORE, AFTER]) expect(at(period, now), period).toEqual({ period: last, year: YEAR });
     }
-    // The call left out the year that the visitor named: the last one, and the app says so.
-    for (const now of [LAST, FIRST]) expect(at(undefined, says("What will I owe for 2027?"), now)).toEqual({ period: undefined, year_note: NOTE });
+    for (const period of ["2026", "2026-03", "2026-12"]) {
+      expect(at(period, BEFORE)).toEqual({ period });
+      expect(at(period, AFTER)).toEqual({ period, year: YEAR });
+    }
+    // An earlier year stays what it was.
+    for (const period of ["2025", "2025-12"]) for (const now of [BEFORE, AFTER]) expect(at(period, now)).toEqual({ period });
   });
 
-  it("stays as it is for a year that is named and covered", () => {
-    for (const now of [LAST, FIRST]) {
-      for (const period of ["2026", "2026-12", "2026-03"]) {
-        expect(at(period, says("How much do I owe for 2026?"), now)).toEqual({ period });
-        expect(at(period, undefined, now)).toEqual({ period });
-      }
-      expect(at("2025", says("How much did I owe for 2025?"), now)).toEqual({ period: "2025" });
-    }
-    // What the reply offers works, also if the call still has the later year.
-    for (const period of [undefined, "2026", "2027"]) {
-      expect(at(period, says("What will I owe for 2027?", "2026"), FIRST)).toEqual({ period: period === "2027" ? undefined : period });
-    }
-  });
-
-  it("stays as it is for every program whose rules go on", () => {
+  it("stays as it is for every other program", () => {
     for (const program of getCatalog().programs.filter((one) => !lastDay(one))) {
-      for (const period of [undefined, "2026-12", "2027", "2027-01"]) {
-        for (const chat of [undefined, NO_YEAR, says("And in 2027?")]) expect(periodFor(program, period, chat, FIRST), program.slug).toEqual({ period });
+      for (const period of [undefined, "2025", "2026-12", "2027", "2027-01"]) {
+        for (const output of [undefined, program.outputs[0]]) expect(periodFor(program, period, output, AFTER), program.slug).toEqual({ period });
       }
     }
   });
-});
 
-describe("the year that a visitor names", () => {
-  const year = (now: Date, ...texts: string[]) => yearNamed(says(...texts), 2026, now);
-  it.each<[string, number]>([
-    ["What will my tax be in 2027?", 2027], ["In 2026 I earned $40,000. And in 2027?", 2027], ["tax year 2028", 2028], ["from 01/2027 on", 2027], ["after 2026", 2027],
-    ["next year", 2027], ["the coming tax year", 2027], ["el año que viene", 2027], ["¿Y el próximo año?", 2027], ["después de 2026", 2027],
-    ["twenty twenty-seven", 2027], ["dos mil veintisiete", 2027], ["dos mil veintiséis", 2026], ["2026", 2026], ["for 2026, please", 2026], ["for 2025", 2025],
-  ])("is read in: %s", (text, expected) => {
-    expect(year(LAST, text)).toBe(expected);
-  });
-
-  it("isn't an amount, a year of birth or a longer number", () => {
-    for (const text of ["I have $2,027", "$2027 in wages", "2027 dollars", "My kids were born in 2018 and 2021", "zip 20271", "2027.50", "How much do I owe?"]) {
-      for (const now of [LAST, FIRST]) expect(year(now, text), text).toBeUndefined();
-    }
-  });
-
-  it("is the one of the last message that names any, and never the assistant's", () => {
-    expect(year(LAST, "And in 2027?", "I have two kids")).toBe(2027);
-    expect(year(LAST, "And in 2027?", "Then 2026")).toBe(2026);
-    expect(year(FIRST, "next year")).toBe(2028);
-    expect(yearNamed([{ role: "assistant", text: "In 2027 …" }], 2026, FIRST)).toBeUndefined();
+  it("is in the instruction and the program's description", () => {
+    vi.setSystemTime(AFTER);
+    expect(describeProgramPayload(fiit).default_period).toBe("2026-12");
+    const prompt = buildSystemPrompt();
+    for (const [slug] of TAXES) expect(prompt).toMatch(new RegExp(`- ${slug} — .*defaults to 2026-12; its rules end on 2026-12-31`));
+    expect(prompt).toContain("Leave `period` out unless the user named a year or month");
+    expect(prompt).toContain("When a result has a `calculated_year`, do what its `year_hint` says");
   });
 });
 
-describe.each(TAXES)("the tools: %s", (...tax) => {
-  const [slug, headline] = tax;
+const MESSAGES: Array<[string, ChatTurn[]]> = [
+  "I'm single and earned $60,000. What's my federal income tax?",
+  "I'm filing in April 2027. I earned $60,000 in 2026.",
+  "What will I owe for 2027 if I earn $60,000?",
+  "My baby was born on January 1, 2027. I earned $40,000 last year.",
+  "We make $2,027 a month. What's our income tax?",
+  "My rent is 2026 dollars and I earn 48,000 a year in New York.",
+  "¿Cuánto pagaré de impuestos el próximo año si gano $50,000?",
+].map((text): [string, ChatTurn[]] => [text, says(text)]);
+MESSAGES.push(
+  ["And for next year?", [...says("What's my tax for 2026?"), { role: "assistant", text: `${SENTENCE}\n\nYou owe $7,912.` }, ...says("And for next year?")]],
+  ["2026", [...says("What will I owe for 2027?"), { role: "assistant", text: SENTENCE }, ...says("2026")]],
+);
 
-  it("give nothing for a later year, in words that anybody understands", async () => {
-    for (const now of [LAST, FIRST]) {
-      vi.setSystemTime(now);
-      for (const period of ["2027", "2027-01", "2027-06"]) {
-        for (const chat of [undefined, says("How much will I owe for 2027?")]) {
-          for (const result of await results(tax, period, chat)) {
-            expect(result).toMatchObject({ kind: LATER_YEAR, program: slug, error: REPLY });
-            for (const key of ["outputs", "value", "year_note"]) expect(result).not.toHaveProperty(key);
-            expect(result.error).not.toMatch(/rule|formula|version|_/);
-          }
+describe.skipIf(!hasEngine)("the tools, on the engine", () => {
+  const amounts = new Map<string, unknown[]>();
+  beforeEach(async () => {
+    vi.setSystemTime(BEFORE);
+    for (const tax of TAXES) if (!amounts.has(tax[0])) amounts.set(tax[0], (await both(tax)).amounts);
+    vi.setSystemTime(AFTER);
+  });
+
+  it("give the amount of 2026, by law", () => {
+    // 26 USC 1(j)(2)(C) with Rev. Proc. 2025-32, section 4.01: 10% of 12,400 + 12% of 38,000 + 22% of 9,600.
+    expect(amounts.get("us-fiit")!.map((value) => Math.round(Number(value)))).toEqual([7912, 7912]);
+    const [computed, looked] = amounts.get("us-ny-income-tax")!;
+    expect(computed).toBe(looked);
+    expect(Number(computed)).toBeGreaterThan(0);
+  });
+
+  it.each(MESSAGES)("calculate 2026 and say so, whatever the year in the call: %s", async (_, chat) => {
+    for (const tax of TAXES) {
+      for (const period of [undefined, "2026", "2027", "2027-01"]) {
+        const { computed, looked, amounts: got } = await both(tax, period, chat);
+        expect(got, period).toEqual(amounts.get(tax[0]));
+        for (const result of [computed, looked]) {
+          expect(result).toMatchObject(YEAR);
+          expect(result.error).toBeUndefined();
+          expect(result.applied!.period).toMatch(/^2026/);
         }
       }
     }
   });
 
-  it.skipIf(!hasEngine)("calculate the last year where nobody named one, and say so", async () => {
-    vi.setSystemTime(LAST);
-    const [before, looked] = await results(tax, undefined, NO_YEAR);
-    for (const result of [before, looked]) expect(result).not.toHaveProperty("year_note");
-    const amount = before.outputs!.find(({ name }) => name === headline)!.value;
-    // By hand for the federal one, 26 USC 1(j)(2)(C) with Rev. Proc. 2025-32, section 4.01: 10% of 12,400 + 12% of 38,000 + 22% of 9,600.
-    if (slug === "us-fiit") expect(Math.round(Number(amount))).toBe(7912);
-    expect(Number(amount)).toBeGreaterThan(0);
-    expect(looked.value).toBe(amount);
-    expect(before.period).toBe("2026-12");
-
-    vi.setSystemTime(FIRST);
-    for (const period of [undefined, "2027", "2027-01"]) {
-      const [after, lookedAfter] = await results(tax, period, NO_YEAR);
-      expect(after, period).toEqual({ ...before, year_note: NOTE });
-      expect(lookedAfter, period).toEqual({ ...looked, year_note: NOTE });
+  it("leave everything as it was in December but for the year's two fields", async () => {
+    for (const tax of TAXES) {
+      const january = await both(tax);
+      vi.setSystemTime(BEFORE);
+      const december = await both(tax);
+      vi.setSystemTime(AFTER);
+      expect(january.computed).toEqual({ ...december.computed, ...YEAR });
+      expect(january.looked).toEqual({ ...december.looked, ...YEAR });
+      for (const result of [december.computed, december.looked]) expect(result).not.toHaveProperty("calculated_year");
     }
-    // A named year that the rules have: the same as before, and nothing beside it.
-    const named = says("I'm single with $60,000 of taxable income. How much income tax do I owe for 2026?");
-    const january = await results(tax, "2026", named);
-    vi.setSystemTime(LAST);
-    expect(january).toEqual(await results(tax, "2026", named));
-    for (const result of january) expect(result).not.toHaveProperty("year_note");
   });
-});
 
-it("keeps the reply on a credit, for which another year wouldn't help", async () => {
-  vi.setSystemTime(FIRST);
-  const chat = says("How much is my EITC for 2027?");
-  const [computed, looked] = await results(["us-fiit", "eitc", {}], "2027", chat, ["eitc"]);
-  expect(looked).toMatchObject({ kind: "result_withheld", error: CREDITS_REPLY });
-  expect(computed).toMatchObject({ kind: LATER_YEAR, error: REPLY, extra_outputs_errors: [{ name: "eitc", kind: "result_withheld" }] });
-});
+  it("look up a single result for a later period only where it holds then", async () => {
+    const senior = { adjusted_gross_income: 100000, filing_status: 0, taxpayer_is_individual: true, is_taxpayer: true, age: 70, qualified_individual_social_security_number_included_on_return: true };
+    const look = (output: string, period?: string, facts: Facts = { filing_status: 0 }) => run("lookup_value", { program: "us-fiit", output, period, facts });
+    // 26 USC 151(d)(5)(C): $6,000 less 6% of the income above $75,000, for the years before 2029.
+    for (const [period, value] of [["2027", 4500], ["2028", 4500], ["2029", 0]] as const) {
+      const result = await look("senior_deduction", period, senior);
+      expect(result.value, period).toBe(value);
+      expect(result).not.toHaveProperty("calculated_year");
+    }
+    // The brackets change every year: the one of 2026, and it says so.
+    const threshold = await look("income_tax_bracket_1_threshold", "2026");
+    expect(threshold).toMatchObject({ ...YEAR, value: 12400 });
+    for (const period of [undefined, "2027", "2029"]) expect(await look("income_tax_bracket_1_threshold", period), period).toMatchObject({ ...YEAR, value: 12400 });
+  });
 
-it.skipIf(!hasEngine)("asks for the taxable income of the last year", async () => {
-  vi.setSystemTime(FIRST);
-  for (const result of await results(["us-fiit", "regular_tax_before_credits", { filing_status: 0 }], undefined, NO_YEAR)) {
-    expect(result).toMatchObject({ kind: "taxable_income_missing", error: "What's your taxable income for 2026? That's your income after deductions." });
-  }
+  it("keep an earlier year, the credits' reply and the question on the taxable income", async () => {
+    expect((await both(TAXES[0], "2025")).computed.error).toMatch(/no (rule|value) in force for 2025/);
+    expect(await run("lookup_value", { program: "us-fiit", output: "eitc", period: "2027" })).toMatchObject({ kind: "result_withheld", error: CREDITS_REPLY });
+    for (const period of [undefined, "2027"]) {
+      const open = await run("compute", { program: "us-fiit", period, facts: { filing_status: 0 } });
+      expect(open).toMatchObject({ kind: "taxable_income_missing", error: "What's your taxable income for 2026? That's your income after deductions." });
+      expect(open).not.toHaveProperty("calculated_year");
+    }
+  });
+
+  it("give SNAP in January as without a tax beside it", async () => {
+    const snap = { program: "us-co-snap", ...answers("us-co-snap") };
+    for (const period of [undefined, "2027-01"]) {
+      const alone = await run("compute", { ...snap, period });
+      expect(alone.period).toBe("2027-01");
+      expect(typeof alone.outputs!.find(({ name }) => name === "snap_benefit")!.value).toBe("number");
+      for (const [message] of MESSAGES) {
+        const chat = says(`${message} And how much SNAP? No savings, nobody is 60 or disabled.`);
+        const expected = await run("compute", { ...snap, period }, chat);
+        const tools = createTools(undefined, chat);
+        await run("compute", { program: "us-fiit", period, facts: TAXES[0][2] }, chat, tools);
+        const beside = await run("compute", { ...snap, period }, chat, tools);
+        expect(beside, message).toEqual(expected);
+        expect(beside).not.toHaveProperty("calculated_year");
+      }
+    }
+  }, 60_000);
 });
 
 describe("the answer", () => {
-  async function shown(outcomes: ToolOutcome[], say: string[], chat = NO_YEAR, before = ""): Promise<string> {
-    const parts = [
-      ...(before ? [{ type: "text-delta", textDelta: before }] : []),
-      ...outcomes.map((outcome) => ({ type: "tool-result", ...outcome })), { type: "step-finish", finishReason: "tool-calls" },
-      ...say.map((textDelta) => ({ type: "text-delta", textDelta })), { type: "step-finish", finishReason: "stop" }, { type: "finish" },
-    ];
+  const text = (textDelta: string) => ({ type: "text-delta", textDelta });
+  const call = (program: string, result: object, toolName = "compute") => ({ type: "tool-result", toolName, args: { program }, result } satisfies ToolOutcome & { type: string });
+  const [NEXT, LAST] = [{ type: "step-finish", finishReason: "tool-calls" }, [{ type: "step-finish", finishReason: "stop" }, { type: "finish" }]];
+  const NY = { outputs: [{ name: TAXES[1][1], value: 3104 }], applied: { notes: [], facts_applied: {} } };
+  const tax = call("us-ny-income-tax", { ...YEAR, ...NY });
+  const failed = call("us-ny-income-tax", { error: 'unknown input "wages"', suggestions: [] });
+  const WORDS = "You owe **$3,104** to New York.";
+
+  async function pieces(parts: object[], chat = says("What's my income tax?")): Promise<string[]> {
     const stream = answerStream(chat)({ tools: {}, stopStream() {} } as never) as unknown as TransformStream<object, { type: string; textDelta?: string }>;
     const reader = convertArrayToReadableStream<object>(parts).pipeThrough(stream).getReader();
-    let text = "";
+    const texts: string[] = [];
     for (;;) {
       const { done, value } = await reader.read();
-      if (done) return text;
-      if (value.type === "text-delta") text += value.textDelta;
+      if (done) return texts;
+      if (value.type === "text-delta") texts.push(value.textDelta!);
     }
   }
-  const [slug, headline] = TAXES[1];
-  const outcome = (result: object, program = slug, toolName = "compute"): ToolOutcome => ({ toolName, args: { program }, result });
-  const amount = { outputs: [{ name: headline, value: 3104 }], applied: { notes: [], facts_applied: {} } };
-  const noted = { year_note: yearNote(2026, 2027), ...amount };
-  const refused = { error: REPLY, kind: LATER_YEAR, program: slug };
+  const shown = async (...args: Parameters<typeof pieces>) => (await pieces(...args)).join("");
 
-  it("says first which year an amount is for, once", async () => {
-    const words = "You owe **$3,104** to New York.";
-    expect(await shown([outcome(noted)], ["You owe **$3,1", "04** to New York."])).toBe(`${NOTE}\n\n${words}`);
-    // Two taxes of the same year, and an assistant that writes the sentence too.
-    expect(await shown([outcome(noted), outcome(noted, "us-nh-income-tax")], [words])).toBe(`${NOTE}\n\n${words}`);
-    for (const own of [NOTE, NOTE.replace("'", "\u2019")]) expect(await shown([outcome(noted)], [`${own}\n\n${words}`])).toBe(`${NOTE}\n\n${words}`);
-    // What the assistant wrote before its call is out already; the sentence still comes before the amount.
-    expect(await shown([outcome(noted)], [words], NO_YEAR, "I'll calculate that.")).toBe(`I'll calculate that.\n\n${NOTE}\n\n${words}`);
-    // A year that was named: the text goes out as it is.
-    expect(await shown([outcome(amount)], [words])).toBe(words);
+  it("has the sentence on top, and streams on as before", async () => {
+    expect(yearSentence(2026)).toBe(SENTENCE);
+    expect(await pieces([tax, NEXT, text("You owe "), text("**$3,104** "), text("to New York."), ...LAST])).toEqual([`${SENTENCE}\n\nYou owe `, "**$3,104** ", "to New York."]);
+    // Without such a result nothing is added.
+    expect(await pieces([call("us-ny-income-tax", NY), NEXT, text("You owe "), text("**$3,104**."), ...LAST])).toEqual(["You owe ", "**$3,104**."]);
   });
 
-  it("is the reply alone for a later year, whatever the assistant knows", async () => {
-    const chat = says("How much will I owe for 2027?");
-    for (const say of ["About $3,200.", "It stays $3,104 in 2027.", REPLY, ""]) expect(await shown([outcome(refused)], [say], chat), say).toBe(REPLY);
-    // With a credit asked for too, both replies stand.
-    const credit = { name: "eitc", kind: "result_withheld", reason: "credits", error: CREDITS_REPLY };
-    expect(await shown([outcome({ ...refused, program: "us-fiit", extra_outputs_errors: [credit] }, "us-fiit")], ["$4,000"], chat)).toBe(`${REPLY}\n\n${CREDITS_ANSWER}`);
-  });
-
-  it("names the missing year once where both were asked for", async () => {
-    const words = "For 2026 it's **$3,104**.";
-    for (const outcomes of [[outcome(noted), outcome(refused)], [outcome(refused), outcome(noted)]]) {
-      expect(await shown(outcomes, [words], says("How much for 2026 and 2027?"))).toBe(`${NOTE}\n\n${words}`);
+  it("has it once: with two taxes, over several steps, and where the assistant writes it too", async () => {
+    const federal = call("us-nh-income-tax", { ...YEAR, outputs: [] });
+    expect(await shown([tax, federal, NEXT, text(WORDS), ...LAST])).toBe(`${SENTENCE}\n\n${WORDS}`);
+    expect(await shown([tax, NEXT, text("New York first."), federal, NEXT, text(WORDS), ...LAST])).toBe(`${SENTENCE}\n\nNew York first.${WORDS}`);
+    for (const own of [SENTENCE, SENTENCE.replace("'", "\u2019")]) {
+      const split = [own.slice(0, 7), own.slice(7, 60), own.slice(60)].map(text);
+      expect(await shown([tax, NEXT, text(own), text(`\n\n${WORDS}`), ...LAST])).toBe(`${SENTENCE}\n\n${WORDS}`);
+      expect(await shown([tax, NEXT, ...split, text("\n\n"), text(WORDS), ...LAST])).toBe(`${SENTENCE}\n\n${WORDS}`);
+      expect(await shown([tax, NEXT, text(`${WORDS}\n\n${own}`), ...LAST])).toBe(`${SENTENCE}\n\n${WORDS}\n\n`);
+      expect(await shown([tax, NEXT, text("New York first.\n\n"), federal, NEXT, ...split, text(` ${WORDS}`), ...LAST])).toBe(`${SENTENCE}\n\nNew York first.\n\n${WORDS}`);
+      expect(await shown([tax, NEXT, ...split, ...LAST])).toBe(SENTENCE);
+    }
+    // Words that only begin like it stay.
+    for (const words of ["The income tax amounts here are for two people.", "The", "The income tax amounts here are for 2026. Axiom"]) {
+      expect(await shown([tax, NEXT, ...[...words].map(text), ...LAST])).toBe(`${SENTENCE}\n\n${words}`);
     }
   });
+
+  it("has it after what was written before the first result, and after a call that failed", async () => {
+    expect(await shown([text("I'll calculate that."), tax, NEXT, text(WORDS), ...LAST])).toBe(`I'll calculate that.\n\n${SENTENCE}\n\n${WORDS}`);
+    expect(await shown([failed, NEXT, text("Once more.\n"), tax, NEXT, text(`\n\n${WORDS}`), ...LAST])).toBe(`Once more.\n\n${SENTENCE}\n\n${WORDS}`);
+    expect(await shown([failed, NEXT, tax, NEXT, text(WORDS), ...LAST])).toBe(`${SENTENCE}\n\n${WORDS}`);
+    expect(await shown([tax, NEXT, text("You owe "), { type: "error", error: new Error("cut off") }])).toBe(`${SENTENCE}\n\nYou owe `);
+    // No word after the result.
+    expect(await shown([tax, NEXT, ...LAST])).toBe(SENTENCE);
+    expect(await shown([text("I'll calculate that."), tax, NEXT, text("\n"), ...LAST])).toBe(`I'll calculate that.\n\n${SENTENCE}`);
+  });
+
+  it("has it above the credits' reply, and above a tax beside SNAP", async () => {
+    const credits = { name: "eitc", kind: "result_withheld", reason: "credits", error: CREDITS_REPLY };
+    expect(await shown([call("us-ny-income-tax", { ...YEAR, ...NY, extra_outputs_errors: [credits] }), NEXT, text("You owe "), text("**$3,104**."), ...LAST])).toBe(`${SENTENCE}\n\nYou owe **$3,104**.\n\n${CREDITS_ANSWER}`);
+    const snap = call("us-co-snap", { outputs: [{ name: "snap_benefit", value: 298 }], taken_as_given: { result: "$298", facts: "1 person" } });
+    const answer = [text("**SNAP: $298.**"), text(`\n\n${WORDS}`), ...LAST];
+    const chat = says("SNAP in Colorado, and my tax in New York?");
+    const without = await shown([snap, call("us-ny-income-tax", NY), NEXT, ...answer], chat);
+    expect(without).toContain("SNAP: $298");
+    expect(await shown([snap, tax, NEXT, ...answer], chat)).toBe(`${SENTENCE}\n\n${without}`);
+  });
+
+  it("is otherwise word for word the answer without it, in any order of steps", async () => {
+    const words = fc.constantFrom("You owe $3,104.", "The", " income tax amounts here", "The income tax amounts here are for 2026.", "\n\n", " ", "SNAP: $298.", "Axiom", "- a line\n", "T", "");
+    const fails = fc.constant(failed), works = fc.constant(tax);
+    const snap = fc.constant(call("us-co-snap", { outputs: [{ name: "snap_benefit", value: 298 }], taken_as_given: { result: "$298", facts: "1 person" } }));
+    const refused = fc.constant(call("us-fiit", { kind: "result_withheld", reason: "credits", program: "us-fiit", error: CREDITS_REPLY }, "lookup_value"));
+    const step = fc.record({ before: fc.array(words, { maxLength: 4 }), calls: fc.array(fc.oneof(fails, works, snap, refused), { minLength: 1, maxLength: 3 }), after: fc.array(words, { maxLength: 2 }) });
+    const same = (value: string) => value.replace(/\s+/g, "");
+    await fc.assert(fc.asyncProperty(fc.array(step, { minLength: 1, maxLength: 4 }), fc.array(words, { maxLength: 6 }), fc.boolean(), async (steps, last, aboutSnap) => {
+      const parts = (year: object) => [
+        ...steps.flatMap(({ before, calls, after }) => [
+          ...before.map(text), ...calls.map((one) => (one === tax ? call("us-ny-income-tax", { ...year, ...NY }) : one)), ...after.map(text), NEXT,
+        ]),
+        ...last.map(text), ...LAST,
+      ];
+      const chat = says(aboutSnap ? "How much SNAP in Colorado, and my tax?" : "What's my tax?");
+      const [without, withIt] = [await shown(parts({}), chat), await shown(parts(YEAR), chat)];
+      const found = withIt.split(SENTENCE);
+      expect(found.length - 1).toBe(steps.some(({ calls }) => calls.includes(tax)) ? 1 : 0);
+      expect(same(found.join(""))).toBe(same(without));
+    }), { numRuns: 300, seed: 2027 });
+  }, 30_000);
 });

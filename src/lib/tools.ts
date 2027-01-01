@@ -77,7 +77,7 @@ const PeriodSchema = z
   .regex(/^\d{4}(-\d{2})?$/)
   .optional()
   .describe(
-    "Evaluation period, YYYY-MM or YYYY, subject to encoded formula and parameter coverage. Leave it out unless the user named a year or month: it defaults to the current month (current year for annual programs), or to the last one that the program's rules have. A missing formula version or parameter value returns a coverage limitation instead of an amount or eligibility verdict."
+    "Evaluation period, YYYY-MM or YYYY, subject to encoded formula and parameter coverage. Leave it out unless the user named a year or month: it defaults to the current month (current year for annual programs). Where a program's rules have ended, the last year that they have is calculated, and the result has it as calculated_year. A missing formula version or parameter value returns a coverage limitation instead of an amount or eligibility verdict."
   );
 
 type PausedProgram = { error: string; kind: "program_paused"; program: string; hint: string };
@@ -576,9 +576,8 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
               throw err;
             }
           });
-          const { refused, year_note, ...at } = periodFor(program, period, chat);
-          if (refused) return { ...refused, ...(extraErrors.length > 0 && { extra_outputs_errors: extraErrors }) };
-          period = at.period;
+          const { period: at, year } = periodFor(program, period);
+          period = at;
           const sent = { program, period, facts, members };
           const options = withSettledFacts({ ...sent, extraOutputs: validExtras });
           // What was asked besides on how the office handles a case stands beside
@@ -612,7 +611,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           const income = questionInstead(program.slug, rest);
           if (income) return extraErrors.length === 0 ? income : { ...income, extra_outputs_errors: extraErrors };
           const headline = rest.outputs.find((o) => o.name === program.primary_output);
-          const result = { ...(year_note && { year_note }), ...rest, ...given(options, program.primary_output, headline?.value, rest.not_calculated?.outputs.includes(program.primary_output), lines) };
+          const result = { ...year, ...rest, ...given(options, program.primary_output, headline?.value, rest.not_calculated?.outputs.includes(program.primary_output), lines) };
           onProvenance?.({ type: "provenance", tool: "compute", program: program.slug, stamps, provenance });
           return extraErrors.length === 0
             ? result
@@ -651,9 +650,8 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           if (paused) return pausedProgram(paused);
           const reason = withheldFor(program.slug, meta.name);
           if (reason) return withheldReply(program.slug, reason);
-          const { refused, year_note, ...at } = periodFor(program, period, chat);
-          if (refused) return refused;
-          period = at.period;
+          const { period: at, year } = periodFor(program, period, meta);
+          period = at;
           const sent = { program, period, facts, members };
           const options = withSettledFacts({ ...sent, outputsOverride: [meta.name] });
           const tableValue = SNAP_TABLE_VALUES.has(meta.name);
@@ -691,7 +689,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           const amended = value?.value != null ? lookupAmendment(program, meta, shaped.period) : undefined;
           return {
             program: program.slug,
-            ...(year_note && { year_note }),
+            ...year,
             name: meta.name,
             label: labelFor(meta.name),
             legal_id: meta.id,

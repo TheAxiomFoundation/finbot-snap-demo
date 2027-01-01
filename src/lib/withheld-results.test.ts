@@ -185,13 +185,14 @@ describe.skipIf(!hasEngine)("a federal tax, on the compiled rules", () => {
     for (const name of ["employee_compensation_includible_in_gross_income", "net_earnings_from_self_employment_after_self_employment_tax_deduction", "adjusted_gross_income", "pension_or_annuity_amount"]) await asksFor({ filing_status: 0, [name]: 60000 });
     for (const name of ["qualified_dividend_income", "long_term_capital_gains", "short_term_capital_gains"]) await asksFor({ filing_status: 0, [name]: 100000 });
     for (const facts of [{}, { filing_status: 1 }, { taxable_income: "" }, { taxable_income: true }] as Facts[]) await asksFor(facts);
-    // A name that it doesn't have is refused as before, with the closest ones.
+    // A name that it doesn't have is refused as before, with the closest ones, and so is a year without rules.
     for (const name of ["pension_income", "wages", "taxable_incomes"]) {
       const result = await compute({ filing_status: 0, [name]: 60000 });
       expect(result.error, name).toContain(`unknown input "${name}"`);
       expect(result.kind).toBeUndefined();
     }
     expect(((await compute({ filing_status: 0, taxable_incomes: 60000 })) as { suggestions?: string[] }).suggestions).toContain("taxable_income");
+    expect((await call(tools.compute, { program: slug, period: "2025", facts: {} })).error).toMatch(/no (rule|value) in force for 2025/);
   });
 
   it("takes a stated $0 as one", async () => {

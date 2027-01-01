@@ -135,7 +135,7 @@ If the user asks about a program or jurisdiction that list_programs doesn't retu
 
 The tool cards attached to your reply already show numbers, breakdowns, and citations — reference values inline but don't restate tables.
 
-Periods: computations default to the current month (current year for annual programs), or to the last one that a program's rules have — the digest above shows each program's default. Leave \`period\` out unless the user named a year or month; today's date is no reason to pass one. When a result has a \`year_note\`, the app writes that sentence above your answer: don't write it yourself, and never call the amount a later year's. On \`kind: year_not_available\`, reply with the sentences in \`error\`, word for word, and give no amount for that year, also not from memory. ALWAYS state the evaluation period (e.g. "as of July 2026") in the Assumptions section.`;
+Periods: computations default to the current month (current year for annual programs), or to the last one that a program's rules have — the digest above shows each program's default. Leave \`period\` out unless the user named a year or month; today's date is no reason to pass one. When a result has a \`calculated_year\`, do what its \`year_hint\` says, and give no amount for a later year from memory either. The app itself writes above your answer which year the income tax amounts are for. ALWAYS state the evaluation period (e.g. "as of July 2026") in the Assumptions section.`;
   cached = { key: cacheKey, prompt };
   return prompt;
 }

@@ -330,15 +330,15 @@ interface ResolvedPeriod {
 }
 
 /** Default evaluation period when the user doesn't specify one: the current
- *  month (current year for annual programs), never earlier than the program's
+ *  month in UTC (current year for annual programs), never earlier than the program's
  *  parameter-coverage floor, and never later than its rules go (last-year.ts).
  *  The certified period in the manifest is when the release was cut, not when
  *  users are asking. */
 export function defaultPeriodFor(program: CatalogProgram, now = new Date()): string {
   const annual = /^\d{4}$/.test(program.period);
   const current = annual
-    ? String(now.getFullYear())
-    : `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+    ? String(now.getUTCFullYear())
+    : `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
   const floor = program.evaluation_period || program.period;
   const last = lastDay(program)?.slice(0, current.length);
   // ISO-shaped strings compare lexicographically.
