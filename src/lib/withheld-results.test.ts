@@ -3,7 +3,7 @@
  *  app writes itself. */
 import type { CoreMessage } from "ai";
 import { convertArrayToReadableStream } from "ai/test";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { compiledRules, hostedOnly } from "../../scripts/missing-numbers";
 import { engineAvailable } from "../../scripts/snap-scenarios";
@@ -451,10 +451,6 @@ describe.skipIf(!hasEngine)("a federal tax, on the compiled rules", () => {
 });
 
 describe("the answer", () => {
-  afterEach(() => {
-    vi.setSystemTime(new Date("2026-12-26T12:00:00Z"));
-  });
-
   const END = [{ type: "step-finish", finishReason: "stop" }, { type: "finish", finishReason: "stop" }];
   const text = (textDelta: string) => ({ type: "text-delta", textDelta });
   const result = (program: string, value: object, toolName = "compute") => [{ type: "tool-result", toolCallId: "x", toolName, args: { program }, result: value }, { type: "step-finish", finishReason: "tool-calls" }];
@@ -700,33 +696,7 @@ describe("the answer", () => {
     expect(await shown([...asked, ...withhold("senior"), text("Your federal tax is $0."), ...END], "My federal tax and my senior deduction?")).toBe(`${QUESTION}\n\n${SENIOR}`);
   });
 
-  /** The same, one part after the other: the text, its pieces and all other parts, each with the
-   *  place of the part after which it came. */
-  async function played(parts: object[], ...texts: string[]) {
-    const stream = answerStream(chat(...texts))({ tools: {}, stopStream() {} } as never) as unknown as TransformStream<object, { type: string; textDelta?: string }>;
-    const [writer, reader] = [stream.writable.getWriter(), stream.readable.getReader()];
-    const pieces: Array<[at: number, words: string]> = [];
-    const others: Array<[at: number, part: object]> = [];
-    let at = -1;
-    const reading = (async () => {
-      for (let next = await reader.read(); !next.done; next = await reader.read()) {
-        if (next.value.type === "text-delta") pieces.push([at, next.value.textDelta!]);
-        else others.push([next.value.type === "finish" ? parts.length - 1 : at, next.value]);
-      }
-    })();
-    for (const part of parts) {
-      at++;
-      await writer.write(part);
-      await new Promise((done) => setImmediate(done));
-    }
-    at++;
-    await writer.close();
-    await reading;
-    return { text: pieces.map(([, words]) => words).join(""), texts: pieces, others };
-  }
-
-  it("is today's answer with the reply at its end, character by character, in random answers with text before, between and after the calls", async () => {
-    vi.setSystemTime(new Date("2027-01-01T12:00:00Z"));
+  it("is today's answer with the reply at its end, character by character, in random answers", async () => {
     // Mulberry32, so that a failure comes again.
     let state = 20270101;
     const random = () => {
@@ -736,6 +706,7 @@ describe("the answer", () => {
       return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
     };
     const pick = <T,>(items: readonly T[]): T => items[Math.floor(random() * items.length)]!;
+    const some = <T,>(items: readonly T[], most: number): T[] => Array.from({ length: Math.floor(random() * (most + 1)) }, () => pick(items));
     const YEAR = "The income tax amounts here are for 2026. Axiom doesn't have the amounts for later years yet.";
     const WATER = "If you pay for any of these, ask your county CalFresh office whether it changes your result.";
     const applied = { notes: [], facts_applied: {} };
@@ -745,11 +716,6 @@ describe("the answer", () => {
       return result(slug, { ...(toolName === "compute" ? { outputs: all } : all[0]), applied: { notes: [], facts_applied }, calculated_year: 2026 }, toolName);
     };
     const gains = { long_term_capital_gains: 45450 };
-    type Parts = object[];
-    /** A call: its result now, as the tools gave it until now, that one without its year, and
-     *  the call without its refused result. */
-    interface Call { now: Parts; given: Parts; noYear: Parts; without: Parts; reason?: string; calculated: boolean; taxed: boolean }
-    const plainCall = (parts: Parts, calculated: boolean, taxed = false): Call => ({ now: parts.slice(0, 1), given: parts.slice(0, 1), noYear: parts.slice(0, 1), without: parts.slice(0, 1), calculated, taxed });
     const TAXES = {
       one: federal([[headline, 5020]], { taxable_income: 43900 }),
       "looked up": federal([[headline, 5020]], { taxable_income: 43900 }, "lookup_value"),
@@ -762,156 +728,71 @@ describe("the answer", () => {
     const OTHERS = {
       snap, payroll,
       utilities: result("us-ca-snap", { name: "snap_net_income", value: 500, taken_as_given: { result: "$500", facts: "B" }, applied }, "lookup_value"),
-      // A member is asked about, and another result of the same call stands.
-      "one that stands": result("us-ny-snap", { error: "Is that person ...?", kind: "member_cannot_get_snap", program: "us-ny-snap", other_results_stand: true, other_results: [{ name: "x", value: true }] }),
       "first month": result("us-ca-snap", { outputs: [{ name: "snap_benefit", value: null }], not_calculated: { outputs: ["snap_benefit"] }, taken_as_given: { result: "The first month", facts: "C" } }),
     };
     /** Calls that gave no result. */
     const NONE = [
-      refused, minimum, asked, [{ type: "tool-result", toolCallId: "x", toolName: "describe_program", args: { program: slug }, result: { inputs: [] } }],
+      refused, minimum, asked,
       result("us-ny-snap", { error: "How much money ...?", kind: "household_facts_missing", program: "us-ny-snap" }),
       result("us-ga-snap", { error: pausedReply("us-ga-snap"), kind: "program_paused", program: "us-ga-snap" }),
     ];
+    /** A call for one of these results: as the tools answered it until now, and as they do. */
     const WITHHELD: Array<[reason: string, name: string, value: number | string]> = [
       ["senior", "senior_deduction", 4500], ["senior", "senior_deduction_eligible", "holds"], ["minimum_tax_parts", "section_59_h_limitation_coordination_adjustment", 300],
       ["abroad", "section_911_amount_excluded_from_gross_income", 100000], ["military", "amount_excluded_from_gross_income_by_reason_of_section_112", 900], ["property_tax_deferral", DEFERRAL, 4000],
     ];
-    /** A call for one of these results, alone, beside the tax or beside the question for the taxable income. */
-    const withheldCall = (): Call => {
-      const [reason, name, value] = pick(WITHHELD);
+    const call = ([reason, name, value]: (typeof WITHHELD)[number]) => {
       const program = reason === "property_tax_deferral" ? illinois.slug : slug;
       const error = { error: SHORT_REPLIES[reason], kind: "result_withheld", reason, program };
       const year = program === slug ? { calculated_year: 2026 } : {};
-      const one = (value: object, toolName?: string) => result(program, value, toolName).slice(0, 1);
-      const extra_outputs_errors = [{ name, ...error }];
-      const kind = program === slug ? random() : 1;
-      if (kind < 0.2) {
+      if (program === slug && random() < 0.3) {
+        // Asked for beside the tax, in one call.
         const both = { outputs: [{ name: headline, value: 5020 }], ...STATED, ...year };
-        const given = one({ ...both, outputs: [...both.outputs, { name, value }] });
-        return { now: one({ ...both, extra_outputs_errors }), given, noYear: given, without: given, reason, calculated: true, taxed: true };
+        return { reason, taxed: true, before: result(slug, { ...both, outputs: [...both.outputs, { name, value }] }), now: result(slug, { ...both, extra_outputs_errors: [{ name, ...error }] }) };
       }
-      if (kind < 0.35) {
-        const question = { error: QUESTION, kind: "taxable_income_missing", program };
-        const both = { outputs: [{ name, value }], not_calculated: { question: QUESTION }, applied };
-        return { now: one({ ...question, extra_outputs_errors }), given: one({ ...both, ...year }), noYear: one(both), without: one(question), reason, calculated: false, taxed: false };
-      }
-      const given = { name, value, applied };
-      return { now: one(error, "lookup_value"), given: one({ ...given, ...year }, "lookup_value"), noYear: one(given, "lookup_value"), without: [], reason, calculated: false, taxed: false };
+      return { reason, taxed: false, before: result(program, { name, value, applied, ...year }, "lookup_value"), now: result(program, error, "lookup_value") };
     };
-    const LINES = [
-      "At $2,000 a month, your wages are $24,000 a year.", "Your wages are $24,000 a year. The EITC is a separate credit.", "Your rent is $900.", "Your SNAP is $485.", "Your EITC is $3,923.", "You may get the EITC.",
-      "Your alternative minimum tax is $300.", "Your federal tax is $0.", "Your senior deduction is $4,500.", "You can defer $4,000.", "Bring your ID.", SHORT_REPLIES.senior, YEAR, "",
-    ];
-    /** What the assistant writes at one place, in pieces. */
-    const words = (chance: number): Parts => {
-      const all = random() < chance ? LINES.filter((line) => random() < (line === SHORT_REPLIES.senior ? 0.1 : 0.25)).join("\n") + pick(["", "\n\n"]) : "";
-      return (all.match(/[^]{1,40}/g) ?? []).map(text);
-    };
-    const STEP_END = { type: "step-finish", finishReason: "tool-calls" };
-    const count = { "no refusal": 0, "text before the refusal": 0, "text between the refusal and the last call": 0, "beside another result": 0, "without another income tax": 0, alone: 0, "the assistant's own reply": 0, "two refusals": 0, utilities: 0, "paragraphs around a refused call": 0 };
+    const LINES = ["Your rent is $900.", "Your SNAP is $485.", "Your EITC is $3,923.", "You may get the EITC.", "Your alternative minimum tax is $300.", "Your federal tax is $0.", "Your senior deduction is $4,500.", "You can defer $4,000.", "Bring your ID.", ""];
+    const count = { "beside an income tax result": 0, "beside another program's": 0, alone: 0, utilities: 0, equal: 0, unequal: 0, zero: 0, "no words": 0, question: 0, "line taken out": 0 };
     for (let n = 0; n < 6000; n++) {
-      const steps = Array.from({ length: pick([1, 2, 2, 3, 3, 4]) }, () => {
-        const calls: Call[] = [];
-        if (random() < 0.35) calls.push(withheldCall());
-        if (calls.length === 0 || random() < 0.25) {
-          const name = pick(Object.keys(TAXES) as Array<keyof typeof TAXES>);
-          const other = pick([() => plainCall(TAXES[name], true, true), () => plainCall(OTHERS[pick(Object.keys(OTHERS) as Array<keyof typeof OTHERS>)], true), () => plainCall(pick(NONE), false)])();
-          calls.splice(pick([0, 1]), 0, other);
-        }
-        return { before: words(0.45), calls: calls.map((one) => ({ one, after: words(0.1) })) };
-      });
-      const end = [...words(0.8), ...pick([END, END, END, [], [{ type: "error", error: "x" }]])];
+      const withheld = [call(pick(WITHHELD)), ...some(WITHHELD, 1).map(call)];
+      const taxes = some(Object.keys(TAXES) as Array<keyof typeof TAXES>, 1);
+      const others = some(Object.keys(OTHERS) as Array<keyof typeof OTHERS>, 1);
+      const calls = [...taxes.map((name) => TAXES[name]), ...others.map((name) => OTHERS[name]), ...some(NONE, 2)].map((parts) => ({ before: parts as object[], now: parts as object[], without: parts as object[] }));
+      // The withheld ones stand anywhere among the others.
+      for (const { before, now } of withheld) calls.splice(Math.floor(random() * (calls.length + 1)), 0, { before, now, without: [] });
+      const words = random() < 0.25 ? "" : LINES.filter(() => random() < 0.6).join("\n");
+      const end = [...(words.match(/[^]{1,40}/g) ?? []).map(text), ...(random() < 0.1 ? [] : END)];
       const ask = pick(["SNAP, my taxes and my credits?", "My taxes and my credits?"]);
-      const parts = (which: "now" | "given" | "noYear" | "without") => {
-        const all: Parts = [];
-        let [step, gap] = ["", false];
-        const write = (piece: object) => {
-          const { textDelta } = piece as { textDelta: string };
-          const apart = gap && /[.:]$/.test(step) && !/^\s/.test(textDelta);
-          if (apart && which === "without") count["paragraphs around a refused call"]++;
-          all.push(text(`${apart ? "\n\n" : ""}${textDelta}`));
-          [step, gap] = [step + textDelta, false];
-        };
-        for (const { before, calls } of steps) {
-          before.forEach(write);
-          for (const { one, after } of calls) {
-            all.push(...one[which]);
-            after.forEach(write);
-          }
-          // A step that had only refused calls isn't there without them. Two sentences around it are paragraphs.
-          if (which !== "without" || calls.some(({ one }) => one.without.length > 0)) {
-            all.push(STEP_END);
-            step = "";
-          } else gap = true;
-        }
-        end.forEach((part) => ((part as { type: string }).type === "text-delta" ? write(part) : all.push(part)));
-        return all;
-      };
-      const calls = steps.flatMap((step) => step.calls.map(({ one }) => one));
-      const reasons = new Set(calls.flatMap(({ reason }) => reason ?? []));
-      const input = parts("now");
-      const now = await played(input, ask);
-      const place = JSON.stringify([ask, input]);
-      // The calls and the ends of the steps come at once, in their order.
-      expect(now.others, place).toEqual(input.flatMap((part, at) => ((part as { type: string }).type === "text-delta" ? [] : [[at, part]])));
-      if (reasons.size === 0) {
-        count["no refusal"]++;
-        for (const reply of Object.values(SHORT_REPLIES)) if (reply !== SHORT_REPLIES.senior && reply !== MINIMUM_TAX_REPLY) expect(now.text, place).not.toContain(reply);
-        continue;
-      }
-      // From the first refusal on no text comes until the answer is complete.
-      const type = (part: object) => (part as { type: string; finishReason?: string }).type;
-      const first = input.findIndex((part) => calls.some((one) => one.reason && one.now[0] === part));
-      const last = input.findIndex((part) => type(part) === "error" || (type(part) === "step-finish" && part !== STEP_END));
-      expect(now.texts.filter(([at]) => at >= first && at < (last < 0 ? input.length : last)), place).toEqual([]);
-      const replies = Object.keys(SHORT_REPLIES).filter((reason) => reasons.has(reason)).map((reason) => SHORT_REPLIES[reason]);
+      const answer = (which: "before" | "now" | "without") => shown([...calls.flatMap((one) => one[which]), ...end], ask);
+      const replies = [...new Set(Object.keys(SHORT_REPLIES).filter((reason) => withheld.some((one) => one.reason === reason)).map((reason) => SHORT_REPLIES[reason]))];
       const withReplies = (today: string) => replies.filter((reply) => !today.includes(reply)).reduce((all, reply) => (all ? `${all}\n\n${reply}` : reply), today);
-      const [beside, taxed] = [calls.some((one) => one.calculated), calls.some((one) => one.taxed)];
-      // Beside another result: today's answer, in which the tools gave the value. The
-      // sentence on the year stands there only with another income tax result. If nothing
-      // else was calculated: today's answer without these calls.
-      const today = await shown(parts(beside ? (taxed ? "given" : "noYear") : "without"), ask);
-      expect(now.text, place).toBe(withReplies(today));
-      count[beside ? "beside another result" : "alone"]++;
-      if (beside && !taxed) count["without another income tax"]++;
-      if (input.slice(0, first).some((part) => type(part) === "text-delta")) count["text before the refusal"]++;
-      if (input.slice(first, input.findLastIndex((part) => type(part) === "tool-result")).some((part) => type(part) === "text-delta")) count["text between the refusal and the last call"]++;
-      if (replies.some((reply) => today.includes(reply))) count["the assistant's own reply"]++;
-      if (calls.filter((one) => one.reason).length > 1) count["two refusals"]++;
-      if (now.text.includes(`${WATER}\n\n${replies[0]}`)) count.utilities++;
+      const [now, given, without] = [await answer("now"), await answer("before"), await answer("without")];
+      const taxed = taxes.length > 0 || withheld.some((one) => one.taxed);
+      const place = JSON.stringify([words, calls.map((one) => one.now)]);
+      if (taxed || others.length > 0) {
+        // Beside another result: today's answer, in which the tools gave the value. The
+        // sentence on the year stands above an income tax result, and goes with the last one.
+        expect(now, place).toBe(withReplies(taxed ? given : given.replace(YEAR, "").trimStart()));
+        count[taxed ? "beside an income tax result" : "beside another program's"]++;
+      } else {
+        // Nothing else was calculated: today's answer without these calls.
+        expect(now, place).toBe(withReplies(without));
+        count.alone++;
+        const has = (all: string, line: string) => all.split("\n").includes(line);
+        if (has(given, "Bring your ID.") && !has(now, "Bring your ID.")) count.question++;
+        if (has(given, "Your EITC is $3,923.") && !has(now, "Your EITC is $3,923.") && has(now, "Bring your ID.")) {
+          count["line taken out"]++;
+          // None that only names a credit goes with it.
+          expect(has(now, "You may get the EITC."), place).toBe(has(given, "You may get the EITC."));
+        }
+      }
+      if (now.includes(`${WATER}\n\n${replies[0]}`)) count.utilities++;
+      for (const name of ["equal", "unequal", "zero"] as const) if (taxes.includes(name)) count[name]++;
+      if (!words) count["no words"]++;
     }
     for (const [kind, times] of Object.entries(count)) expect(times, kind).toBeGreaterThan(20);
   }, 120_000);
-
-  it("waits with its text from the first refusal of another result on, and decides once for the whole answer", async () => {
-    // The text that was held before the refusal isn't let go by it.
-    const senior = "I'm 70 and receive SNAP. How much are my senior deduction and earned income credit?";
-    expect(await shown([text("Your EITC is $3,923."), ...withhold("senior"), ...refused, ...END], senior)).toBe(`${CREDITS_ANSWER}\n\n${SHORT_REPLIES.senior}`);
-    // A result that comes after the refusal counts for the text before it.
-    const wages = "At $2,000 a month for 12 months, your wages are $24,000 before deductions.";
-    const threshold = result(slug, { name: THRESHOLD, value: 75000, applied: { notes: [], facts_applied: {} } }, "lookup_value");
-    const before = [asked[0], { type: "step-finish", finishReason: "tool-calls" }, text(wages)];
-    expect(await shown([...before, ...withhold("senior"), ...threshold, text("It gets smaller above $75,000."), ...END], "I'm 70. My wages in a year, my federal tax, and my senior deduction?"))
-      .toBe(`${wages}\n\n${QUESTION}\n\nIt gets smaller above $75,000.\n\n${SHORT_REPLIES.senior}`);
-    // The refusal of a credit in the same call keeps its reply, in both halves.
-    const both = [{ error: CREDITS_REPLY, name: "eitc", reason: "credits" }, { error: SHORT_REPLIES.senior, name: "senior_deduction", reason: "senior" }].map((one) => ({ ...one, kind: "result_withheld", program: slug }));
-    const questions = result(slug, { error: QUESTION, kind: "taxable_income_missing", program: slug, extra_outputs_errors: both });
-    for (const more of [[], threshold]) expect(await shown([...questions, ...more, ...END], "My federal tax, my earned income credit and my senior deduction?")).toBe(`${QUESTION}\n\n${CREDITS_ANSWER}\n\n${SHORT_REPLIES.senior}`);
-    // The end of a step is the end of the answer if nothing is called after it, also where the last step had a refused call.
-    for (const finishReason of ["stop", "length"]) {
-      const answer = await played([text("One moment."), withhold("senior")[0], { type: "step-finish", finishReason }, { type: "finish", finishReason }], "My senior deduction?");
-      expect([answer.text, answer.others.map(([, part]) => (part as { type: string }).type)]).toEqual([`One moment.\n\n${SHORT_REPLIES.senior}`, ["tool-result", "step-finish", "finish"]]);
-    }
-    expect(await shown([...withhold("senior"), text("Your rent"), { type: "step-finish", finishReason: "length" }, text(" is $900.")], "My senior deduction?")).toBe(`Your rent is $900.\n\n${SHORT_REPLIES.senior}`);
-    // An error ends it too: the text comes before it.
-    const broken = await played([...withhold("senior"), text("Your rent is $900."), { type: "error", error: "x" }], "My senior deduction?");
-    expect([broken.texts, broken.others.at(-1)]).toEqual([[[3, "Your rent is $900."], [4, `\n\n${SHORT_REPLIES.senior}`]], [3, { type: "error", error: "x" }]]);
-    // Without a refusal of one of them each piece goes out as it comes; with one, what was written before it.
-    const pieces = (...parts: object[]) => played(parts, "My taxes?").then(({ texts }) => texts.map(([at, words]) => `${at} ${words}`));
-    expect(await pieces(text("One "), text("moment."), ...payroll, text("**$3,"), text("720**"), ...END)).toEqual(["0 One ", "1 moment.", "4 **$3,", "5 720**"]);
-    expect((await pieces(...refused, ...tax, text("**$5,"), text("020**"), ...END)).slice(0, 2)).toEqual(["4 **$5,", "5 020**"]);
-    expect(await pieces(text("One "), text("moment."), ...withhold("senior"), text(" Your rent"), ...payroll, text(" is $900."), ...END)).toEqual(["0 One ", "1 moment.", "8  Your rent", "8  is $900.", `10 \n\n${SHORT_REPLIES.senior}`]);
-  });
 
   it("takes out the line with an amount for a refused credit, and keeps one that only names it", async () => {
     const ask = "My senior deduction, my earned income credit and my alternative minimum tax?";

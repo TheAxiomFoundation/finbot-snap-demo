@@ -210,7 +210,7 @@ const gave = ({ toolName, result }: Outcome) => ["compute", "lookup_value"].incl
 function federal(outcome: Outcome): { outputs: Array<{ name?: string; value?: unknown }>; stated: Record<string, unknown> } | null {
   const { program } = (outcome.args ?? {}) as { program?: string };
   const result = (outcome.result ?? {}) as Partial<ShapedResult> & { name?: string; value?: unknown };
-  if (program === undefined || !WITHHELD_RESULTS[program] || !gave(outcome)) return null;
+  if (program !== "us-fiit" || !gave(outcome)) return null;
   return { outputs: result.outputs ?? [result], stated: result.applied?.facts_applied ?? {} };
 }
 
@@ -218,9 +218,10 @@ const dollars = (value: number) => `${value < 0 ? "-" : ""}$${Math.abs(Math.roun
 
 /** The sentence that says what each federal tax of an answer is for, with the
  *  taxable income and the filing status as the calculation read them, or null.
- *  It gives the amount, unless one tax is all that the answer calculated. */
-export function incomeLine(outcomes: readonly Outcome[]): string | null {
-  let onlyOne = true;
+ *  It gives the amount, unless one tax is all that the answer calculated and no
+ *  tool was asked for another result (`another`). */
+export function incomeLine(outcomes: readonly Outcome[], another = false): string | null {
+  let onlyOne = !another;
   const amounts = new Map<string, Set<string>>();
   for (const outcome of outcomes.filter(gave)) {
     const { outputs, stated } = federal(outcome) ?? { outputs: [], stated: {} };

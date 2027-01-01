@@ -16,9 +16,8 @@
  * - An answer in which a tool refused a credit or the alternative minimum tax
  *   ends with its reply. Where nothing was calculated beside it, a line that
  *   names one and holds a dollar amount is taken out.
- * - An answer in which a tool refused one of the other results (SHORT_REPLIES)
- *   waits from there on until it's complete, and ends with their replies
- *   (withShortReplies).
+ * - After all of this come the replies on the other results that no tool gives
+ *   (SHORT_REPLIES), once each. They change nothing that stands before them.
  * - In an answer in which a tool refused a paused State's SNAP, a line with a
  *   SNAP word and a dollar amount is taken out. No other answer's text is
  *   changed.
@@ -32,7 +31,7 @@
 import type { StreamTextTransform, TextStreamPart, ToolSet } from "ai";
 
 import { getProgram } from "./catalog";
-import { periodFor, withYearSentence } from "./last-year";
+import { withYearSentence } from "./last-year";
 import { FIRST_MONTH_OFFICE, FIRST_MONTH_REASON, FULL_MONTH_ONLY, restsOnTaxableIncome, TAXABLE_INCOME_MISSING } from "./missing-number";
 import { isPaused, isSnapSlug, PAUSED_PROGRAMS, pausedReply, pausedSnapOf, pausedStatesIn } from "./paused-programs";
 import { THE_BENEFIT } from "./snap-cases";
@@ -390,14 +389,14 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
         given.forEach((one, i) => { given[i] = { ...one, printed_notes: one.printed_notes?.filter((words) => !holdsNote(sent + text, words)) }; });
       }
       if (atEnd && given.length > 0 && (sent + text).trim()) text = `${text.trimEnd()}\n\n${givenLines(given, (words) => holdsNote(sent + text, words))}`;
-      const ends = atEnd ? [...((sent + text).trim() ? [incomeLine(outcomes), creditsLine(outcomes)] : []), ...withheld().map((reason) => REASONS[reason].answer)] : [];
+      const ends = atEnd ? [...((sent + text).trim() ? [incomeLine(outcomes, [...refused].some((reason) => SHORT_REPLIES[reason])), creditsLine(outcomes)] : []), ...withheld().map((reason) => REASONS[reason].answer)] : [];
       for (const words of ends) if (words && !holds(sent + text, words)) text = `${text.trimEnd()}\n\n${words}`.trimStart();
       if (text.trim() === "") return "";
       if (sent && !/\s$/.test(sent) && !/^\s/.test(text)) text = `\n\n${text}`;
       sent += text;
       return text;
     };
-    return withShortReplies<TOOLS>(withYearSentence<TextStreamPart<TOOLS>, TOOLS>(new TransformStream<TextStreamPart<TOOLS>, TextStreamPart<TOOLS>>({
+    return withShortReplies<TextStreamPart<TOOLS>, TOOLS>(withYearSentence<TextStreamPart<TOOLS>, TOOLS>(new TransformStream<TextStreamPart<TOOLS>, TextStreamPart<TOOLS>>({
       transform(part, controller) {
         if (part.type === "text-delta") {
           wrote ||= part.textDelta.trim() !== "";
@@ -434,141 +433,31 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
   };
 }
 
-/** A part that the visitor sees at once, while the text of the answer waits. */
-const PASSED = "passed";
-
-/** An answer in which a tool refused one of the other results (SHORT_REPLIES).
- *
- * From the first such refusal on, all text waits until the answer is complete; the
- * calls still show at once. Then it's decided once, for the whole answer:
- * - If another call gave a result, the answer is written as if the tool had given the
- *   refused result too.
- * - If none did, it's written as if nobody had asked for the refused result. Two
- *   sentences between which only such a call stood are paragraphs of their own, so
- *   that a line taken out for a credit doesn't take the other one with it.
- * The replies come after that, once each. What was written before the refusal stays,
- * and an answer without one goes through as it comes. */
-function withShortReplies<TOOLS extends ToolSet>(answer: TransformStream<TextStreamPart<TOOLS>, TextStreamPart<TOOLS>>): TransformStream<TextStreamPart<TOOLS>, TextStreamPart<TOOLS>> {
-  type Part = TextStreamPart<TOOLS>;
-  const outcomes: ToolOutcome[] = [];
+/** The answer as it is, and then the reply for each other result that a tool withheld
+ *  in it (SHORT_REPLIES), once, unless the answer has it already. The closing event
+ *  waits for them. */
+function withShortReplies<IN, TOOLS extends ToolSet>(answer: TransformStream<IN, TextStreamPart<TOOLS>>): TransformStream<IN, TextStreamPart<TOOLS>> {
   const reasons = new Set<string>();
-  /** What came since the first refusal. `shown`: it went out at once. `refusedAlone`: the
-   *  end of a step in which every call was refused. */
-  let waiting: Array<{ part: Part; shown: boolean; refusedAlone: boolean }> = [];
-  let complete = false;
-  /** Copies of parts that went out at once: the code above reads them, and they stop after it. */
-  const copies = new WeakSet<object>();
-  /** The running step: its text, whether a call gave something else than such a refusal, and whether one was refused. */
-  let [words, other, refused] = ["", false, false];
-  const write = (out: TransformStreamDefaultController<Part>) => {
-    complete = true;
-    let between = false;
-    const beside = outcomes.some((one) => calculatedFor(one) || list(fields(one.result).other_results).length > 0);
-    const year = outcomes.some((one) => fields(one.result).calculated_year !== undefined);
-    const again = (copy: object) => {
-      copies.add(copy);
-      out.enqueue(copy as Part);
-    };
-    for (const { part, shown, refusedAlone } of waiting) {
-      if (!beside && refusedAlone) between = true;
-      else if (part.type === "tool-result") {
-        const outcome = part as unknown as ToolOutcome;
-        const result = beside ? asGiven(outcome, year) : withoutRefused(fields(outcome.result));
-        if (result) again({ ...part, result });
-      } else if (shown) {
-        if (part.type === "step-finish") words = "";
-        again({ ...part });
-      } else if (part.type === "text-delta" && part.textDelta) {
-        const apart = between && /[.!?:][^\s\w]*$/.test(words) && /^\S/.test(part.textDelta);
-        between = false;
-        words += part.textDelta;
-        out.enqueue(apart ? { ...part, textDelta: `\n\n${part.textDelta}` } : part);
-      } else out.enqueue(part);
-    }
-    waiting = [];
-  };
-  const before = new TransformStream<Part, Part>({
-    transform(part, out) {
-      if (part.type === "tool-result") {
-        const outcome = part as unknown as ToolOutcome;
-        outcomes.push(outcome);
-        for (const reason of withheldIn(outcome)) if (SHORT_REPLIES[reason]) reasons.add(reason);
-        if (withoutRefused(fields(outcome.result)) === null) refused = true;
-        else other = true;
-      }
-      const refusedAlone = part.type === "step-finish" && part.finishReason === "tool-calls" && refused && !other;
-      if (part.type === "step-finish") [other, refused] = [false, false];
-      if (reasons.size === 0 || complete) {
-        if (part.type === "text-delta") words += part.textDelta;
-        else if (part.type === "step-finish") words = "";
-        out.enqueue(part);
-        return;
-      }
-      const last = part.type === "finish" || part.type === "error" || (part.type === "step-finish" && part.finishReason !== "tool-calls");
-      const shown = !last && part.type !== "text-delta";
-      waiting.push({ part, shown, refusedAlone });
-      if (last) write(out);
-      else if (shown) out.enqueue({ type: PASSED, part } as unknown as Part);
-    },
-    flush(out) {
-      if (!complete) write(out);
-    },
-  });
   let sent = "";
-  let closing: Part | undefined;
-  const after = new TransformStream<Part, Part>({
-    transform(part, out) {
-      const { type, part: passed } = part as unknown as { type: string; part: Part };
-      if (type === PASSED) out.enqueue(passed);
-      else if (copies.has(part)) return;
-      else if (part.type === "finish" && reasons.size > 0) closing = part;
-      else {
-        if (part.type === "text-delta") sent += part.textDelta;
-        out.enqueue(part);
-      }
+  let closing: TextStreamPart<TOOLS> | undefined;
+  const readable = answer.readable.pipeThrough(new TransformStream<TextStreamPart<TOOLS>, TextStreamPart<TOOLS>>({
+    transform(part, controller) {
+      if (part.type === "text-delta") sent += part.textDelta;
+      if (part.type === "tool-result") for (const reason of withheldIn(part as unknown as ToolOutcome)) reasons.add(reason);
+      if (part.type === "finish") closing = part;
+      else controller.enqueue(part);
     },
-    flush(out) {
+    flush(controller) {
       for (const [reason, reply] of Object.entries(SHORT_REPLIES)) {
         if (!reasons.has(reason) || holds(sent, reply)) continue;
         const textDelta = sent ? `\n\n${reply}` : reply;
         sent += textDelta;
-        out.enqueue({ type: "text-delta", textDelta });
+        controller.enqueue({ type: "text-delta", textDelta });
       }
-      if (closing) out.enqueue(closing);
+      if (closing) controller.enqueue(closing);
     },
-  });
-  return { writable: before.writable, readable: before.readable.pipeThrough(answer).pipeThrough(after) };
-}
-
-const isShort = (one: Record<string, unknown>) => one.kind === "result_withheld" && Boolean(SHORT_REPLIES[String(one.reason)]);
-
-/** A call's result without the refusals of those results, or null if nothing else is in it. */
-function withoutRefused(result: Record<string, unknown>): Record<string, unknown> | null {
-  const { extra_outputs_errors, ...rest } = result;
-  const errors = list(extra_outputs_errors).filter((one) => !isShort(one));
-  if (isShort(result)) return errors.length > 0 ? { error: result.error, extra_outputs_errors: errors } : null;
-  return errors.length === list(extra_outputs_errors).length ? result : { ...rest, ...(errors.length > 0 && { extra_outputs_errors: errors }) };
-}
-
-/** A call's result as if the tool had given those results: without their values, which
- *  nothing above reads. `year`: whether another result of the answer is an
- *  income tax for the last year that the rules have; the sentence on that year then
- *  stands where it would with these results. */
-function asGiven({ args, result: from }: ToolOutcome, year: boolean): Record<string, unknown> {
-  const result = fields(from);
-  const refused = list(result.extra_outputs_errors).filter(isShort);
-  const rest = withoutRefused(result);
-  if (rest === result) return result;
-  const { program: slug, output: ref, period } = fields(args) as { program?: string; output?: string; period?: string };
-  const program = getProgram(String(slug));
-  const output = program?.outputs.find((o) => o.name === ref || (o.id !== null && o.id === ref));
-  const given = refused.map(({ name }) => ({ name }));
-  const ofYear = year && program ? periodFor(program, period, output).year : undefined;
-  const errors = rest?.extra_outputs_errors === undefined ? {} : { extra_outputs_errors: rest.extra_outputs_errors };
-  if (isShort(result)) return { program: slug, ...(ref === undefined ? { outputs: given } : { name: output?.name }), ...errors, ...ofYear };
-  // The question for the taxable income stood beside them.
-  if (result.kind === TAXABLE_INCOME_MISSING) return { program: slug, outputs: given, not_calculated: { question: result.error }, ...errors, ...ofYear };
-  return "error" in result ? rest! : { ...rest, outputs: [...list(result.outputs), ...given] };
+  }));
+  return { readable, writable: answer.writable };
 }
 
 // -- The compare column ------------------------------------------------------
