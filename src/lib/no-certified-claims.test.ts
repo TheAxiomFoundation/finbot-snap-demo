@@ -18,6 +18,7 @@ import { prefetchSection } from "./prefetch";
 import { buildSystemPrompt } from "./prompts";
 import { buildRequest, shapeResult } from "./request-builder";
 import { tools } from "./tools";
+import { withheldFor } from "./withheld-results";
 
 // lookup_value runs the engine; stub it so the payload test stays offline.
 vi.mock("./engine", async (importOriginal) => ({
@@ -67,7 +68,8 @@ describe("no certified claims", () => {
     expect(listed).toContain("published_output");
     expect(listed).not.toMatch(CERTIFIED);
     for (const program of getCatalog().programs) {
-      const looked = JSON.stringify(await run(tools.lookup_value, { program: program.slug, output: program.primary_output, ...answers(program.slug) }));
+      const { name: output } = [program.outputs.find((o) => o.name === program.primary_output)!, ...program.outputs].find((o) => !withheldFor(program.slug, o.name))!;
+      const looked = JSON.stringify(await run(tools.lookup_value, { program: program.slug, output, ...answers(program.slug) }));
       expect(looked, program.slug).toContain(isPaused(program.slug) ? pausedReply(program.slug) : "published_output");
       expect(looked, program.slug).not.toMatch(CERTIFIED);
     }

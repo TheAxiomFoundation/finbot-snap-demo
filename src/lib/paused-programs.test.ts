@@ -383,7 +383,7 @@ describe("the pages", () => {
     const illinois = await render("us-il-scretd");
     for (const reply of withheldResults.withheldReplies("us-il-scretd")) expect(illinois).toContain(html(reply));
     expect(illinois).not.toContain("il_scretd_deferral_amount");
-    expect(illinois).toContain("7<!-- --> more encoded rules readable via lookup_value");
+    expect(illinois).toContain("(+7 more encoded rules readable via lookup_value)");
     const california = await render("us-ca-snap");
     expect(california).not.toContain("Paused");
     for (const note of limitations(catalog.getProgram("us-ca-snap")!)) expect(california).toContain(html(note));
