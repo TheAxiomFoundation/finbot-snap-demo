@@ -131,14 +131,16 @@ export function fact(value: FactScalar, dtype?: "bool" | "integer" | "decimal" |
 
 /** Build a half-open calendar-year interval for "YYYY". The engine has no
  *  first-class calendar-year period kind, so this uses a named custom period —
- *  verified equivalent for Year-period rules. */
+ *  verified equivalent for Year-period rules. The query's own period ends on
+ *  the last day, which the rules read as `period_end`. */
 export function yearInterval(year: number): { interval: Interval; period: QueryRequest["period"] } {
   const start = `${year.toString().padStart(4, "0")}-01-01`;
   const end = `${(year + 1).toString().padStart(4, "0")}-01-01`;
-  return { interval: { start, end }, period: { period_kind: "custom", name: `cy-${year}`, start, end } };
+  return { interval: { start, end }, period: { period_kind: "custom", name: `cy-${year}`, start, end: start.replace("-01-01", "-12-31") } };
 }
 
-/** Build a half-open monthly interval for "YYYY-MM". */
+/** Build a half-open monthly interval for "YYYY-MM", and the query's own period,
+ *  which ends on the month's last day. */
 export function monthInterval(period: string): { interval: Interval; period: { period_kind: "month"; start: string; end: string } } {
   const [yStr, mStr] = period.split("-");
   const y = Number(yStr);
@@ -147,7 +149,8 @@ export function monthInterval(period: string): { interval: Interval; period: { p
   const endY = m === 12 ? y + 1 : y;
   const endM = m === 12 ? 1 : m + 1;
   const end = `${endY.toString().padStart(4, "0")}-${endM.toString().padStart(2, "0")}-01`;
-  return { interval: { start, end }, period: { period_kind: "month", start, end } };
+  const lastDay = `${period}-${new Date(Date.UTC(y, m, 0)).getUTCDate()}`;
+  return { interval: { start, end }, period: { period_kind: "month", start, end: lastDay } };
 }
 
 /** Where to send compute requests when running in production (Vercel).
