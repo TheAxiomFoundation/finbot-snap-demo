@@ -42,6 +42,7 @@ import { amendmentRef, appliedAmendment, type AmendmentRef } from "./amendments"
 import { citationUrl } from "./citations";
 import artifactsLock from "../../artifacts.lock.json";
 import { programDisclosures } from "./catalog-overlay";
+import { lastDay } from "./last-year";
 import { addedFacts, apart } from "./snap-added-facts";
 import type { AssumedMemberSlot } from "./assumed-slots";
 import { annualUpdateDisclosure, annualUpdateWarning, overdueAnnualUpdates, periodStartDate } from "./annual-updates";
@@ -330,16 +331,19 @@ interface ResolvedPeriod {
 
 /** Default evaluation period when the user doesn't specify one: the current
  *  month (current year for annual programs), never earlier than the program's
- *  parameter-coverage floor. The certified period in the manifest is when the
- *  release was cut, not when users are asking. */
+ *  parameter-coverage floor, and never later than its rules go (last-year.ts).
+ *  The certified period in the manifest is when the release was cut, not when
+ *  users are asking. */
 export function defaultPeriodFor(program: CatalogProgram, now = new Date()): string {
   const annual = /^\d{4}$/.test(program.period);
   const current = annual
     ? String(now.getFullYear())
     : `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
   const floor = program.evaluation_period || program.period;
+  const last = lastDay(program)?.slice(0, current.length);
   // ISO-shaped strings compare lexicographically.
-  return current >= floor ? current : floor;
+  const latest = last && current > last ? last : current;
+  return latest >= floor ? latest : floor;
 }
 
 function resolvePeriod(program: CatalogProgram, requested?: string): ResolvedPeriod {
