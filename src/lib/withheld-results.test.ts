@@ -166,6 +166,9 @@ describe("the tools", () => {
       const { extra_outputs_errors, primary_output, ...rest } = computed;
       expect([extra_outputs_errors!.length, primary_output]).toEqual([1, DEFERRAL]);
       expect(JSON.stringify(rest)).not.toContain(DEFERRAL);
+      // It isn't calculated either.
+      expect(JSON.stringify(vi.mocked(runCompiled).mock.calls.at(-1))).toContain(output);
+      expect(JSON.stringify(vi.mocked(runCompiled).mock.calls.at(-1))).not.toContain(DEFERRAL);
     }
   });
 
@@ -605,6 +608,8 @@ describe("the answer", () => {
   it("keeps every sentence where a tool refused one of the other results, and ends with its reply, once", async () => {
     const words = "Your rent abroad is $900.\nYour military pay is $2,000.\nYour EITC was $3,923 last year.\nYour senior deduction is $4,500. It gets smaller above $75,000.\nIllinois lets you defer up to $7,500.";
     const ask = "How much can I leave out?";
+    // Only these two can take a line out of an answer.
+    expect(Object.keys(REASONS).filter((reason) => REASONS[reason].words)).toEqual(["credits", "minimum_tax"]);
     for (const [reason, { reply, answer, under_tax }] of Object.entries(REASONS).filter(([, one]) => !one.words)) {
       const program = reason === "property_tax_deferral" ? illinois.slug : slug;
       const error = { error: reply, kind: "result_withheld", reason, program };
