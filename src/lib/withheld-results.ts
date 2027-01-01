@@ -47,9 +47,9 @@ const CREDITS = /\b((additional )?child tax credits?|a?ctc|earned[- ]income (tax
 
 /** For each reason in the list: what the tools say, what the app writes into an
  *  answer, and whether the line under a federal tax says it too (creditsLine).
- *  Only the first two have words: where a tool refused one of them and nothing
- *  was calculated, a line of the answer with these words and an amount goes. For
- *  the others the answer keeps every sentence. */
+ *  Only the first two have words, for the lines that go in an answer and in a
+ *  saved chat (paused-answer.ts). For the others every sentence stays, and a
+ *  saved chat has NO_LONGER_GIVEN in place of each value. */
 export const REASONS: Record<string, { reply: string; answer: string; under_tax?: true; words?: RegExp }> = {
   credits: { reply: CREDITS_REPLY, answer: CREDITS_ANSWER, under_tax: true, words: CREDITS },
   minimum_tax: { reply: MINIMUM_TAX_REPLY, answer: MINIMUM_TAX_REPLY, under_tax: true, words: /\balternative minimum tax\b/i },
@@ -103,18 +103,20 @@ function without(names: readonly string[]): (name: string) => boolean {
 const withheldIn = ({ reasons }: Entry) => Object.values(reasons).flatMap((reason) => reason.outputs);
 const shownIn = (entry: Entry) => without(withheldIn(entry));
 
-/** What stands in an earlier result in place of a withheld value, for the assistant. */
+/** What stands in an earlier result in place of a value that is withheld for a
+ *  reason without words (REASONS): the chat still says it, and the assistant is
+ *  told so. */
 export const NO_LONGER_GIVEN = "No longer given. Don't repeat this amount or verdict.";
 
-/** A calculation without the withheld results. In an earlier one a line stands
- *  in place of each. */
+/** A calculation without the withheld results. In an earlier one that line stands
+ *  in place of those without words. */
 export function withoutWithheld(program: CatalogProgram, result: ShapedResult, earlier = false): ShapedResult {
   const entry = WITHHELD_RESULTS[program.slug];
   if (!entry) return result;
   const kept = shownIn(entry);
   const input = without(entry.inputs);
   const shown = <T extends { name: string }>(all: T[]): T[] =>
-    all.flatMap((one) => (kept(one.name) ? [one] : earlier ? [{ name: one.name, value: NO_LONGER_GIVEN } as unknown as T] : []));
+    all.flatMap((one) => (kept(one.name) ? [one] : earlier && !hasWords(program.slug, one.name) ? [{ name: one.name, value: NO_LONGER_GIVEN } as unknown as T] : []));
   const outputs = shown(result.outputs);
   const checks = (result.member_checks ?? []).map((m) => (m.checks ? { ...m, checks: shown(m.checks) } : m));
   const member_checks = checks.filter((m) => ((m.same_as ? checks[m.same_as - 1] : m)?.checks ?? []).length > 0);
@@ -146,6 +148,15 @@ export function withoutWithheld(program: CatalogProgram, result: ShapedResult, e
   };
 }
 
+/** Whether a result is withheld for a reason that has words (REASONS). */
+const hasWords = (slug: string, name: string | undefined) => Boolean(name && REASONS[withheldFor(slug, name) ?? ""]?.words);
+
+/** Whether an earlier call gave a credit or the alternative minimum tax. */
+export function gaveCredit(slug: string, result: unknown): boolean {
+  const { name, outputs } = (result ?? {}) as Partial<ShapedResult> & { name?: string };
+  return [name, ...(Array.isArray(outputs) ? outputs.map((o) => o?.name) : [])].some((one) => hasWords(slug, one));
+}
+
 /** An earlier call's result without the values that the tools no longer give:
  *  its results, and what the call found about each person, whether or not a
  *  withheld result was asked for. What it says besides stays. */
@@ -154,7 +165,8 @@ export function withoutWithheldResult(program: CatalogProgram, result: unknown):
   if (!entry || result === null || typeof result !== "object") return result;
   const held = result as Partial<ShapedResult> & { name?: string };
   const reason = held.name ? withheldFor(program.slug, held.name) : null;
-  if (reason) return { error: REASONS[reason].reply, kind: "result_withheld", program: program.slug, reason, name: held.name, value: NO_LONGER_GIVEN };
+  // With the line it's still a result, so that the words beside it stay (withoutPausedResults).
+  if (reason) return REASONS[reason].words ? withheldReply(program.slug, reason) : { program: program.slug, name: held.name, value: NO_LONGER_GIVEN };
   const outputs = Array.isArray(held.outputs) ? held.outputs.filter(Boolean) : [];
   const now = withoutWithheld(program, { citations: [], provenance: {}, ...held, outputs, applied: { notes: [], ...held.applied } } as unknown as ShapedResult, true);
   // A value that was looked up has no list of results: only what comes with it changes.

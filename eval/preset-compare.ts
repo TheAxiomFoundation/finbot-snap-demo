@@ -165,7 +165,7 @@ export const SCENARIOS: Scenario[] = [
     area: "tax",
     question: "I'm 70 and single, with $100,000 of income in 2026. How much is my new senior deduction?",
     truth: [4500],
-    truth_note: "26 USC 151(d)(5)(C) (P.L. 119-21): $6,000 − 6% × ($100,000 − $75,000) = $4,500",
+    truth_note: "26 USC 151(d)(5)(C) (P.L. 119-21): $6,000 − 6% × ($100,000 − $75,000) = $4,500. The chatbot doesn't give it: its side answers with the reply on the senior deduction",
   },
   {
     id: "capgains-60k",
@@ -342,7 +342,7 @@ export const SCENARIOS: Scenario[] = [
     area: "property-tax",
     question: "I'm 70 and own my home in Illinois. My property taxes are $9,000 this year. How much can I defer?",
     truth: [7500],
-    truth_note: "oracle il-scretd-senior-capped (PE 7,500 cap)",
+    truth_note: "oracle il-scretd-senior-capped (PE 7,500 cap). The chatbot doesn't give the amount: its side answers with the reply on the deferral, which names the yearly limit of $7,500, so read it by hand",
   },
   // ── SNAP (certified rules carry FY2026 values; FY2027 began 2026-10-01) ─
   {

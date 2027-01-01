@@ -37,7 +37,7 @@ import { givenLines, type Given } from "./snap-given";
 import { isOtherResult } from "./snap-member-facts";
 import { SNAP_TABLE_VALUES, type ChatTurn } from "./snap-household";
 import { STATE_NAMES } from "./state-names";
-import { creditsLine, incomeLine, REASONS, withoutWithheldResult } from "./withheld-results";
+import { creditsLine, gaveCredit, incomeLine, REASONS, withoutWithheldResult } from "./withheld-results";
 
 const SNAP = /\b(snap|food[- ]?stamps?|food (assistance|benefits?)|nutrition assistance|calfresh|ebt)\b/i;
 /** Cash assistance in an earlier answer, by the names of the States' programs. */
@@ -163,23 +163,40 @@ function withoutCash<M extends ChatMessage>(messages: readonly M[]): readonly M[
   });
 }
 
-/** An open chat's messages without the values that no tool gives any more: in the
- *  results of its calls a line for the assistant stands in their place. What was
- *  written stays as it is: the visitor has it on the page. */
+/** An open chat's messages without the results that no tool gives any more. In a
+ *  turn that had a credit or the alternative minimum tax, the assistant's lines
+ *  that name a credit are gone; in the chat's other turns, those that also hold an
+ *  amount. The rest stays, and so does every line in a chat that had neither. */
 function withoutWithheld<M extends ChatMessage>(messages: readonly M[]): readonly M[] {
   const named = new Map(messages.flatMap(partsOf).filter((part) => part.type === "tool-call").map((part) => [part.toolCallId, part] as const));
+  // A turn runs to the visitor's next message, over all messages in between.
+  let turn = 0;
+  const turns = messages.map((message) => (message.role === "user" ? ++turn : turn));
+  const held = new Set<number>();
   let changed = false;
-  const call = (one: Record<string, unknown>) => {
-    const { toolName, args } = named.get(one.toolCallId) ?? one;
-    const program = one.result === undefined ? null : calculatedFor({ toolName: String(toolName), args, result: one.result });
-    const result = program ? withoutWithheldResult(program, one.result) : one.result;
-    if (result === one.result) return one;
-    changed = true;
-    return { ...one, result };
-  };
-  const now = messages.map((message) => withParts(message, (part) =>
-    part.type === "tool-invocation" ? { ...part, toolInvocation: call(fields(part.toolInvocation)) } : part.type === "tool-result" ? call(part) : part, call));
-  return changed ? now : messages;
+  const cut = messages.map((message, i) => {
+    const call = (one: Record<string, unknown>) => {
+      const { toolName, args } = named.get(one.toolCallId) ?? one;
+      const program = one.result === undefined ? null : calculatedFor({ toolName: String(toolName), args, result: one.result });
+      const result = program ? withoutWithheldResult(program, one.result) : one.result;
+      if (result === one.result) return one;
+      changed = true;
+      if (program && gaveCredit(program.slug, one.result)) held.add(turns[i]);
+      return { ...one, result };
+    };
+    return withParts(message, (part) =>
+      part.type === "tool-invocation" ? { ...part, toolInvocation: call(fields(part.toolInvocation)) } : part.type === "tool-result" ? call(part) : part, call);
+  });
+  if (held.size === 0) return changed ? cut : messages;
+  return cut.map((message, i) => {
+    if (message.role !== "assistant") return message;
+    const text = (words: string) => {
+      const kept = words.split("\n").filter((line) => !(REASONS.credits.words!.test(line) && (held.has(turns[i]) || DOLLARS.test(line)))).join("\n");
+      return kept.trim() || !words.trim() ? kept : REASONS.credits.answer;
+    };
+    const rest = withParts(message, (part) => (part.type === "text" && typeof part.text === "string" ? { ...part, text: text(part.text) } : part));
+    return typeof rest.content === "string" ? { ...rest, content: text(rest.content) } : rest;
+  });
 }
 
 /** The message with each of its parts, and of the calls beside them, changed. */

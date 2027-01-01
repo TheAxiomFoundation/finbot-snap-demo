@@ -653,27 +653,17 @@ describe("an open chat", () => {
   const facts_applied = { taxable_income: 43900, rent: 900 };
   /** A result from before, with the credits in it. */
   const EARLIER = {
-    program: slug, primary_output: "income_tax_before_refundable_credits", member_checks: [{ member: 1, checks: [{ name: "eitc_qualifying_child", value: "holds", requires: [{ slot: "x", value: true }] }] }],
-    outputs: [{ name: "income_tax_before_refundable_credits", value: 0 }, { name: headline, value: 5020 }, { name: "eitc", value: 3923, label: "EITC" }, { name: "alternative_minimum_tax", value: 0 }],
+    program: slug, primary_output: "income_tax_before_refundable_credits", member_checks: [{ member: 1, checks: [{ name: "eitc_qualifying_child", value: "holds" }] }],
+    outputs: [{ name: "income_tax_before_refundable_credits", value: 0 }, { name: headline, value: 5020 }, { name: "eitc", value: 3923 }, { name: "alternative_minimum_tax", value: 0 }],
     applied: { notes: ["WARNING: income_tax_before_refundable_credits is $0, but income-like slot(s) x stayed at their 0 defaults"], disclosures: [], facts_applied },
     citations: [], incomplete_note: null,
   };
-  const gone = (name: string) => ({ name, value: NO_LONGER_GIVEN });
-  const LATER = {
-    ...EARLIER, primary_output: headline, member_checks: [{ member: 1, checks: [gone("eitc_qualifying_child")] }],
-    outputs: [gone("income_tax_before_refundable_credits"), { name: headline, value: 5020 }, gone("eitc"), gone("alternative_minimum_tax")], applied: { notes: [], disclosures: [], facts_applied },
-  };
+  const LATER = { ...EARLIER, primary_output: headline, member_checks: undefined, outputs: [{ name: headline, value: 5020 }], applied: { notes: [], disclosures: [], facts_applied } };
   const WORDS = "Your tax before credits is $5,020.\nYour EITC is $3,923.\nI used a rent of $900 for SNAP.";
+  const KEPT = "Your tax before credits is $5,020.\nI used a rent of $900 for SNAP.";
   const snap = { program: "us-ny-snap", outputs: [{ name: "snap_benefit", value: 370 }] };
-  /** A chat as the page sends it: an answer with its calls, and a later one that repeats it. */
-  const saved = (text: string, ...calls: Array<[program: string, result: object]>) => [
-    user("What do I get?"),
-    { role: "assistant", content: text, toolInvocations: calls.map(([program, result], i) => ({ state: "result", toolCallId: `${i}`, toolName: "name" in result ? "lookup_value" : "compute", args: { program, output: (result as { name?: string }).name }, result })) },
-    user("And what was my rent?"), { role: "assistant", content: `Your rent is $900. ${text}` },
-  ] as unknown as CoreMessage[];
-  const resultsOf = (messages: readonly unknown[]) => (messages as Array<{ toolInvocations?: Array<{ result: Result }> }>).flatMap((m) => m.toolInvocations ?? []).map((one) => one.result);
 
-  it("has a line in place of each withheld value, and every word that was written, in every form of a message", () => {
+  it("loses the withheld results and the lines that state one, and keeps the rest, in every form of a message", () => {
     const args = { program: slug };
     const page = (result: object, text: string) => ({
       role: "assistant", content: text,
@@ -682,25 +672,53 @@ describe("an open chat", () => {
     }) as unknown as CoreMessage;
     const chat = (one: CoreMessage) => [user("My tax and SNAP?"), one, user("What rent did you use?"), { role: "assistant", content: "I used $900." } as CoreMessage];
     const { messages, outcomes } = withoutPausedResults(chat(page(EARLIER, WORDS)));
-    expect(messages).toEqual(chat(page(LATER, WORDS)));
+    expect(messages).toEqual(chat(page(LATER, KEPT)));
     // A call stands in the message twice.
     expect(outcomes.map((o) => fieldsOf(o.result).outputs)).toEqual([LATER.outputs, snap.outputs, LATER.outputs]);
-    // A second time changes nothing.
-    expect(withoutPausedResults(chat(page(LATER, WORDS))).messages).toEqual(chat(page(LATER, WORDS)));
+    // What the tools give now stays as it is.
+    expect(withoutPausedResults(chat(page(LATER, KEPT))).messages).toEqual(chat(page(LATER, KEPT)));
 
     const core = (result: object, text: string) => [
       user("My tax?"), { role: "assistant", content: [{ type: "text", text }, { type: "tool-call", toolCallId: "a", toolName: "compute", args }] },
       { role: "tool", content: [{ type: "tool-result", toolCallId: "a", toolName: "compute", result }] },
     ] as unknown as CoreMessage[];
-    expect(withoutPausedResults(core(EARLIER, WORDS)).messages).toEqual(core(LATER, WORDS));
+    expect(withoutPausedResults(core(EARLIER, WORDS)).messages).toEqual(core(LATER, KEPT));
   });
 
-  it("has the reply and the line for a value that was looked up, for each withheld result", () => {
+  it("loses a verdict without an amount in the turn that calculated it, also over separate messages", () => {
+    const args = { program: slug, output: "eitc_allowed" };
+    const turn = (result: object, ...after: string[]) => [
+      user("Do I get the EITC? My rent is $900."),
+      { role: "assistant", content: [{ type: "tool-call", toolCallId: "a", toolName: "lookup_value", args }] },
+      { role: "tool", content: [{ type: "tool-result", toolCallId: "a", toolName: "lookup_value", result }] },
+      ...after.map((content) => ({ role: "assistant", content })),
+      user("And the rent?"),
+      // Another turn: only a line with an amount states one. The minimum tax's name takes no line.
+      { role: "assistant", content: "The EITC doesn't read your rent.\nYour rent is $900.\nYour tax is $5,020, without the alternative minimum tax." }, user("Thanks."),
+    ] as unknown as CoreMessage[];
+    const now = { error: CREDITS_REPLY, kind: "result_withheld", program: slug, reason: "credits" };
+    const old = { program: slug, name: "eitc_allowed", value: "holds" };
+    const { messages } = withoutPausedResults(turn(old, "Yes, you are eligible for the EITC.\nYour rent is $900.", "Yes, you qualify for the earned income credit."));
+    expect(messages).toEqual(turn({ ...now, hint: expect.any(String) }, "Your rent is $900.", CREDITS_ANSWER));
+  });
+
+  const gone = (name: string) => ({ name, value: NO_LONGER_GIVEN });
+  /** A chat as the page sends it: an answer with its calls, and a later one that repeats it. */
+  const saved = (text: string, ...calls: Array<[program: string, result: object]>) => [
+    user("What do I get?"),
+    { role: "assistant", content: text, toolInvocations: calls.map(([program, result], i) => ({ state: "result", toolCallId: `${i}`, toolName: "name" in result ? "lookup_value" : "compute", args: { program, output: (result as { name?: string }).name }, result })) },
+    user("And what was my rent?"), { role: "assistant", content: `Your rent is $900. ${text}` },
+  ] as unknown as CoreMessage[];
+  const resultsOf = (messages: readonly unknown[]) => (messages as Array<{ toolInvocations?: Array<{ result: Result }> }>).flatMap((m) => m.toolInvocations ?? []).map((one) => one.result);
+
+  it("has the reply in place of a credit that was looked up, and the line in place of another value", () => {
     for (const [program, { reasons: all }] of Object.entries(WITHHELD_RESULTS)) for (const [reason, { outputs }] of Object.entries(all)) for (const name of outputs) {
       const words = "You qualify: $7,316.\nYour rent is $900.";
       const old = { program, name, value: 7316, requires: [{ slot: "x", value: true }], member_checks: [{ member: 1, checks: [{ name, value: "holds" }] }] };
+      const now = REASONS[reason].words ? { error: REASONS[reason].reply, kind: "result_withheld", program, reason, hint: expect.any(String) } : { program, ...gone(name) };
       const { messages } = withoutPausedResults(saved(words, [program, old]));
-      expect(messages, name).toEqual(saved(words, [program, { error: REASONS[reason].reply, kind: "result_withheld", program, reason, name, value: NO_LONGER_GIVEN }]));
+      expect(resultsOf(messages), name).toEqual([now]);
+      expect(messages.map((m) => m.content), name).toEqual(saved(words).map((m) => m.content));
     }
   });
 
@@ -712,8 +730,10 @@ describe("an open chat", () => {
       applied: { notes: ["WARNING: senior_deduction counts members through senior_deduction_qualified_individual."], facts_applied, ...assumed },
     });
     const now = old(gone("senior_deduction_qualified_individual"), {});
-    const { messages } = withoutPausedResults(saved("$5,020.", [slug, old({ name: "senior_deduction_qualified_individual", value: "holds", legal_id: "x" }, { assumed_facts: [ssn] })]));
-    expect(messages).toEqual(saved("$5,020.", [slug, { ...now, applied: { notes: [], facts_applied } }]));
+    // Nothing that was written goes, not even about a credit: no call gave one.
+    const words = "$5,020. You qualify for the senior deduction.\nYour EITC was $3,923 last year.";
+    const { messages } = withoutPausedResults(saved(words, [slug, old({ name: "senior_deduction_qualified_individual", value: "holds", legal_id: "x" }, { assumed_facts: [ssn] })]));
+    expect(messages).toEqual(saved(words, [slug, { ...now, applied: { notes: [], facts_applied } }]));
     // The same beside a value that was looked up and that is still given: the rest of it stays.
     const looked = { program: slug, name: THRESHOLD, value: 75000, incomplete_note: "Flagged.", url: "u", not_calculated: undefined, applied: { notes: ["A note."], facts_applied } };
     const gate = (one: object) => ({ ...looked, member_checks: [{ member: 1, checks: [other, one] }] });
@@ -721,17 +741,32 @@ describe("an open chat", () => {
     expect(after.messages).toEqual(saved("$75,000.", [slug, gate(gone("senior_deduction_qualified_individual"))]));
   });
 
+  it("loses the lines on a credit that a call gave, and no sentence on the other results beside it", () => {
+    const old = (outputs: object[]) => ({ program: slug, primary_output: headline, outputs: [{ name: headline, value: 5020 }, ...outputs], applied: { notes: [], facts_applied }, citations: [], incomplete_note: null });
+    const [credit, senior, abroad] = [{ name: "eitc", value: 3923 }, { name: "senior_deduction", value: 4500 }, { name: "section_911_amount_excluded_from_gross_income", value: 900 }];
+    const now = old([gone(senior.name), gone(abroad.name)]);
+    const turn = (result: object, text: string, later: string) => [
+      user("My tax at 70?"), { role: "assistant", content: text, toolInvocations: [{ state: "result", toolCallId: "a", toolName: "compute", args: { program: slug }, result }] }, user("Again?"), { role: "assistant", content: later },
+    ] as unknown as CoreMessage[];
+    const rest = "Your tax is $5,020.\nYour senior deduction is $4,500.\nYour rent abroad of $900 isn't taxed.";
+    const both = [`${rest}\nYou qualify for the EITC.`, `Your EITC was $3,923.\nThe EITC doesn't read your rent.\n${rest}`] as const;
+    expect(withoutPausedResults(turn(old([credit, senior, abroad]), ...both)).messages).toEqual(turn(now, rest, `The EITC doesn't read your rent.\n${rest}`));
+    expect(withoutPausedResults(turn(old([senior, abroad]), ...both)).messages).toEqual(turn(now, ...both));
+  });
+
   it.skipIf(!hasEngine)("has no withheld value of an earlier calculation, and all that the tools still give", async () => {
     const members = [{ facts: { age: 70, is_taxpayer: true } }, child(9)];
+    const worded = [...reasons.credits.outputs, ...reasons.minimum_tax.outputs];
     for (const extraOutputs of [undefined, ["senior_deduction", "eitc", THRESHOLD], ["section_911_amount_excluded_from_gross_income"]]) {
       // The calculation as it is, before the tools take anything out.
       const { provenance, stamps, ...full } = await computeProgram({ program: fiit, period: "2026", facts: SINGLE, members, extraOutputs });
       expect([Object.keys(provenance).length, Object.keys(stamps).length].every(Boolean)).toBe(true);
       const [result] = resultsOf(withoutPausedResults(saved("$5,020.", [slug, full])).messages);
-      const found = [...result.outputs!, ...result.member_checks!.flatMap((m) => m.checks ?? [])];
-      for (const one of found.filter(({ name }) => withheld.includes(name))) expect(one).toEqual(gone(one.name));
+      const found = (one: Result) => [...one.outputs!, ...one.member_checks!.flatMap((m) => m.checks ?? [])];
+      expect(found(result).map(({ name }) => name)).toEqual(found(full as unknown as Result).map(({ name }) => name).filter((name) => !worded.includes(name)));
+      for (const one of found(result).filter(({ name }) => withheld.includes(name))) expect(one).toEqual(gone(one.name));
       const { outputs, member_checks, ...rest } = result;
-      expect([outputs!.length, member_checks!.length]).toEqual([full.outputs.length, full.member_checks!.length]);
+      expect(JSON.stringify(member_checks)).toContain(NO_LONGER_GIVEN);
       const { facts_applied: stated, ...applied } = rest.applied!;
       expect(stated).toEqual(full.applied.facts_applied);
       expect(named({ ...rest, applied })).toEqual([]);
@@ -748,6 +783,16 @@ describe("an open chat", () => {
     expect(outcomes).toHaveLength(2);
   });
 
+  it("keeps an answer on a looked-up value after a paused State's SNAP, which goes as before", () => {
+    const georgia = { program: "us-ga-snap", outputs: [{ name: "snap_benefit", value: 485 }] };
+    for (const [program, name] of [[slug, "senior_deduction"], [illinois.slug, DEFERRAL]]) {
+      const [first, next] = [saved("**$485**", ["us-ga-snap", georgia]), saved("It's $4,500.", [program, { program, name, value: 4500 }])];
+      const { messages } = withoutPausedResults([...first, ...next]);
+      const reply = pausedReply("us-ga-snap");
+      expect(messages.filter((m) => m.role === "assistant").map((m) => m.content), name).toEqual([reply, reply, "It's $4,500.", "Your rent is $900. It's $4,500."]);
+    }
+  });
+
   it("is read whatever an earlier result holds", () => {
     for (const result of [null, "x", 5, [], {}, { outputs: null }, { outputs: [null] }, { outputs: [{}] }, { name: 5 }]) {
       const open = [{ role: "assistant", content: "x", toolInvocations: [{ state: "result", toolCallId: "a", toolName: "compute", args: { program: slug }, result }] }] as unknown as CoreMessage[];
@@ -760,10 +805,11 @@ describe("an open chat", () => {
     expect(withoutPausedResults(open).messages).toEqual(open);
   });
 
-  it("keeps what was said, also where it was all about a withheld result", () => {
-    const text = "**The EITC pays up to $7,316.**";
-    const { messages } = withoutPausedResults(saved(text, [slug, { program: slug, name: "eitc_maximum", value: 7316 }]));
-    expect(messages.map((m) => m.content)).toEqual(saved(text).map((m) => m.content));
-    expect(JSON.stringify(resultsOf(messages))).not.toContain("7316");
+  it("holds the reply where nothing else was said, and for a value that was looked up", () => {
+    const turn = (content: string, result: object) => ({ role: "assistant", content, toolInvocations: [{ state: "result", toolCallId: "a", toolName: "lookup_value", args: { program: slug, output: "eitc_maximum" }, result }] }) as unknown as CoreMessage;
+    const { messages } = withoutPausedResults([user("The most EITC?"), turn("**The EITC pays up to $7,316.**", { program: slug, name: "eitc_maximum", value: 7316 }), user("Thanks. My tax?")]);
+    expect(messages[1]).toMatchObject({ content: CREDITS_ANSWER, toolInvocations: [{ result: { kind: "result_withheld", reason: "credits", error: CREDITS_REPLY } }] });
+    expect(JSON.stringify(messages)).not.toContain("7316");
+    expect(messages[2]).toEqual(user("Thanks. My tax?"));
   });
 });
