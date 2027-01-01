@@ -103,7 +103,6 @@
           "us:statutes/26/58",
           "us:statutes/26/59"
         ],
-        "sections_only": true,
         "carried_by": [],
         "outputs": [
           "alternative_minimum_tax_foreign_tax_credit",
@@ -119,45 +118,8 @@
           "section_59_j_kiddie_exemption_limit_applies"
         ]
       },
-      "abroad": {
-        "sections": [
-          "us:statutes/26/911/a",
-          "us:statutes/26/931",
-          "us:statutes/26/933"
-        ],
-        "sections_only": true,
-        "carried_by": [],
-        "outputs": [
-          "amount_excluded_from_gross_income_under_section_931",
-          "change_year_puerto_rico_source_income_excluded",
-          "credits_allowed_after_section_931",
-          "deductions_other_than_section_151_allowed_after_section_931",
-          "entire_year_puerto_rico_source_income_excluded",
-          "foreign_earned_income_excluded_from_gross_income",
-          "housing_cost_amount_excluded_from_gross_income",
-          "income_excluded_from_gross_income_under_section_933",
-          "possession_is_specified_possession",
-          "section_911_amount_excluded_from_gross_income",
-          "section_911_amount_exempt_from_taxation",
-          "section_931_disallowed_credits",
-          "section_931_disallowed_deductions_excluding_section_151",
-          "section_933_disallowed_credits",
-          "section_933_disallowed_deductions_other_than_section_151"
-        ]
-      },
-      "military": {
-        "sections": [
-          "us:statutes/26/112"
-        ],
-        "sections_only": true,
-        "carried_by": [],
-        "outputs": [
-          "amount_excluded_from_gross_income_by_reason_of_section_112"
-        ]
-      },
       "senior": {
         "sections": [],
-        "sections_only": true,
         "carried_by": [
           "qualified_individual_social_security_number_included_on_return",
           "taxable_year_begins_before_senior_deduction_termination",
@@ -169,6 +131,41 @@
           "senior_deduction_eligible",
           "senior_deduction_modified_adjusted_gross_income",
           "senior_deduction_qualified_individual"
+        ]
+      },
+      "abroad": {
+        "sections": [],
+        "results": [
+          "foreign_earned_income_excluded_from_gross_income",
+          "housing_cost_amount_excluded_from_gross_income",
+          "section_911_amount_excluded_from_gross_income",
+          "section_911_amount_exempt_from_taxation",
+          "amount_excluded_from_gross_income_under_section_931",
+          "entire_year_puerto_rico_source_income_excluded",
+          "change_year_puerto_rico_source_income_excluded",
+          "income_excluded_from_gross_income_under_section_933"
+        ],
+        "carried_by": [],
+        "outputs": [
+          "amount_excluded_from_gross_income_under_section_931",
+          "change_year_puerto_rico_source_income_excluded",
+          "entire_year_puerto_rico_source_income_excluded",
+          "foreign_earned_income_excluded_from_gross_income",
+          "housing_cost_amount_excluded_from_gross_income",
+          "income_excluded_from_gross_income_under_section_933",
+          "section_911_amount_excluded_from_gross_income",
+          "section_911_amount_exempt_from_taxation",
+          "section_933_disallowed_credits",
+          "section_933_disallowed_deductions_other_than_section_151"
+        ]
+      },
+      "military": {
+        "sections": [
+          "us:statutes/26/112"
+        ],
+        "carried_by": [],
+        "outputs": [
+          "amount_excluded_from_gross_income_by_reason_of_section_112"
         ]
       }
     },
@@ -202,9 +199,7 @@
       "completed_section_59_e_qualified_expenditure_adjustment",
       "completed_section_59_g_tax_benefit_rule_adjustment",
       "completed_section_59_h_limitation_coordination_adjustment",
-      "credits_before_section_931_denial",
       "credits_before_section_933_denial",
-      "credits_properly_allocable_or_chargeable_to_amounts_excluded_under_section_931",
       "credits_properly_allocable_or_chargeable_to_amounts_excluded_under_section_933",
       "ctc_advance_payments_received",
       "ctc_child_deduction_allowed",
@@ -220,10 +215,8 @@
       "ctc_puerto_rico_income_exclusion_adjustment",
       "ctc_reckless_or_intentional_disregard_disallowance_period_applies",
       "ctc_subsection_h_special_rules_apply",
-      "deductions_other_than_section_151_before_section_931_denial",
       "deductions_other_than_section_151_before_section_933_denial",
       "deductions_other_than_section_151_properly_allocable_or_chargeable_to_amounts_excluded_under_section_933",
-      "deductions_properly_allocable_or_chargeable_to_amounts_excluded_under_section_931",
       "eitc_disallowance_period_applies",
       "eitc_relevant_investment_income",
       "elderly_disabled_credit",
@@ -273,9 +266,6 @@
       "parents_of_individual_may_claim_individual_but_no_parent_claims",
       "penal_institution_service_compensation",
       "pension_or_annuity_amount",
-      "possession_is_american_samoa",
-      "possession_is_guam",
-      "possession_is_northern_mariana_islands",
       "prior_deficiency_denial_without_required_eligibility_information",
       "puerto_rico_source_income_attributable_to_puerto_rican_residence_period_before_change",
       "qualified_individual_social_security_number_included_on_return",

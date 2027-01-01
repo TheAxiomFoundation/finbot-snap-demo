@@ -16,14 +16,14 @@
  * delete the program's entry and its label in
  * request-builder.ts, and name its headline in catalog-overlay.ts. A program
  * whose own main result is withheld has no headline here: the tools refuse that
- * one, and give its other results. With Illinois's amount, bring back the notes
- * on its limits in catalog-overlay.ts.
+ * one, and give its other results. With Illinois's amount, bring back the note
+ * on the income limit in catalog-overlay.ts.
  */
 import type { CatalogProgram } from "./catalog";
 import type { ShapedResult } from "./request-builder";
 import lists from "./withheld-results.json";
 
-interface Entry { headline?: string; reasons: Record<string, { sections: string[]; sections_only?: boolean; carried_by: string[]; outputs: string[] }>; inputs: string[]; headline_inputs: string[] }
+interface Entry { headline?: string; reasons: Record<string, { sections: string[]; results?: string[]; carried_by: string[]; outputs: string[] }>; inputs: string[]; headline_inputs: string[] }
 export const WITHHELD_RESULTS: Record<string, Entry> = lists;
 
 /** The reply wherever one of the credits is asked for. */
@@ -39,29 +39,32 @@ const ABROAD = "Axiom can't calculate yet how much income from abroad or from a 
 const MILITARY = "Axiom can't calculate yet how much pay from a combat zone is free of federal tax. The IRS can tell you what applies to you.";
 const SENIOR = "Axiom can't calculate the senior deduction yet. The IRS can tell you whether you qualify and for how much.";
 const DEFERRAL =
-  "Axiom can't calculate yet how much property tax you can defer in Illinois: that also depends on the money in a State fund. The law allows up to $7,500 a year. Your county collector can tell you how much you can defer.";
+  "Axiom can't calculate yet how much property tax you can defer in Illinois: that also depends on the money in a State fund. Your county collector can tell you how much you can defer.";
 
 /** The names of the credits, in a line of an answer. Other words for them ("tax
  *  credit for my kids") can mean another credit. */
 const CREDITS = /\b((additional )?child tax credits?|a?ctc|earned[- ]income (tax )?credits?|eitc|eic)\b/i;
 
-/** For each reason in the list: what the tools say, what the app writes into an
- *  answer, and whether the line under a federal tax says it too (creditsLine).
- *  Only the first two have words, for the lines that go in an answer and in a
- *  saved chat (paused-answer.ts). For the others every sentence stays, and a
- *  saved chat has NO_LONGER_GIVEN in place of each value. */
-export const REASONS: Record<string, { reply: string; answer: string; under_tax?: true; words?: RegExp }> = {
-  credits: { reply: CREDITS_REPLY, answer: CREDITS_ANSWER, under_tax: true, words: CREDITS },
-  minimum_tax: { reply: MINIMUM_TAX_REPLY, answer: MINIMUM_TAX_REPLY, under_tax: true, words: /\balternative minimum tax\b/i },
-  minimum_tax_parts: { reply: MINIMUM_TAX_REPLY, answer: MINIMUM_TAX_REPLY, under_tax: true },
-  abroad: { reply: ABROAD, answer: ABROAD },
-  military: { reply: MILITARY, answer: MILITARY },
-  senior: { reply: SENIOR, answer: SENIOR },
-  property_tax_deferral: { reply: DEFERRAL, answer: DEFERRAL },
+/** For each of the first two reasons in the list: what the tools say, what the
+ *  app writes into an answer, and the words that name it. */
+export const REASONS: Record<string, { reply: string; answer: string; words: RegExp }> = {
+  credits: { reply: CREDITS_REPLY, answer: CREDITS_ANSWER, words: CREDITS },
+  minimum_tax: { reply: MINIMUM_TAX_REPLY, answer: MINIMUM_TAX_REPLY, words: /\balternative minimum tax\b/i },
 };
 
+/** For each of the others: the reply, in the tools and at the end of an answer.
+ *  No line of an answer is taken out for them. */
+export const SHORT_REPLIES: Record<string, string> = {
+  minimum_tax_parts: MINIMUM_TAX_REPLY,
+  senior: SENIOR,
+  abroad: ABROAD,
+  military: MILITARY,
+  property_tax_deferral: DEFERRAL,
+};
+const replyFor = (reason: string): string => REASONS[reason]?.reply ?? SHORT_REPLIES[reason];
+
 /** The replies that stand with the program in the list and on its page. */
-export const withheldReplies = (slug: string): string[] => [...new Set(Object.keys(WITHHELD_RESULTS[slug]?.reasons ?? {}).map((reason) => REASONS[reason].reply))];
+export const withheldReplies = (slug: string): string[] => [...new Set(Object.keys(WITHHELD_RESULTS[slug]?.reasons ?? {}).map(replyFor))];
 
 /** The reason why a result is withheld, or null. */
 export const withheldFor = (slug: string, name: string): string | null =>
@@ -69,7 +72,7 @@ export const withheldFor = (slug: string, name: string): string | null =>
 
 /** What a tool returns in place of a withheld result. */
 export const withheldReply = (program: string, reason: string) => ({
-  error: REASONS[reason].reply,
+  error: replyFor(reason),
   kind: "result_withheld" as const,
   program,
   reason,
@@ -103,20 +106,19 @@ function without(names: readonly string[]): (name: string) => boolean {
 const withheldIn = ({ reasons }: Entry) => Object.values(reasons).flatMap((reason) => reason.outputs);
 const shownIn = (entry: Entry) => without(withheldIn(entry));
 
-/** What stands in an earlier result in place of a value that is withheld for a
- *  reason without words (REASONS): the chat still says it, and the assistant is
- *  told so. */
+/** What stands in an earlier result in place of a value that is withheld for one
+ *  of the SHORT_REPLIES: the chat still says it, and the assistant is told so. */
 export const NO_LONGER_GIVEN = "No longer given. Don't repeat this amount or verdict.";
 
 /** A calculation without the withheld results. In an earlier one that line stands
- *  in place of those without words. */
+ *  in place of those with a short reply. */
 export function withoutWithheld(program: CatalogProgram, result: ShapedResult, earlier = false): ShapedResult {
   const entry = WITHHELD_RESULTS[program.slug];
   if (!entry) return result;
   const kept = shownIn(entry);
   const input = without(entry.inputs);
   const shown = <T extends { name: string }>(all: T[]): T[] =>
-    all.flatMap((one) => (kept(one.name) ? [one] : earlier && !hasWords(program.slug, one.name) ? [{ name: one.name, value: NO_LONGER_GIVEN } as unknown as T] : []));
+    all.flatMap((one) => (kept(one.name) ? [one] : earlier && !inReasons(program.slug, one.name) ? [{ name: one.name, value: NO_LONGER_GIVEN } as unknown as T] : []));
   const outputs = shown(result.outputs);
   const checks = (result.member_checks ?? []).map((m) => (m.checks ? { ...m, checks: shown(m.checks) } : m));
   const member_checks = checks.filter((m) => ((m.same_as ? checks[m.same_as - 1] : m)?.checks ?? []).length > 0);
@@ -148,13 +150,13 @@ export function withoutWithheld(program: CatalogProgram, result: ShapedResult, e
   };
 }
 
-/** Whether a result is withheld for a reason that has words (REASONS). */
-const hasWords = (slug: string, name: string | undefined) => Boolean(name && REASONS[withheldFor(slug, name) ?? ""]?.words);
+/** Whether a result is a credit or the alternative minimum tax (REASONS). */
+const inReasons = (slug: string, name: string | undefined) => Boolean(name && REASONS[withheldFor(slug, name) ?? ""]);
 
 /** Whether an earlier call gave a credit or the alternative minimum tax. */
 export function gaveCredit(slug: string, result: unknown): boolean {
   const { name, outputs } = (result ?? {}) as Partial<ShapedResult> & { name?: string };
-  return [name, ...(Array.isArray(outputs) ? outputs.map((o) => o?.name) : [])].some((one) => hasWords(slug, one));
+  return [name, ...(Array.isArray(outputs) ? outputs.map((o) => o?.name) : [])].some((one) => inReasons(slug, one));
 }
 
 /** An earlier call's result without the values that the tools no longer give:
@@ -166,7 +168,7 @@ export function withoutWithheldResult(program: CatalogProgram, result: unknown):
   const held = result as Partial<ShapedResult> & { name?: string };
   const reason = held.name ? withheldFor(program.slug, held.name) : null;
   // With the line it's still a result, so that the words beside it stay (withoutPausedResults).
-  if (reason) return REASONS[reason].words ? withheldReply(program.slug, reason) : { program: program.slug, name: held.name, value: NO_LONGER_GIVEN };
+  if (reason) return REASONS[reason] ? withheldReply(program.slug, reason) : { program: program.slug, name: held.name, value: NO_LONGER_GIVEN };
   const outputs = Array.isArray(held.outputs) ? held.outputs.filter(Boolean) : [];
   const now = withoutWithheld(program, { citations: [], provenance: {}, ...held, outputs, applied: { notes: [], ...held.applied } } as unknown as ShapedResult, true);
   // A value that was looked up has no list of results: only what comes with it changes.
@@ -216,8 +218,9 @@ const dollars = (value: number) => `${value < 0 ? "-" : ""}$${Math.abs(Math.roun
 
 /** The sentence that says what each federal tax of an answer is for, with the
  *  taxable income and the filing status as the calculation read them, or null.
- *  It gives the amount, unless one tax is all that the answer calculated. */
-export function incomeLine(outcomes: readonly Outcome[]): string | null {
+ *  It gives the amount, unless one tax is all that the answer calculated and the
+ *  text before it speaks of nothing else (`named`). */
+export function incomeLine(outcomes: readonly Outcome[], named = false): string | null {
   let onlyOne = true;
   const amounts = new Map<string, Set<string>>();
   for (const outcome of outcomes.filter(gave)) {
@@ -231,11 +234,11 @@ export function incomeLine(outcomes: readonly Outcome[]): string | null {
     amounts.set(basis, new Set([...(amounts.get(basis) ?? []), ...taxes.map(dollars)]));
   }
   if (amounts.size === 0) return null;
-  if (onlyOne && amounts.size === 1 && !taxedGains(outcomes).some) return `This is ${[...amounts.keys()][0]}`;
+  if (!named && onlyOne && amounts.size === 1 && !taxedGains(outcomes).some) return `This is ${[...amounts.keys()][0]}`;
   return [...amounts].map(([basis, taxes]) => {
     // A $0 beside another amount says nothing.
-    const named = [...taxes].filter((tax) => tax !== "$0" || taxes.size === 1);
-    return `${named.join(", ").replace(/, ([^ ]*)$/, " and $1")} ${named.length > 1 ? "are" : "is"} ${basis}`;
+    const shown = [...taxes].filter((tax) => tax !== "$0" || taxes.size === 1);
+    return `${shown.join(", ").replace(/, ([^ ]*)$/, " and $1")} ${shown.length > 1 ? "are" : "is"} ${basis}`;
   }).join(" ");
 }
 

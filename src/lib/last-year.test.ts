@@ -14,7 +14,7 @@ import { buildSystemPrompt } from "./prompts";
 import { defaultPeriodFor, type Facts } from "./request-builder";
 import type { ChatTurn } from "./snap-household";
 import { createTools } from "./tools";
-import { CREDITS_ANSWER, CREDITS_REPLY, REASONS } from "./withheld-results";
+import { CREDITS_ANSWER, CREDITS_REPLY, SHORT_REPLIES } from "./withheld-results";
 
 const hasEngine = engineAvailable();
 if (process.env.REQUIRE_ENGINE === "1" && !hasEngine) throw new Error("REQUIRE_ENGINE=1 but no hosted or local engine is available");
@@ -176,7 +176,7 @@ describe.skipIf(!hasEngine)("the tools, on the engine", () => {
     // It holds later by the catalog, but the tools don't give it yet.
     for (const period of [undefined, "2026", "2027", "2029"]) {
       const result = await look("senior_deduction", period);
-      expect(result, period).toMatchObject({ kind: "result_withheld", reason: "senior", error: REASONS.senior.reply });
+      expect(result, period).toMatchObject({ kind: "result_withheld", reason: "senior", error: SHORT_REPLIES.senior });
       expect(result).not.toHaveProperty("calculated_year");
     }
     // The brackets change every year: the one of 2026, and it says so.

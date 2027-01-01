@@ -140,13 +140,17 @@ describe("catalog coverage in tool cards", () => {
     expect(html).toContain("Earned income assumption 2");
   });
 
-  it("has no note on the Illinois deferral amount, which the tools don't give", () => {
-    expect(programDisclosures(getProgram("us-il-scretd")!)).toEqual([]);
+  it("says for the Illinois application requirements what the collector may accept, and nothing of the deferral amount", () => {
+    const [freeze, ...others] = programDisclosures(getProgram("us-il-scretd")!);
+    expect(freeze).toContain("When checking the application requirements, Axiom takes eligibility for the senior assessment freeze as proof");
+    expect(freeze).toContain("you'll be 65 by June 1");
+    expect(freeze).toContain("you've owned and lived in an Illinois home for the last three years. Ask your county collector whether they accept it.");
+    expect(others).toEqual([]);
   });
 
-  it.each([["us-oasdi-wage-tax", "1989"]])("shows the notes of %s on the first result after a call that failed (%s)", (slug, year) => {
+  it.each<[string, string, number]>([["us-oasdi-wage-tax", "1989", 2], ["us-il-scretd", "2011", 1]])("shows the notes of %s on the first result after a call that failed (%s)", (slug, year, count) => {
     const notes = programDisclosures(getProgram(slug)!);
-    expect(notes).toHaveLength(2);
+    expect(notes).toHaveLength(count);
     const error = `Axiom has no rule in force for ${year}.`;
     const call = (id: string, result: unknown): ToolInvocation => ({ state: "result", toolCallId: id, toolName: "compute", args: { program: slug }, result });
     const failed = call("failed", { error, kind: "no_formula_version", applied: { disclosures: [...notes, error] } });

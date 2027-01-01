@@ -10,7 +10,7 @@ import { FINBOT_MODEL_NAME } from "./model";
 import { MODEL_PROVIDER, modelDisplayName } from "./model-label";
 import { isPaused, pausedReply } from "./paused-programs";
 import { defaultPeriodFor } from "./request-builder";
-import { CREDITS_REPLY, MINIMUM_TAX_REPLY, NO_LONGER_GIVEN, REASONS, shownProgram } from "./withheld-results";
+import { CREDITS_REPLY, MINIMUM_TAX_REPLY, NO_LONGER_GIVEN, SHORT_REPLIES, shownProgram } from "./withheld-results";
 
 let cached: { key: string; prompt: string } | null = null;
 
@@ -39,9 +39,9 @@ NOT AVAILABLE — Axiom can't calculate the child tax credit, the credit for oth
 - Answer a question that only mentions such a credit as usual, without a look-up and without the reply: whether a refund counts as income or savings for food stamps, for example.
 - Other credits (a State's own, the premium tax credit, credits for child care or education) aren't among these, and none of this applies to them.
 - The same goes for the alternative minimum tax (\`alternative_minimum_tax\`). Its reply: "${MINIMUM_TAX_REPLY}"
-- The same goes for the senior deduction under section 151(d)(5)(C) (\`senior_deduction\`), for every year. Its reply: "${REASONS.senior.reply}" The income above which it gets smaller is given: \`senior_deduction_phaseout_threshold\`.
-- The same goes for income that is left out of the tax under sections 911, 931 and 933 (\`section_911_amount_excluded_from_gross_income\` and the others; the reply: "${REASONS.abroad.reply}") and for combat pay under section 112 (\`amount_excluded_from_gross_income_by_reason_of_section_112\`; the reply: "${REASONS.military.reply}").
-- The same goes for the property tax that seniors in Illinois can defer (\`il_scretd_deferral_amount\` of us-il-scretd; compute refuses it too). Its reply: "${REASONS.property_tax_deferral.reply}" The program's other results are given: read them with lookup_value.
+- The same goes for the senior deduction under section 151(d)(5)(C) (\`senior_deduction\`), for every year. Its reply: "${SHORT_REPLIES.senior}" The income above which it gets smaller is given: \`senior_deduction_phaseout_threshold\`.
+- The same goes for income that is left out of the tax under sections 911, 931 and 933 (\`section_911_amount_excluded_from_gross_income\` and the other amounts; the reply: "${SHORT_REPLIES.abroad}") and for combat pay under section 112 (\`amount_excluded_from_gross_income_by_reason_of_section_112\`; the reply: "${SHORT_REPLIES.military}"). Whether section 931 names a territory is given (\`possession_is_specified_possession\`), and so are its results on deductions and credits.
+- The same goes for the property tax that seniors in Illinois can defer (\`il_scretd_deferral_amount\` of us-il-scretd; compute refuses it too). Its reply: "${SHORT_REPLIES.property_tax_deferral}" The program's other results are given: read them with lookup_value.
 - An earlier result in this chat can say "${NO_LONGER_GIVEN}" in place of a value, and an earlier answer can still state that value. Don't repeat it, also not when the user asks what it was, and calculate nothing with it. When the user asks for it, look it up once, as above.
 - us-fiit gives the federal income tax before credits. Call it that: it isn't the tax the user will owe, and says nothing about a refund. Never take a credit off it.
 - Under every federal tax result the app prints that credits and the alternative minimum tax aren't in it, and whom to ask. Don't write that yourself.

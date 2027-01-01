@@ -16,6 +16,8 @@
  * - An answer in which a tool refused a credit or the alternative minimum tax
  *   ends with its reply. Where nothing was calculated beside it, a line that
  *   names one and holds a dollar amount is taken out.
+ * - After all of that come the replies on the other results that no tool gives
+ *   (SHORT_REPLIES), once each. They change nothing that stands before them.
  * - In an answer in which a tool refused a paused State's SNAP, a line with a
  *   SNAP word and a dollar amount is taken out. No other answer's text is
  *   changed.
@@ -37,7 +39,7 @@ import { givenLines, type Given } from "./snap-given";
 import { isOtherResult } from "./snap-member-facts";
 import { SNAP_TABLE_VALUES, type ChatTurn } from "./snap-household";
 import { STATE_NAMES } from "./state-names";
-import { creditsLine, gaveCredit, incomeLine, REASONS, withoutWithheldResult } from "./withheld-results";
+import { creditsLine, gaveCredit, incomeLine, REASONS, SHORT_REPLIES, withoutWithheldResult } from "./withheld-results";
 
 const SNAP = /\b(snap|food[- ]?stamps?|food (assistance|benefits?)|nutrition assistance|calfresh|ebt)\b/i;
 /** Cash assistance in an earlier answer, by the names of the States' programs. */
@@ -85,10 +87,6 @@ function withheldIn({ result }: ToolOutcome): string[] {
   const { kind, reason, extra_outputs_errors } = fields(result);
   return [{ kind, reason }, ...list(extra_outputs_errors)].flatMap((refused) => (refused.kind === "result_withheld" ? [String(refused.reason)] : []));
 }
-
-/** Whether a tool withheld a result in this call for which an answer keeps every
- *  sentence (REASONS), as it does beside a result. */
-const keepsWords = (outcome: ToolOutcome) => withheldIn(outcome).some((reason) => REASONS[reason] && !REASONS[reason].words);
 
 /** The program a call calculated a result for, or null. */
 const calculatedFor = ({ toolName, args, result }: ToolOutcome) =>
@@ -191,7 +189,7 @@ function withoutWithheld<M extends ChatMessage>(messages: readonly M[]): readonl
   return cut.map((message, i) => {
     if (message.role !== "assistant") return message;
     const text = (words: string) => {
-      const kept = words.split("\n").filter((line) => !(REASONS.credits.words!.test(line) && (held.has(turns[i]) || DOLLARS.test(line)))).join("\n");
+      const kept = words.split("\n").filter((line) => !(REASONS.credits.words.test(line) && (held.has(turns[i]) || DOLLARS.test(line)))).join("\n");
       return kept.trim() || !words.trim() ? kept : REASONS.credits.answer;
     };
     const rest = withParts(message, (part) => (part.type === "text" && typeof part.text === "string" ? { ...part, text: text(part.text) } : part));
@@ -303,6 +301,8 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
      *  was calculated, and so was one for a full month. */
     const month = { withheld: false, first: false, full: false };
     let [wrote, smallerAllowance, benefit] = [false, false, false];
+    /** Whether words of the assistant's are in the answer, and whether it was ended. */
+    let [spoke, ended] = [false, false];
     let closing: TextStreamPart<TOOLS> | undefined;
     let held = "";
     let sent = "";
@@ -350,13 +350,17 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
       }
     };
     /** The results whose reply ends the answer: a tool refused one in it. The line
-     *  under a federal tax says it for the credits and the alternative minimum tax. */
-    const withheld = () => {
-      const line = creditsLine(outcomes) !== null;
-      return Object.keys(REASONS).filter((reason) => refused.has(reason) && !(line && REASONS[reason].under_tax));
+     *  under a federal tax says it for all of them. */
+    const withheld = () => (creditsLine(outcomes) ? [] : Object.keys(REASONS).filter((reason) => refused.has(reason)));
+    /** The replies on the other results that a tool withheld (SHORT_REPLIES). */
+    const shortReplies = () => [...new Set(Object.keys(SHORT_REPLIES).filter((reason) => refused.has(reason)).map((reason) => SHORT_REPLIES[reason]))];
+    /** They come last, once, after everything that release() writes. */
+    const ending = (): string => {
+      if (ended) return "";
+      ended = true;
+      const replies = shortReplies().filter((words) => !holds(sent, words));
+      return [...(sent.trim() && replies.length > 0 ? [""] : []), ...replies].join("\n\n");
     };
-    /** Whether the text waits for the end, where a line can go. */
-    const waits = () => withheld().some((reason) => REASONS[reason].words);
     /** The refusals to show. Once the chat has a result for a program, only a
      *  paused State's, a member's and the question are; the model reads the
      *  others. */
@@ -374,14 +378,15 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
       }
       // The question is the whole reply, unless the answer calculated something.
       // Only the reply on cash assistance stays beside it, also without a tool call.
-      const stands = (one: ToolOutcome) => (calculatedFor(one) !== null && !asked.has(snapResultFor(one) ?? "")) || list(fields(one.result).other_results).length > 0 || keepsWords(one);
+      const stands = (one: ToolOutcome) => (calculatedFor(one) !== null && !asked.has(snapResultFor(one) ?? "")) || list(fields(one.result).other_results).length > 0;
       if (replies.length > paused.size && !outcomes.some(stands)) {
         const written = Object.keys(PAUSED_PROGRAMS).filter((slug) => !isSnapSlug(slug)).map(pausedReply).filter((reply) => text.includes(reply) && !sent.includes(reply));
         text = written.join("\n\n");
       }
-      if (waits() && !outcomes.some((one) => calculatedFor(one) || keepsWords(one))) {
-        text = text.split("\n").filter((line) => !(DOLLARS.test(line) && Object.values(REASONS).some(({ words }) => words?.test(line)))).join("\n");
+      if (withheld().length > 0 && !outcomes.some(calculatedFor)) {
+        text = text.split("\n").filter((line) => !(DOLLARS.test(line) && Object.values(REASONS).some(({ words }) => words.test(line)))).join("\n");
       }
+      spoke ||= text.trim() !== "";
       for (const reply of new Set(replies)) {
         if (sent.includes(reply)) text = text.replace(reply, "");
         else if (atEnd && !text.includes(reply)) text = [reply, text].filter((t) => t.trim()).join("\n\n");
@@ -396,7 +401,8 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
         given.forEach((one, i) => { given[i] = { ...one, printed_notes: one.printed_notes?.filter((words) => !holdsNote(sent + text, words)) }; });
       }
       if (atEnd && given.length > 0 && (sent + text).trim()) text = `${text.trimEnd()}\n\n${givenLines(given, (words) => holdsNote(sent + text, words))}`;
-      const ends = atEnd ? [...((sent + text).trim() ? [incomeLine(outcomes), creditsLine(outcomes)] : []), ...withheld().map((reason) => REASONS[reason].answer)] : [];
+      // The tax is named where its line stands beside another reply, or beside no words of the assistant's.
+      const ends = atEnd ? [incomeLine(outcomes, !spoke || shortReplies().length > 0), creditsLine(outcomes), ...withheld().map((reason) => REASONS[reason].answer)] : [];
       for (const words of ends) if (words && !holds(sent + text, words)) text = `${text.trimEnd()}\n\n${words}`.trimStart();
       if (text.trim() === "") return "";
       if (sent && !/\s$/.test(sent) && !/^\s/.test(text)) text = `\n\n${text}`;
@@ -407,8 +413,9 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
       transform(part, controller) {
         if (part.type === "text-delta") {
           wrote ||= part.textDelta.trim() !== "";
-          if ((aboutSnap && given.length === 0) || paused.size > 0 || refusals.size > 0 || barred.size > 0 || uncorrected.size > 0 || waits()) held += part.textDelta;
+          if ((aboutSnap && given.length === 0) || paused.size > 0 || refusals.size > 0 || barred.size > 0 || uncorrected.size > 0 || withheld().length > 0) held += part.textDelta;
           else {
+            spoke ||= part.textDelta.trim() !== "";
             sent += part.textDelta;
             controller.enqueue(part);
           }
@@ -420,16 +427,21 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
           // What names a withheld result waits for the end, so that no reply and no
           // break comes between two pieces of it.
           const between = part.type === "step-finish" && !last;
-          const text = between && waits() ? "" : release(last);
+          const text = between && withheld().length > 0 ? "" : release(last);
           if (text) controller.enqueue({ type: "text-delta", textDelta: text });
-          if (last) given.length = 0;
+          if (last) {
+            given.length = 0;
+            // What release() adds at a second look stands before the short replies too.
+            const rest = release(true) + ending();
+            if (rest) controller.enqueue({ type: "text-delta", textDelta: rest });
+          }
         }
         // With the sentence to come, the closing event waits for the last text.
         if (part.type === "finish" && wrote && smallerAllowance && !benefit) closing = part;
         else controller.enqueue(part);
       },
       flush(controller) {
-        const text = release(true);
+        const text = release(true) + ending();
         if (text) controller.enqueue({ type: "text-delta", textDelta: text });
         if (!closing) return;
         // Text of its own: what stands before it isn't touched.

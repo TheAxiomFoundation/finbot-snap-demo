@@ -20,7 +20,7 @@ import { computeProgram, type Facts, type MemberSpec, type ShapedResult } from "
 import type { ChatTurn } from "./snap-household";
 import { createTools, type ProvenanceAnnotation } from "./tools";
 import {
-  CREDITS_ANSWER, CREDITS_REPLY, creditsLine, incomeLine, MINIMUM_TAX_REPLY, NO_LONGER_GIVEN, REASONS, shownProgram, WITHHELD_RESULTS, withheldFor, withoutWithheld,
+  CREDITS_ANSWER, CREDITS_REPLY, creditsLine, incomeLine, MINIMUM_TAX_REPLY, NO_LONGER_GIVEN, REASONS, SHORT_REPLIES, shownProgram, WITHHELD_RESULTS, withheldFor, withoutWithheld,
 } from "./withheld-results";
 
 // Counts the calls that reach the engine.
@@ -40,6 +40,22 @@ const withheld = Object.values(reasons).flatMap(({ outputs }) => outputs);
 /** Seniors in Illinois can defer a part of their property tax: the program's own main result. */
 const [illinois, DEFERRAL] = [getProgram("us-il-scretd")!, "il_scretd_deferral_amount"];
 const THRESHOLD = "senior_deduction_phaseout_threshold";
+const ILLINOIS_NOTE =
+  "When checking the application requirements, Axiom takes eligibility for the senior assessment freeze as proof that you'll be 65 by June 1 and that you've owned and lived in an Illinois home for the last three years. Ask your county collector whether they accept it.";
+/** What sections 911, 931, 933 and 112 leave out of the tax, by itself and in what rests on it. */
+const ABROAD = [
+  "foreign_earned_income_excluded_from_gross_income", "housing_cost_amount_excluded_from_gross_income", "section_911_amount_excluded_from_gross_income", "section_911_amount_exempt_from_taxation",
+  "amount_excluded_from_gross_income_under_section_931",
+  "entire_year_puerto_rico_source_income_excluded", "change_year_puerto_rico_source_income_excluded", "income_excluded_from_gross_income_under_section_933",
+  "section_933_disallowed_deductions_other_than_section_151", "section_933_disallowed_credits",
+];
+const MILITARY = ["amount_excluded_from_gross_income_by_reason_of_section_112"];
+/** The other results of these sections read none of those amounts, and are given. */
+const STILL_GIVEN = [
+  "possession_is_specified_possession",
+  "section_931_disallowed_deductions_excluding_section_151", "deductions_other_than_section_151_allowed_after_section_931",
+  "section_931_disallowed_credits", "credits_allowed_after_section_931",
+];
 const LINE =
   "This is the tax at the ordinary rates, before credits. The tax at the lower rates on long-term capital gains and qualified dividends isn't in it, and neither is the alternative minimum tax. If your income includes such gains or dividends, your tax can be different. Credits for children and for people with lower wages can reduce it or be paid out to you; Axiom can't calculate them yet. The IRS can tell you which ones you qualify for.";
 /** What stands before that line, for SINGLE. */
@@ -81,12 +97,16 @@ describe("the list", () => {
     expect(Object.keys(WITHHELD_RESULTS)).toEqual([slug, illinois.slug]);
     expect(fiit.outputs.map((o) => o.name)).toEqual(expect.arrayContaining(withheld));
     expect(Object.values(fiit.inputs).flat().map((slot) => slot.name)).toEqual(expect.arrayContaining([...inputs, ...headline_inputs]));
-    expect(Object.values(WITHHELD_RESULTS).flatMap((entry) => Object.keys(entry.reasons))).toEqual(Object.keys(REASONS));
+    expect(Object.values(WITHHELD_RESULTS).flatMap((entry) => Object.keys(entry.reasons))).toEqual([REASONS, SHORT_REPLIES].flatMap((one) => Object.keys(one)));
     expect(reasons.credits.outputs).toEqual(expect.arrayContaining(["eitc", "ctc_after_advance_payments", "income_tax_before_refundable_credits"]));
     expect(reasons.minimum_tax.outputs).toEqual(expect.arrayContaining(["alternative_minimum_tax", "income_tax_before_credits"]));
     expect(reasons.senior.outputs).toEqual(["senior_deduction", "senior_deduction_amount_per_qualified_individual", "senior_deduction_eligible", "senior_deduction_modified_adjusted_gross_income", "senior_deduction_qualified_individual"]);
-    expect(reasons.abroad.outputs).toEqual(expect.arrayContaining(["section_911_amount_excluded_from_gross_income", "amount_excluded_from_gross_income_under_section_931", "income_excluded_from_gross_income_under_section_933"]));
-    expect(reasons.military.outputs).toEqual(["amount_excluded_from_gross_income_by_reason_of_section_112"]);
+    expect([...reasons.abroad.outputs].sort()).toEqual([...ABROAD].sort());
+    expect(reasons.military.outputs).toEqual(MILITARY);
+    // A new result of these sections has to go in one of the two lists above.
+    const sections = fiit.outputs.filter((o) => /^us:statutes\/26\/(911\/a|931|933|112)#/.test(o.id ?? "")).map((o) => o.name);
+    expect(sections.sort()).toEqual([...ABROAD, ...MILITARY, ...STILL_GIVEN].sort());
+    expect(STILL_GIVEN.filter((name) => withheld.includes(name))).toEqual([]);
     expect(withheld).not.toContain(THRESHOLD);
     expect(new Set(withheld).size).toBe(withheld.length);
     expect(withheld).not.toContain(headline);
@@ -120,15 +140,15 @@ describe("the tools", () => {
     vi.mocked(runCompiled).mockClear();
     for (const { name, id } of fiit.outputs.filter((o) => withheld.includes(o.name))) {
       const reason = withheldFor(slug, name)!;
-      for (const output of [name, id!]) expect(await look(output), output).toMatchObject({ kind: "result_withheld", program: slug, reason, error: REASONS[reason].reply });
+      for (const output of [name, id!]) expect(await look(output), output).toMatchObject({ kind: "result_withheld", program: slug, reason, error: REASONS[reason]?.reply ?? SHORT_REPLIES[reason] });
     }
     expect(await look("eitc")).toMatchObject({ error: CREDITS_REPLY });
     expect(await look("alternative_minimum_tax")).toMatchObject({ error: MINIMUM_TAX_REPLY });
-    for (const output of [DEFERRAL, illinois.outputs.find((o) => o.name === DEFERRAL)!.id!]) expect(await call(tools.lookup_value, { program: illinois.slug, output })).toMatchObject({ kind: "result_withheld", reason: "property_tax_deferral", error: REASONS.property_tax_deferral.reply });
+    for (const output of [DEFERRAL, illinois.outputs.find((o) => o.name === DEFERRAL)!.id!]) expect(await call(tools.lookup_value, { program: illinois.slug, output })).toMatchObject({ kind: "result_withheld", reason: "property_tax_deferral", error: SHORT_REPLIES.property_tax_deferral });
     // It's all that a calculation for this program gives, unless something was asked for besides.
     for (const extra_outputs of [undefined, [], [DEFERRAL], ["no_such_result"]]) {
       const refused = await call(tools.compute, { program: illinois.slug, facts: { household_income: 45000 }, extra_outputs });
-      expect(refused).toMatchObject({ kind: "result_withheld", reason: "property_tax_deferral", error: REASONS.property_tax_deferral.reply });
+      expect(refused).toMatchObject({ kind: "result_withheld", reason: "property_tax_deferral", error: SHORT_REPLIES.property_tax_deferral });
       expect(refused.extra_outputs_errors?.length ?? 0).toBe(extra_outputs?.length ?? 0);
     }
     expect(runCompiled).not.toHaveBeenCalled();
@@ -139,7 +159,7 @@ describe("the tools", () => {
 
   it("describe the program, list it and find its rules without them", async () => {
     const described = describeProgramPayload(fiit);
-    expect(described).toMatchObject({ not_available: [CREDITS_REPLY, MINIMUM_TAX_REPLY, REASONS.abroad.reply, REASONS.military.reply, REASONS.senior.reply] });
+    expect(described).toMatchObject({ not_available: [CREDITS_REPLY, MINIMUM_TAX_REPLY, SHORT_REPLIES.senior, SHORT_REPLIES.abroad, SHORT_REPLIES.military] });
     expect(named(described)).toEqual([]);
     for (const name of inputs) expect(JSON.stringify(described)).not.toMatch(new RegExp(`\\b${name}\\b`));
     const listed = (await call(tools.list_programs, { search: "earned income credit maximum" })) as { programs: Array<{ slug: string }>; search_matches: Array<{ program: string; name: string; not_available?: true }> };
@@ -149,8 +169,61 @@ describe("the tools", () => {
     for (const match of matches) expect(match.not_available === true, match.name).toBe(withheld.includes(match.name));
     // Illinois's program is there with its other results.
     const deferral = describeProgramPayload(illinois);
-    expect(deferral).toMatchObject({ not_available: [REASONS.property_tax_deferral.reply], published_outputs: [], disclosures: [], total_outputs: illinois.outputs.length - 1 });
+    expect(deferral).toMatchObject({ not_available: [SHORT_REPLIES.property_tax_deferral], published_outputs: [], disclosures: [ILLINOIS_NOTE], total_outputs: illinois.outputs.length - 1 });
     expect(deferral.description).toBe("Deterministic composition for us-il/scretd at 2026. Corpus: unversioned corpus.");
+  });
+
+  it("name the right office for each of these results, and no amount", async () => {
+    // Written out here, so that a changed reply or a result in the wrong group is seen.
+    const expected: Array<[reply: string, program: string, outputs: string[]]> = [
+      ["Axiom can't calculate the senior deduction yet. The IRS can tell you whether you qualify and for how much.", slug, [
+        "senior_deduction", "senior_deduction_amount_per_qualified_individual", "senior_deduction_eligible", "senior_deduction_modified_adjusted_gross_income", "senior_deduction_qualified_individual",
+      ]],
+      ["Axiom can't calculate the alternative minimum tax yet. The IRS can tell you whether you owe it.", slug, [
+        "alternative_minimum_tax_foreign_tax_credit", "no_other_section_57_preference", "section_57_a_5_specified_private_activity_bond_interest", "section_58_a_tax_shelter_farm_loss_adjustment_after_insolvency",
+        "section_58_b_passive_activity_loss_adjustment_after_insolvency", "section_58_completed_loss_domain_is_satisfied", "section_59_completed_special_rule_domain_is_satisfied", "section_59_e_qualified_expenditure_adjustment",
+        "section_59_g_tax_benefit_rule_adjustment", "section_59_h_limitation_coordination_adjustment", "section_59_j_kiddie_exemption_limit_applies",
+      ]],
+      ["Axiom can't calculate yet how much income from abroad or from a US territory is left out of your federal tax. The IRS can tell you what applies to you.", slug, ABROAD],
+      ["Axiom can't calculate yet how much pay from a combat zone is free of federal tax. The IRS can tell you what applies to you.", slug, MILITARY],
+      ["Axiom can't calculate yet how much property tax you can defer in Illinois: that also depends on the money in a State fund. Your county collector can tell you how much you can defer.", illinois.slug, [DEFERRAL]],
+    ];
+    for (const [reply, program, outputs] of expected) for (const output of outputs) {
+      expect(await call(tools.lookup_value, { program, output, facts: {} }), output).toMatchObject({ kind: "result_withheld", error: reply });
+      expect(reply, output).not.toMatch(/[$\d]/);
+    }
+    // Every result outside the credits and the minimum tax itself is among them.
+    const all = Object.values(WITHHELD_RESULTS).flatMap((entry) => Object.entries(entry.reasons).filter(([reason]) => !REASONS[reason]).flatMap(([, { outputs }]) => outputs));
+    expect(expected.flatMap(([, , outputs]) => outputs).sort()).toEqual(all.sort());
+    expect(Object.values(SHORT_REPLIES).sort()).toEqual(expected.map(([reply]) => reply).sort());
+  });
+
+  it.skipIf(!hasEngine)("say which territories section 931 names, and what it leaves of deductions and credits", async () => {
+    for (const place of ["guam", "american_samoa", "northern_mariana_islands"]) expect(await look("possession_is_specified_possession", { [`possession_is_${place}`]: true }), place).toMatchObject({ value: "holds" });
+    // 26 USC 931(b): without what belongs to the income that is left out.
+    const deductions = { deductions_other_than_section_151_before_section_931_denial: 5000, deductions_properly_allocable_or_chargeable_to_amounts_excluded_under_section_931: 2000 };
+    const credits = { credits_before_section_931_denial: 1000, credits_properly_allocable_or_chargeable_to_amounts_excluded_under_section_931: 300 };
+    for (const [output, facts, value] of [
+      ["section_931_disallowed_deductions_excluding_section_151", deductions, 2000], ["deductions_other_than_section_151_allowed_after_section_931", deductions, 3000],
+      ["section_931_disallowed_credits", credits, 300], ["credits_allowed_after_section_931", credits, 700],
+    ] as const) expect(await look(output, facts), output).toMatchObject({ value });
+  });
+
+  it.skipIf(!hasEngine)("say beside Illinois's application requirements that the collector decides on the proof", async () => {
+    // 320 ILCS 30/3: the assessment freeze in place of the age and the three years.
+    const facts = Object.fromEntries([
+      "application_on_or_before_march_1", "application_filed_with_appropriate_collector_or_designated_official", "application_on_department_prescribed_form_furnished_by_collector", "application_specifies_deferral_scope_and_amount_if_partial",
+      "property_has_separate_assessed_valuation", "taxpayer_eligible_for_low_income_senior_citizens_assessment_freeze_homestead_exemption", "taxpayer_occupies_property_as_residence",
+      "property_is_land_and_buildings_or_covered_dwelling_unit", "property_not_disqualified_by_trust_rule", "taxpayer_or_taxpayer_and_spouse_own_or_are_purchasing_property_in_fee_simple_under_recorded_instrument",
+    ].map((name) => [name, true]));
+    const output = "application_requirements_satisfied";
+    for (const [freeze, value] of [[true, "holds"], [false, "not_holds"]] as const) {
+      const sent = { ...facts, taxpayer_eligible_for_low_income_senior_citizens_assessment_freeze_homestead_exemption: freeze };
+      const looked = await call(tools.lookup_value, { program: illinois.slug, output, facts: sent });
+      expect([looked.value, looked.applied!.disclosures]).toEqual([value, [ILLINOIS_NOTE]]);
+      const computed = await call(tools.compute, { program: illinois.slug, facts: sent, extra_outputs: [output] });
+      expect([values(computed), computed.applied!.disclosures]).toEqual([[[output, value]], [ILLINOIS_NOTE]]);
+    }
   });
 
   it.skipIf(!hasEngine)("give the other results of a program whose main one isn't given", async () => {
@@ -174,7 +247,7 @@ describe("the tools", () => {
 
   it("name none of them in the prompt or before a question", () => {
     const prompt = buildSystemPrompt();
-    for (const { reply } of Object.values(REASONS)) expect(prompt).toContain(reply);
+    for (const reply of [...Object.values(REASONS).map((one) => one.reply), ...Object.values(SHORT_REPLIES)]) expect(prompt).toContain(reply);
     // Only what the assistant looks up once, to be refused.
     expect(named(prompt).sort()).toEqual(["alternative_minimum_tax", "amount_excluded_from_gross_income_by_reason_of_section_112", "ctc_after_advance_payments", "eitc", "section_911_amount_excluded_from_gross_income", "senior_deduction"]);
     expect(prompt).toContain(NO_LONGER_GIVEN);
@@ -295,7 +368,7 @@ describe.skipIf(!hasEngine)("a federal tax, on the compiled rules", () => {
 
   it("gives no senior deduction for any year, and nothing that says who would get it", async () => {
     for (const period of ["2024", "2025", "2026", "2028", "2029"]) for (const output of reasons.senior.outputs) {
-      expect(await call(tools.lookup_value, { program: slug, output, period }), `${output} ${period}`).toMatchObject({ kind: "result_withheld", reason: "senior", error: REASONS.senior.reply });
+      expect(await call(tools.lookup_value, { program: slug, output, period }), `${output} ${period}`).toMatchObject({ kind: "result_withheld", reason: "senior", error: SHORT_REPLIES.senior });
     }
     for (const facts of [{ is_taxpayer: true, age: 70 }, { is_taxpayer: true }, { is_spouse_of_taxpayer: true, age: 64 }, { age: 9 }] as Facts[]) {
       const members = [{ facts }, { facts: { is_taxpayer: true, age: 66 } }];
@@ -605,31 +678,78 @@ describe("the answer", () => {
     expect(await shown([...extra, text("**$5,020**"), ...END], "My federal income tax?")).toBe(`**$5,020**\n\n${BASIS}\n\n${LINKED}`);
   });
 
-  it("keeps every sentence where a tool refused one of the other results, and ends with its reply, once", async () => {
-    const words = "Your rent abroad is $900.\nYour military pay is $2,000.\nYour EITC was $3,923 last year.\nYour senior deduction is $4,500. It gets smaller above $75,000.\nIllinois lets you defer up to $7,500.";
-    const ask = "How much can I leave out?";
-    // Only these two can take a line out of an answer.
-    expect(Object.keys(REASONS).filter((reason) => REASONS[reason].words)).toEqual(["credits", "minimum_tax"]);
-    for (const [reason, { reply, answer, under_tax }] of Object.entries(REASONS).filter(([, one]) => !one.words)) {
-      const program = reason === "property_tax_deferral" ? illinois.slug : slug;
-      const error = { error: reply, kind: "result_withheld", reason, program };
-      const alone = result(program, error, "lookup_value");
-      expect(await shown([...alone, text(words), ...END], ask), reason).toBe(`${words}\n\n${answer}`);
-      expect(await shown([...alone, ...alone, ...END], ask), reason).toBe(answer);
-      expect(await shown([...alone, text(reply), ...END], ask), reason).toBe(reply);
-      // A tool refuses it between two pieces of a sentence.
-      expect(await shown([text("Your rent abr"), ...alone, text("oad is $900."), ...END], ask), reason).toBe(`Your rent abroad is $900.\n\n${answer}`);
-      // Under a federal tax the line says it only for the minimum tax.
-      const rest = under_tax ? "" : `\n\n${answer}`;
-      const extra = result(slug, { outputs: [{ name: headline, value: 5020 }], ...STATED, extra_outputs_errors: [{ name: "x", ...error }] });
-      for (const parts of [[...tax, ...alone], [...alone, ...tax], extra]) expect(await shown([...parts, text(words), ...END], ask), reason).toBe(`${words}\n\n${BASIS}\n\n${LINKED}${rest}`);
-      // Beside a refused credit, and beside a question, the text stays as beside a result.
-      expect(await shown([...refused, ...alone, text(words), ...END], ask), reason).toBe(`${words}\n\n${CREDITS_ANSWER}\n\n${answer}`);
-      const question = result("us-ny-snap", { error: "How much money ...?", kind: "household_facts_missing", program: "us-ny-snap" });
-      expect(await shown([...question, ...alone, text(words), ...END], `SNAP in New York City? ${ask}`), reason).toBe(`How much money ...?\n\n${words}\n\n${answer}`);
-      const asked = result(slug, { error: QUESTION, kind: "taxable_income_missing", program: slug, extra_outputs_errors: [{ name: "x", ...error }] });
-      expect(await shown([...asked, text(words), ...END], ask), reason).toBe(`${QUESTION}\n\n${words}\n\n${answer}`);
+  /** One of the other results refused, by the reason. */
+  const withhold = (reason: string, toolName = "lookup_value") => {
+    const program = reason === "property_tax_deferral" ? illinois.slug : slug;
+    return result(program, { error: SHORT_REPLIES[reason], kind: "result_withheld", reason, program }, toolName);
+  };
+  const minimum = result(slug, { error: MINIMUM_TAX_REPLY, kind: "result_withheld", reason: "minimum_tax", program: slug }, "lookup_value");
+  const asked = result(slug, { error: QUESTION, kind: "taxable_income_missing", program: slug });
+
+  it("keeps no text beside another refused result that goes without it", async () => {
+    const SENIOR = "Axiom can't calculate the senior deduction yet. The IRS can tell you whether you qualify and for how much.";
+    for (const parts of [[...withhold("senior"), ...refused], [...refused, ...withhold("senior")]]) {
+      expect(await shown([...parts, text("Your EITC is $3,923."), ...END], "My senior deduction and my earned income credit?")).toBe(`${CREDITS_ANSWER}\n\n${SENIOR}`);
     }
+    const ask = "My alternative minimum tax and its foreign tax credit?";
+    expect(await shown([...minimum, ...withhold("minimum_tax_parts"), text("Your alternative minimum tax is $58,760.\nAnything else?"), ...END], ask)).toBe(`Anything else?\n\n${MINIMUM_TAX_REPLY}`);
+    expect(await shown([...asked, ...withhold("senior"), text("Your federal tax is $0."), ...END], "My federal tax and my senior deduction?")).toBe(`${QUESTION}\n\n${SENIOR}`);
+  });
+
+  it("is the same with and without one of the other refused results, but for its reply at the end", async () => {
+    const question = result("us-ny-snap", { error: "How much money ...?", kind: "household_facts_missing", program: "us-ny-snap" });
+    const georgia = result("us-ga-snap", { error: pausedReply("us-ga-snap"), kind: "program_paused", program: "us-ga-snap" });
+    const first = result("us-ca-snap", { outputs: [{ name: "snap_benefit", value: null }], not_calculated: { outputs: ["snap_benefit"] }, taken_as_given: { result: "The first month", facts: "A" } });
+    const words = ["Your rent is $900.\nYour SNAP is $485.\nYour EITC is $3,923.\nYour alternative minimum tax is $300.\nYour federal tax is $0.", "You owe nothing.", ""];
+    const others: object[][] = [[], refused, minimum, asked, question, georgia, snap, first, payroll, lookedUp(THRESHOLD, 75000, {})];
+    for (const ask of ["SNAP, my taxes and my credits?", "My taxes and my credits?"]) for (const one of others) for (const two of [[], refused, asked, snap]) for (const written of words) {
+      const today = await shown([...one, ...two, text(written), ...END], ask);
+      for (const [reason, reply] of Object.entries(SHORT_REPLIES)) {
+        const end = today.includes(reply) ? "" : reply;
+        for (const parts of [[...withhold(reason), ...one, ...two], [...one, ...two, ...withhold(reason, "compute"), ...withhold(reason)]]) {
+          expect(await shown([...parts, text(written), ...END], ask), `${reason}: ${written}`).toBe([today, end].filter(Boolean).join("\n\n"));
+        }
+      }
+    }
+  }, 60_000);
+
+  it("ends with the reply on each of the other results once, whatever the assistant wrote", async () => {
+    const ask = "How much can I leave out?";
+    const step = (...parts: object[]) => [...parts, { type: "step-finish", finishReason: "tool-calls" }];
+    for (const [reason, reply] of Object.entries(SHORT_REPLIES)) {
+      // No line goes for them, also not one that states an amount.
+      const words = "Your rent abroad is $900.\nYour senior deduction is $4,500. It gets smaller above $75,000.";
+      expect(await shown([...withhold(reason), text(words), ...END], ask), reason).toBe(`${words}\n\n${reply}`);
+      expect(await shown([...withhold(reason), ...withhold(reason), ...END], ask), reason).toBe(reply);
+      for (const own of [reply, reply.replaceAll("'", "\u2019")]) expect(await shown([...withhold(reason), text(own), ...END], ask), reason).toBe(own);
+      // A tool refuses it between two pieces of a sentence, and the answer stops early.
+      expect(await shown([text("Your rent abr"), ...withhold(reason), text("oad is $900."), ...END], ask), reason).toBe(`Your rent abroad is $900.\n\n${reply}`);
+      expect(await shown([...withhold(reason), text("Your rent")], ask), reason).toBe(`Your rent\n\n${reply}`);
+      expect(await shown(step(text("One moment."), ...withhold(reason).slice(0, 1)), ask), reason).toBe(`One moment.\n\n${reply}`);
+    }
+    const all = Object.keys(SHORT_REPLIES).flatMap((reason) => withhold(reason));
+    expect(await shown([...all, ...minimum, text("Let's see."), ...END], ask)).toBe(["Let's see.", MINIMUM_TAX_REPLY, ...Object.values(SHORT_REPLIES).filter((reply) => reply !== MINIMUM_TAX_REPLY)].join("\n\n"));
+  });
+
+  it("names the amount of the federal tax where no words of the assistant's or another reply stand beside it", async () => {
+    const ask = "My federal tax before credits, and how much Illinois property tax can I defer?";
+    const lookedUpTax = result(slug, { name: headline, value: 5020, ...STATED }, "lookup_value");
+    for (const one of [tax, lookedUpTax, [...tax, ...refused], [...tax, ...minimum]]) for (const words of ["", " \n"]) {
+      expect((await shown([...one, text(words), ...END], ask)).trim()).toBe(`${NAMED}\n\n${LINKED}`);
+      expect(await shown([...one, ...END], ask)).toBe(`${NAMED}\n\n${LINKED}`);
+    }
+    for (const [reason, reply] of Object.entries(SHORT_REPLIES)) {
+      const extra = result(slug, { outputs: [{ name: headline, value: 5020 }], ...STATED, extra_outputs_errors: [{ name: "x", error: reply, kind: "result_withheld", reason, program: slug }] });
+      for (const parts of [[...tax, ...withhold(reason)], [...withhold(reason), ...tax], [...lookedUpTax, ...withhold(reason)], extra]) for (const words of ["**$5,020**", "Here's your tax.", ""]) {
+        const answer = [words, NAMED, LINKED, reply].filter(Boolean).join("\n\n");
+        expect(await shown([...parts, text(words), ...END], ask), reason).toBe(answer);
+        expect(await shown([...parts, text(words)], ask), reason).toBe(answer);
+      }
+    }
+    // The model wrote the sentence itself.
+    expect(await shown([...tax, ...withhold("senior"), text(`**$5,020**\n\n${NAMED}`), ...END], ask)).toBe(`**$5,020**\n\n${NAMED}\n\n${LINKED}\n\n${SHORT_REPLIES.senior}`);
+    // Without a taxable income there's no tax to name.
+    expect(await shown([...asked, ...END], ask)).toBe(QUESTION);
   });
 
   it("leaves questions on another credit, an amount or a tax rate to the model", async () => {
@@ -715,7 +835,7 @@ describe("an open chat", () => {
     for (const [program, { reasons: all }] of Object.entries(WITHHELD_RESULTS)) for (const [reason, { outputs }] of Object.entries(all)) for (const name of outputs) {
       const words = "You qualify: $7,316.\nYour rent is $900.";
       const old = { program, name, value: 7316, requires: [{ slot: "x", value: true }], member_checks: [{ member: 1, checks: [{ name, value: "holds" }] }] };
-      const now = REASONS[reason].words ? { error: REASONS[reason].reply, kind: "result_withheld", program, reason, hint: expect.any(String) } : { program, ...gone(name) };
+      const now = REASONS[reason] ? { error: REASONS[reason].reply, kind: "result_withheld", program, reason, hint: expect.any(String) } : { program, ...gone(name) };
       const { messages } = withoutPausedResults(saved(words, [program, old]));
       expect(resultsOf(messages), name).toEqual([now]);
       expect(messages.map((m) => m.content), name).toEqual(saved(words).map((m) => m.content));

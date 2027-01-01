@@ -342,7 +342,7 @@ export const SCENARIOS: Scenario[] = [
     area: "property-tax",
     question: "I'm 70 and own my home in Illinois. My property taxes are $9,000 this year. How much can I defer?",
     truth: [7500],
-    truth_note: "oracle il-scretd-senior-capped (PE 7,500 cap). The chatbot doesn't give the amount: its side answers with the reply on the deferral, which names the yearly limit of $7,500, so read it by hand",
+    truth_note: "oracle il-scretd-senior-capped (PE 7,500 cap). The chatbot doesn't give the amount: its side answers with the reply on the deferral",
   },
   // ── SNAP (certified rules carry FY2026 values; FY2027 began 2026-10-01) ─
   {
