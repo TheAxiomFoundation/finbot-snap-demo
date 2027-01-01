@@ -1,5 +1,7 @@
 /**
- * Smoke gate: compute every cataloged program with pure defaults.
+ * Smoke gate: compute every cataloged program with pure defaults, for the
+ * period that the release evaluates it for. Today's period would test the
+ * calendar: some programs' rules end with their year.
  *
  * Asserts the engine accepts the generic request builder's output for all
  * programs in the pinned release — engine success, every published output
@@ -19,7 +21,7 @@ async function main() {
   for (const program of catalog.programs) {
     const started = Date.now();
     try {
-      const result = await computeProgram({ program });
+      const result = await computeProgram({ program, period: program.evaluation_period || program.period });
       const problems: string[] = [];
       for (const name of program.certified_outputs) {
         const output = result.outputs.find((o) => o.name === name);
