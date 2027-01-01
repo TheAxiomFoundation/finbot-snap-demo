@@ -301,6 +301,21 @@ describe("the answer", () => {
     expect(await shown([ERROR, tax, NEXT, text(WORDS), ...LAST])).toBe(`${SENTENCE}\n\n${WORDS}`);
   });
 
+  it("has it once where the assistant wrote it before the result", async () => {
+    for (const own of [SENTENCE, SENTENCE.replace("'", "\u2019")]) {
+      const [start, end] = [text(own.slice(0, 40)), text(own.slice(40))];
+      for (const before of [[text(own)], [start, end], [start, failed, NEXT, end], [text(own), failed, NEXT]]) {
+        for (const ending of [[], [ERROR], [ERROR, ...LAST], LAST]) {
+          for (const result of [[tax], [tax, NEXT], [tax, NEXT, tax, NEXT]]) {
+            expect(await shown([...before, ...result, ...ending])).toBe(own);
+            expect(await shown([...before, ...result, text(`\n\n${WORDS}`), ...ending])).toBe(`${own}\n\n${WORDS}`);
+            expect(await shown([...before, ...result, text(`\n\n${SENTENCE}\n\n${WORDS}`), ...ending])).toBe(`${own}\n\n${WORDS}`);
+          }
+        }
+      }
+    }
+  });
+
   it("has it above the credits' reply, and above a tax beside SNAP", async () => {
     expect(await shown([call("us-ny-income-tax", { ...YEAR, ...NY, extra_outputs_errors: [credits] }), NEXT, text("You owe "), text("**$3,104**."), ...LAST])).toBe(`${SENTENCE}\n\nYou owe **$3,104**.\n\n${CREDITS_ANSWER}`);
     const snap = call("us-co-snap", { outputs: [{ name: "snap_benefit", value: 298 }], taken_as_given: { result: "$298", facts: "1 person" } });

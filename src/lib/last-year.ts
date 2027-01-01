@@ -56,12 +56,12 @@ export function periodFor(program: CatalogProgram, period: string | undefined, o
 /** The answer with the sentence on its year: once, before the first text after a
  *  result for the last year, or by itself where the answer ends or breaks off without
  *  one. All other text goes through as it comes, in its order. Only the same sentence,
- *  written by the assistant too, is taken out. */
+ *  written by the assistant too, is taken out; one from before the result is enough. */
 export function withYearSentence<IN, TOOLS extends ToolSet>(answer: TransformStream<IN, TextStreamPart<TOOLS>>): TransformStream<IN, TextStreamPart<TOOLS>> {
   type Out = TransformStreamDefaultController<TextStreamPart<TOOLS>>;
   let sentence = "";
   let said = false;
-  /** The last two characters that went out, for the blank line before the sentence. */
+  /** The text that went out. */
   let sent = "";
   /** The end of the text, as long as it can be the beginning of the sentence. */
   let held = "";
@@ -70,13 +70,13 @@ export function withYearSentence<IN, TOOLS extends ToolSet>(answer: TransformStr
   /** The sentence went out by itself: what still comes starts a paragraph. */
   let alone = false;
   const write = (out: Out, text: string) => {
-    sent = (sent + text).slice(-2);
+    sent += text;
     out.enqueue({ type: "text-delta", textDelta: text });
   };
   const say = (out: Out, text: string) => {
     said = true;
     alone = !text;
-    write(out, [sent && "\n\n".slice(/\n*$/.exec(sent)![0].length), sentence, text && `\n\n${text}`].join(""));
+    write(out, [sent && "\n\n".slice(/\n{0,2}$/.exec(sent)![0].length), sentence, text && `\n\n${text}`].join(""));
   };
   const put = (out: Out, words: string) => {
     const text = cut || alone || (sentence && !said) ? words.trimStart() : words;
@@ -118,7 +118,10 @@ export function withYearSentence<IN, TOOLS extends ToolSet>(answer: TransformStr
       if (part.type === "error" || part.type === "finish" || (part.type === "step-finish" && part.finishReason !== "tool-calls")) end(out);
       else rest(out);
       const { calculated_year } = ((part.type === "tool-result" && (part as unknown as { result?: unknown }).result) || {}) as Partial<ForLastYear>;
-      if (calculated_year) sentence ||= yearSentence(calculated_year);
+      if (calculated_year && !sentence) {
+        sentence = yearSentence(calculated_year);
+        said = plain(sent).includes(sentence);
+      }
       out.enqueue(part);
     },
     flush: end,
