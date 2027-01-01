@@ -141,7 +141,8 @@ describe("the tools", () => {
   });
 
   it("serve every other program as before", async () => {
-    for (const program of available) {
+    // Illinois's own main result is withheld (withheld-results.test.ts).
+    for (const program of available.filter((p) => !withheldResults.withheldFor(p.slug, p.primary_output))) {
       expect(await call(tools.describe_program, { program: program.slug }), program.slug).toEqual(describeProgramPayload(program));
       vi.mocked(runCompiled).mockClear();
       const computed = await call(tools.compute, { program: program.slug, ...answers(program.slug) });
@@ -379,6 +380,10 @@ describe("the pages", () => {
     for (const note of limitations(withheldResults.shownProgram(catalog.getProgram("us-fiit")!))) expect(tax).toContain(html(note));
     for (const output of Object.values(withheldResults.WITHHELD_RESULTS["us-fiit"].reasons).flatMap((reason) => reason.outputs)) expect(tax).not.toContain(`>${output}</span>`);
     expect(tax).toContain(">regular_tax_before_credits</span>");
+    const illinois = await render("us-il-scretd");
+    for (const reply of withheldResults.withheldReplies("us-il-scretd")) expect(illinois).toContain(html(reply));
+    expect(illinois).not.toContain("il_scretd_deferral_amount");
+    expect(illinois).toContain("7<!-- --> more encoded rules readable via lookup_value");
     const california = await render("us-ca-snap");
     expect(california).not.toContain("Paused");
     for (const note of limitations(catalog.getProgram("us-ca-snap")!)) expect(california).toContain(html(note));

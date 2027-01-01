@@ -576,10 +576,18 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
               throw err;
             }
           });
+          // A program whose main result isn't given still has the results that were
+          // asked for besides.
+          const reason = withheldFor(program.slug, program.primary_output);
+          if (reason) {
+            const refused = withheldReply(program.slug, reason);
+            if (!validExtras?.length) return extraErrors.length === 0 ? refused : { ...refused, extra_outputs_errors: extraErrors };
+            extraErrors.push({ name: program.primary_output, ...refused });
+          }
           const { period: at, year } = periodFor(program, period);
           period = at;
           const sent = { program, period, facts, members };
-          const options = withSettledFacts({ ...sent, extraOutputs: validExtras });
+          const options = withSettledFacts({ ...sent, ...(reason ? { outputsOverride: validExtras } : { extraOutputs: validExtras }) });
           // What was asked besides on how the office handles a case stands beside
           // an amount that is withheld for a fact that the calculation doesn't use.
           const others = (validExtras ?? []).map((name) => resolveOutput(program, name).name).filter((name) => isOtherResult(program, name));

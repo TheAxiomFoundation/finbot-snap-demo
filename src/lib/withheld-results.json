@@ -96,17 +96,116 @@
           "section_55_verified_domain_is_satisfied",
           "tentative_minimum_tax_after_amtftc"
         ]
+      },
+      "minimum_tax_parts": {
+        "sections": [
+          "us:statutes/26/57",
+          "us:statutes/26/58",
+          "us:statutes/26/59"
+        ],
+        "sections_only": true,
+        "carried_by": [],
+        "outputs": [
+          "alternative_minimum_tax_foreign_tax_credit",
+          "no_other_section_57_preference",
+          "section_57_a_5_specified_private_activity_bond_interest",
+          "section_58_a_tax_shelter_farm_loss_adjustment_after_insolvency",
+          "section_58_b_passive_activity_loss_adjustment_after_insolvency",
+          "section_58_completed_loss_domain_is_satisfied",
+          "section_59_completed_special_rule_domain_is_satisfied",
+          "section_59_e_qualified_expenditure_adjustment",
+          "section_59_g_tax_benefit_rule_adjustment",
+          "section_59_h_limitation_coordination_adjustment",
+          "section_59_j_kiddie_exemption_limit_applies"
+        ]
+      },
+      "abroad": {
+        "sections": [
+          "us:statutes/26/911/a",
+          "us:statutes/26/931",
+          "us:statutes/26/933"
+        ],
+        "sections_only": true,
+        "carried_by": [],
+        "outputs": [
+          "amount_excluded_from_gross_income_under_section_931",
+          "change_year_puerto_rico_source_income_excluded",
+          "credits_allowed_after_section_931",
+          "deductions_other_than_section_151_allowed_after_section_931",
+          "entire_year_puerto_rico_source_income_excluded",
+          "foreign_earned_income_excluded_from_gross_income",
+          "housing_cost_amount_excluded_from_gross_income",
+          "income_excluded_from_gross_income_under_section_933",
+          "possession_is_specified_possession",
+          "section_911_amount_excluded_from_gross_income",
+          "section_911_amount_exempt_from_taxation",
+          "section_931_disallowed_credits",
+          "section_931_disallowed_deductions_excluding_section_151",
+          "section_933_disallowed_credits",
+          "section_933_disallowed_deductions_other_than_section_151"
+        ]
+      },
+      "military": {
+        "sections": [
+          "us:statutes/26/112"
+        ],
+        "sections_only": true,
+        "carried_by": [],
+        "outputs": [
+          "amount_excluded_from_gross_income_by_reason_of_section_112"
+        ]
+      },
+      "senior": {
+        "sections": [],
+        "sections_only": true,
+        "carried_by": [
+          "qualified_individual_social_security_number_included_on_return",
+          "taxable_year_begins_before_senior_deduction_termination",
+          "adjusted_gross_income"
+        ],
+        "outputs": [
+          "senior_deduction",
+          "senior_deduction_amount_per_qualified_individual",
+          "senior_deduction_eligible",
+          "senior_deduction_modified_adjusted_gross_income",
+          "senior_deduction_qualified_individual"
+        ]
       }
     },
     "inputs": [
+      "active_service_compensation_as_commissioned_officer_excluding_pensions_and_retirement_pay",
+      "active_service_compensation_as_enlisted_member_excluding_pensions_and_retirement_pay",
+      "adjusted_gross_income",
+      "age",
+      "amounts_paid_for_services_as_employee_of_united_states_or_agency",
+      "amounts_received_for_services_performed_as_employee_of_united_states_or_agency",
+      "amounts_received_for_services_performed_as_employee_of_united_states_or_agency_attributable_to_period_before_change",
       "amt_part_iii_required",
       "amt_tax_including_capital_gains",
+      "armed_forces_member_in_missing_status_during_vietnam_conflict_as_result_of_conflict",
+      "armed_forces_missing_status_active_service_compensation",
+      "bona_fide_resident_of_puerto_rico_years_before_change",
+      "bona_fide_resident_of_specified_possession_during_entire_taxable_year",
       "cdcc",
       "certain_noncitizen_exception_applies",
       "child_resided_with_both_parents_same_amount_of_time_and_taxpayer_parent_has_highest_adjusted_gross_income",
       "child_resided_with_taxpayer_parent_for_longest_period",
       "childless_taxpayer_or_spouse_age_eligible_for_eitc",
       "childless_taxpayer_principal_place_of_abode_in_united_states_more_than_half_year",
+      "civilian_employee_in_missing_status_during_vietnam_conflict_as_result_of_conflict",
+      "civilian_employee_missing_status_active_service_compensation",
+      "commissioned_officer_in_armed_forces_excluding_commissioned_warrant_officer",
+      "completed_alternative_minimum_tax_foreign_tax_credit",
+      "completed_section_57_a_5_specified_private_activity_bond_interest",
+      "completed_section_58_a_tax_shelter_farm_loss_adjustment_after_insolvency",
+      "completed_section_58_b_passive_activity_loss_adjustment_after_insolvency",
+      "completed_section_59_e_qualified_expenditure_adjustment",
+      "completed_section_59_g_tax_benefit_rule_adjustment",
+      "completed_section_59_h_limitation_coordination_adjustment",
+      "credits_before_section_931_denial",
+      "credits_before_section_933_denial",
+      "credits_properly_allocable_or_chargeable_to_amounts_excluded_under_section_931",
+      "credits_properly_allocable_or_chargeable_to_amounts_excluded_under_section_933",
       "ctc_advance_payments_received",
       "ctc_child_deduction_allowed",
       "ctc_child_missing_identification",
@@ -121,16 +220,32 @@
       "ctc_puerto_rico_income_exclusion_adjustment",
       "ctc_reckless_or_intentional_disregard_disallowance_period_applies",
       "ctc_subsection_h_special_rules_apply",
+      "deductions_other_than_section_151_before_section_931_denial",
+      "deductions_other_than_section_151_before_section_933_denial",
+      "deductions_other_than_section_151_properly_allocable_or_chargeable_to_amounts_excluded_under_section_933",
+      "deductions_properly_allocable_or_chargeable_to_amounts_excluded_under_section_931",
       "eitc_disallowance_period_applies",
       "eitc_relevant_investment_income",
       "elderly_disabled_credit",
+      "election_made_for_foreign_earned_income",
+      "election_made_for_housing_cost_amount",
       "employee_compensation_includible_in_gross_income",
       "energy_efficient_home_improvement_credit",
+      "foreign_earned_income_of_individual",
       "foreign_tax_credit",
       "form_4972_lumpsum_distributions",
+      "hospitalized_resulting_from_combat_zone_wounds_disease_or_injury",
+      "housing_cost_amount_of_individual",
+      "income_derived_from_sources_within_puerto_rico",
+      "income_derived_from_sources_within_specified_possessions",
+      "income_effectively_connected_with_trade_or_business_within_specified_possessions",
       "individual_age_at_close_of_calendar_year",
+      "individual_changes_residence_from_puerto_rico_during_taxable_year",
+      "individual_is_bona_fide_resident_of_puerto_rico_during_entire_taxable_year",
       "individual_is_child_of_taxpayer_or_descendant_of_such_child",
+      "individual_is_citizen_of_united_states",
       "individual_is_permanently_and_totally_disabled",
+      "individual_is_qualified_individual",
       "individual_is_sibling_stepsibling_or_descendant_of_such_relative",
       "individual_is_student",
       "individual_is_younger_than_taxpayer",
@@ -138,22 +253,32 @@
       "individual_own_support_fraction_provided_by_individual",
       "individual_principal_place_of_abode_with_taxpayer_fraction",
       "lifetime_learning_credit",
+      "maximum_enlisted_amount_for_commissioned_officer_months",
+      "member_below_grade_of_commissioned_officer_in_armed_forces",
       "misc_deduction",
+      "months_beginning_after_combatant_activities_termination",
       "net_earnings_from_self_employment_after_self_employment_tax_deduction",
       "net_investment_income_tax",
       "new_clean_vehicle_credit",
       "no_other_section_56_adjustment",
+      "no_other_section_59_special_rule_affects_completed_individual_amt",
       "no_parent_of_individual_is_a_claiming_taxpayer",
       "non_refundable_american_opportunity_credit",
       "non_refundable_ctc",
       "noncitizen_exception_to_other_dependent_credit_under_subsection_h",
       "nonresident_alien_income_not_connected_with_united_states_business",
+      "officially_absent_from_post_of_duty_without_authority",
       "ordinary_foreign_tax_credit",
       "parents_filing_status",
       "parents_of_individual_may_claim_individual_but_no_parent_claims",
       "penal_institution_service_compensation",
       "pension_or_annuity_amount",
+      "possession_is_american_samoa",
+      "possession_is_guam",
+      "possession_is_northern_mariana_islands",
       "prior_deficiency_denial_without_required_eligibility_information",
+      "puerto_rico_source_income_attributable_to_puerto_rican_residence_period_before_change",
+      "qualified_individual_social_security_number_included_on_return",
       "qualified_retirement_penalty",
       "qualifying_child_marital_status_requires_section_151_entitlement",
       "qualifying_child_name_age_and_tin_included_on_return",
@@ -170,11 +295,26 @@
       "satisfies_eitc_separated_spouse_rules",
       "savers_credit",
       "section_26_b_regular_tax_liability_before_credits",
+      "section_57_a_1_depletion_preference_is_zero",
+      "section_57_a_2_intangible_drilling_cost_preference_is_zero",
+      "section_57_a_5_completed_interest_domain_is_satisfied",
+      "section_57_a_6_pre_1987_depreciation_or_amortization_preference_is_zero",
+      "section_57_a_7_small_business_stock_preference_is_zero",
+      "section_58_a_completed_loss_domain_is_satisfied",
+      "section_58_b_completed_loss_domain_is_satisfied",
+      "section_58_c_1_completed_insolvency_domain_is_satisfied",
+      "section_58_c_2_completed_disposition_domain_is_satisfied",
+      "section_59_a_completed_credit_domain_is_satisfied",
+      "section_59_e_completed_adjustment_domain_is_satisfied",
+      "section_59_g_completed_adjustment_domain_is_satisfied",
+      "section_59_h_completed_adjustment_domain_is_satisfied",
       "section_68_reduction",
+      "served_in_combat_zone_during_month",
       "spouse_includes_required_social_security_number_on_return",
       "standard_deduction",
       "subsidized_state_work_activity_service_compensation",
       "tax_unit_itemizes",
+      "taxable_year_begins_before_senior_deduction_termination",
       "taxable_year_closed_by_reason_of_taxpayer_death",
       "taxable_year_is_full_12_months",
       "taxable_year_months",
@@ -193,7 +333,8 @@
       "taxpayer_or_spouse_ssn_is_valid_for_subsection_h",
       "taxpayer_treated_as_resident_by_section_6013_g_or_h_election",
       "unreported_payroll_tax",
-      "used_clean_vehicle_credit"
+      "used_clean_vehicle_credit",
+      "vietnam_combat_zone_hospitalization_month_after_january_1978"
     ],
     "headline_inputs": [
       "capital_gains_28_percent_rate_gain",
@@ -205,5 +346,24 @@
       "taxable_income",
       "unrecaptured_section_1250_gain"
     ]
+  },
+  "us-il-scretd": {
+    "reasons": {
+      "property_tax_deferral": {
+        "sections": [],
+        "carried_by": [
+          "senior_citizens_real_estate_deferred_tax_revolving_fund_available_amount"
+        ],
+        "outputs": [
+          "il_scretd_deferral_amount"
+        ]
+      }
+    },
+    "inputs": [
+      "real_estate_taxes_or_special_assessment_installments_payable_during_year",
+      "requested_deferral_amount",
+      "senior_citizens_real_estate_deferred_tax_revolving_fund_available_amount"
+    ],
+    "headline_inputs": []
   }
 }

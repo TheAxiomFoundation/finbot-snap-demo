@@ -1,8 +1,10 @@
 /**
  * Results inside a program that the chatbot doesn't give: the child tax credit
  * and the earned income credit, what they are made of, and every result that
- * holds one of them; and every result that takes the regular tax from an input
- * that nobody fills, the alternative minimum tax first.
+ * holds one of them; every result that takes the regular tax from an input that
+ * nobody fills, the alternative minimum tax first, and the other parts of that
+ * tax; the income that is left out of the federal tax; the deduction for
+ * seniors; and the property tax that seniors in Illinois can defer.
  *
  * withheld-results.json has their names, read from the compiled rules by
  * scripts/withheld-results.ts. The calculation stays as it is. The tools take
@@ -12,13 +14,16 @@
  *
  * To bring one group back, delete its reason in the list; for all of them,
  * delete the program's entry and its label in
- * request-builder.ts, and name its headline in catalog-overlay.ts.
+ * request-builder.ts, and name its headline in catalog-overlay.ts. A program
+ * whose own main result is withheld has no headline here: the tools refuse that
+ * one, and give its other results. With Illinois's amount, bring back the notes
+ * on its limits in catalog-overlay.ts.
  */
 import type { CatalogProgram } from "./catalog";
 import type { ShapedResult } from "./request-builder";
 import lists from "./withheld-results.json";
 
-interface Entry { headline: string; reasons: Record<string, { sections: string[]; carried_by: string[]; outputs: string[] }>; inputs: string[]; headline_inputs: string[] }
+interface Entry { headline?: string; reasons: Record<string, { sections: string[]; sections_only?: boolean; carried_by: string[]; outputs: string[] }>; inputs: string[]; headline_inputs: string[] }
 export const WITHHELD_RESULTS: Record<string, Entry> = lists;
 
 /** The reply wherever one of the credits is asked for. */
@@ -30,20 +35,33 @@ const EARNED_INCOME_CREDIT_PAGE = "https://www.irs.gov/credits-deductions/indivi
 export const CREDITS_ANSWER = `${CREDITS_REPLY} See its pages on the [child tax credit](${CHILD_CREDIT_PAGE}) and the [earned income credit](${EARNED_INCOME_CREDIT_PAGE}).`;
 
 export const MINIMUM_TAX_REPLY = "Axiom can't calculate the alternative minimum tax yet. The IRS can tell you whether you owe it.";
+const ABROAD = "Axiom can't calculate yet how much income from abroad or from a US territory is left out of your federal tax. The IRS can tell you what applies to you.";
+const MILITARY = "Axiom can't calculate yet how much pay from a combat zone is free of federal tax. The IRS can tell you what applies to you.";
+const SENIOR = "Axiom can't calculate the senior deduction yet. The IRS can tell you whether you qualify and for how much.";
+const DEFERRAL =
+  "Axiom can't calculate yet how much property tax you can defer in Illinois: that also depends on the money in a State fund. The law allows up to $7,500 a year. Your county collector can tell you how much you can defer.";
 
 /** The names of the credits, in a line of an answer. Other words for them ("tax
  *  credit for my kids") can mean another credit. */
 const CREDITS = /\b((additional )?child tax credits?|a?ctc|earned[- ]income (tax )?credits?|eitc|eic)\b/i;
 
 /** For each reason in the list: what the tools say, what the app writes into an
- *  answer, and the words that name it. */
-export const REASONS: Record<string, { reply: string; answer: string; words: RegExp }> = {
-  credits: { reply: CREDITS_REPLY, answer: CREDITS_ANSWER, words: CREDITS },
-  minimum_tax: { reply: MINIMUM_TAX_REPLY, answer: MINIMUM_TAX_REPLY, words: /\balternative minimum tax\b/i },
+ *  answer, and whether the line under a federal tax says it too (creditsLine).
+ *  Only the first two have words: where a tool refused one of them and nothing
+ *  was calculated, a line of the answer with these words and an amount goes. For
+ *  the others the answer keeps every sentence. */
+export const REASONS: Record<string, { reply: string; answer: string; under_tax?: true; words?: RegExp }> = {
+  credits: { reply: CREDITS_REPLY, answer: CREDITS_ANSWER, under_tax: true, words: CREDITS },
+  minimum_tax: { reply: MINIMUM_TAX_REPLY, answer: MINIMUM_TAX_REPLY, under_tax: true, words: /\balternative minimum tax\b/i },
+  minimum_tax_parts: { reply: MINIMUM_TAX_REPLY, answer: MINIMUM_TAX_REPLY, under_tax: true },
+  abroad: { reply: ABROAD, answer: ABROAD },
+  military: { reply: MILITARY, answer: MILITARY },
+  senior: { reply: SENIOR, answer: SENIOR },
+  property_tax_deferral: { reply: DEFERRAL, answer: DEFERRAL },
 };
 
 /** The replies that stand with the program in the list and on its page. */
-export const withheldReplies = (slug: string): string[] => Object.keys(WITHHELD_RESULTS[slug]?.reasons ?? {}).map((reason) => REASONS[reason].reply);
+export const withheldReplies = (slug: string): string[] => [...new Set(Object.keys(WITHHELD_RESULTS[slug]?.reasons ?? {}).map((reason) => REASONS[reason].reply))];
 
 /** The reason why a result is withheld, or null. */
 export const withheldFor = (slug: string, name: string): string | null =>
@@ -66,7 +84,9 @@ export function shownProgram(program: CatalogProgram): CatalogProgram {
   const certified_outputs = program.certified_outputs.filter(outputs);
   return {
     ...program,
-    description: program.description.replace(/Outputs: [^.]*\./, `Outputs: ${certified_outputs.join(", ")}.`),
+    description: certified_outputs.length > 0
+      ? program.description.replace(/Outputs: [^.]*\./, `Outputs: ${certified_outputs.join(", ")}.`)
+      : program.description.replace(/Outputs: [^.]*\. /, ""),
     certified_outputs,
     acknowledged_incomplete: program.acknowledged_incomplete.filter(outputs),
     outputs: program.outputs.filter((o) => outputs(o.name)),
@@ -83,14 +103,20 @@ function without(names: readonly string[]): (name: string) => boolean {
 const withheldIn = ({ reasons }: Entry) => Object.values(reasons).flatMap((reason) => reason.outputs);
 const shownIn = (entry: Entry) => without(withheldIn(entry));
 
-/** A calculation without the withheld results. */
-export function withoutWithheld(program: CatalogProgram, result: ShapedResult): ShapedResult {
+/** What stands in an earlier result in place of a withheld value, for the assistant. */
+export const NO_LONGER_GIVEN = "No longer given. Don't repeat this amount or verdict.";
+
+/** A calculation without the withheld results. In an earlier one a line stands
+ *  in place of each. */
+export function withoutWithheld(program: CatalogProgram, result: ShapedResult, earlier = false): ShapedResult {
   const entry = WITHHELD_RESULTS[program.slug];
   if (!entry) return result;
   const kept = shownIn(entry);
   const input = without(entry.inputs);
-  const outputs = result.outputs.filter((o) => kept(o.name));
-  const checks = (result.member_checks ?? []).map((m) => (m.checks ? { ...m, checks: m.checks.filter((c) => kept(c.name)) } : m));
+  const shown = <T extends { name: string }>(all: T[]): T[] =>
+    all.flatMap((one) => (kept(one.name) ? [one] : earlier ? [{ name: one.name, value: NO_LONGER_GIVEN } as unknown as T] : []));
+  const outputs = shown(result.outputs);
+  const checks = (result.member_checks ?? []).map((m) => (m.checks ? { ...m, checks: shown(m.checks) } : m));
   const member_checks = checks.filter((m) => ((m.same_as ? checks[m.same_as - 1] : m)?.checks ?? []).length > 0);
   const { assumed_facts, unstated_ages, defaulted_income_slots, overlay_defaults_in_effect, ...applied } = result.applied;
   const assumed = assumed_facts?.filter((fact) => input(fact.slot));
@@ -120,15 +146,20 @@ export function withoutWithheld(program: CatalogProgram, result: ShapedResult): 
   };
 }
 
-/** An earlier call's result as the tools would give it now. */
+/** An earlier call's result without the values that the tools no longer give:
+ *  its results, and what the call found about each person, whether or not a
+ *  withheld result was asked for. What it says besides stays. */
 export function withoutWithheldResult(program: CatalogProgram, result: unknown): unknown {
-  const held = (result ?? {}) as Partial<ShapedResult> & { name?: string };
-  const outputs = Array.isArray(held.outputs) ? held.outputs : null;
-  const reason = [held.name, ...(outputs ?? []).map((o) => o?.name)].flatMap((name) => (name ? [withheldFor(program.slug, name) ?? []].flat() : []))[0];
-  if (!reason) return result;
-  if (!outputs) return withheldReply(program.slug, reason);
-  const { provenance, ...shown } = withoutWithheld(program, { citations: [], provenance: {}, ...held, outputs, applied: { notes: [], ...held.applied } } as unknown as ShapedResult);
-  return { ...shown, primary_output: WITHHELD_RESULTS[program.slug].headline };
+  const entry = WITHHELD_RESULTS[program.slug];
+  if (!entry || result === null || typeof result !== "object") return result;
+  const held = result as Partial<ShapedResult> & { name?: string };
+  const reason = held.name ? withheldFor(program.slug, held.name) : null;
+  if (reason) return { error: REASONS[reason].reply, kind: "result_withheld", program: program.slug, reason, name: held.name, value: NO_LONGER_GIVEN };
+  const outputs = Array.isArray(held.outputs) ? held.outputs.filter(Boolean) : [];
+  const now = withoutWithheld(program, { citations: [], provenance: {}, ...held, outputs, applied: { notes: [], ...held.applied } } as unknown as ShapedResult, true);
+  // A value that was looked up has no list of results: only what comes with it changes.
+  const cleaned = Array.isArray(held.outputs) ? { ...now, primary_output: entry.headline ?? held.primary_output } : { applied: now.applied, member_checks: now.member_checks };
+  return { ...held, ...Object.fromEntries(Object.entries(cleaned).filter(([key]) => key in held)) };
 }
 
 const zeroWarning = (headline: string) => `WARNING: ${headline} is $0, but income-like slot(s) `;
@@ -137,8 +168,8 @@ const zeroWarning = (headline: string) => `WARNING: ${headline} is $0, but incom
  *  headline stays only for income that the headline reads and nobody stated. */
 function shownNote(note: string, income: string[], entry: Entry): string[] {
   const { headline, inputs, headline_inputs } = entry;
-  const start = zeroWarning(headline);
-  if (note.startsWith(start)) {
+  const start = headline && zeroWarning(headline);
+  if (start && note.startsWith(start)) {
     const unstated = income.filter((name) => headline_inputs.includes(name));
     if (unstated.length === 0) return [];
     return [`${start}${unstated.join(", ")}${note.slice(note.indexOf(" stayed at their 0 defaults")).replace(" (e.g. credits computed from earned income or AGI)", "")}`];
@@ -165,7 +196,7 @@ const gave = ({ toolName, result }: Outcome) => ["compute", "lookup_value"].incl
 function federal(outcome: Outcome): { outputs: Array<{ name?: string; value?: unknown }>; stated: Record<string, unknown> } | null {
   const { program } = (outcome.args ?? {}) as { program?: string };
   const result = (outcome.result ?? {}) as Partial<ShapedResult> & { name?: string; value?: unknown };
-  if (program === undefined || !WITHHELD_RESULTS[program] || !gave(outcome)) return null;
+  if (program !== "us-fiit" || !gave(outcome)) return null;
   return { outputs: result.outputs ?? [result], stated: result.applied?.facts_applied ?? {} };
 }
 

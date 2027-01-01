@@ -1,6 +1,6 @@
-/** The federal credits and the alternative minimum tax, which the chatbot doesn't
- *  give: what the list holds, what the tools, the pages and the prompt show
- *  without them, and what the app writes itself. */
+/** The results inside a program that the chatbot doesn't give: what the list
+ *  holds, what the tools, the pages and the prompt show without them, and what the
+ *  app writes itself. */
 import type { CoreMessage } from "ai";
 import { convertArrayToReadableStream } from "ai/test";
 import { describe, expect, it, vi } from "vitest";
@@ -20,7 +20,7 @@ import { computeProgram, type Facts, type MemberSpec, type ShapedResult } from "
 import type { ChatTurn } from "./snap-household";
 import { createTools, type ProvenanceAnnotation } from "./tools";
 import {
-  CREDITS_ANSWER, CREDITS_REPLY, creditsLine, incomeLine, MINIMUM_TAX_REPLY, REASONS, shownProgram, WITHHELD_RESULTS, withheldFor, withoutWithheld,
+  CREDITS_ANSWER, CREDITS_REPLY, creditsLine, incomeLine, MINIMUM_TAX_REPLY, NO_LONGER_GIVEN, REASONS, shownProgram, WITHHELD_RESULTS, withheldFor, withoutWithheld,
 } from "./withheld-results";
 
 // Counts the calls that reach the engine.
@@ -37,6 +37,9 @@ const [slug, headline] = ["us-fiit", "regular_tax_before_credits"];
 const fiit = getProgram(slug)!;
 const { reasons, inputs, headline_inputs } = WITHHELD_RESULTS[slug];
 const withheld = Object.values(reasons).flatMap(({ outputs }) => outputs);
+/** Seniors in Illinois can defer a part of their property tax: the program's own main result. */
+const [illinois, DEFERRAL] = [getProgram("us-il-scretd")!, "il_scretd_deferral_amount"];
+const THRESHOLD = "senior_deduction_phaseout_threshold";
 const LINE =
   "This is the tax at the ordinary rates, before credits. The tax at the lower rates on long-term capital gains and qualified dividends isn't in it, and neither is the alternative minimum tax. If your income includes such gains or dividends, your tax can be different. Credits for children and for people with lower wages can reduce it or be paid out to you; Axiom can't calculate them yet. The IRS can tell you which ones you qualify for.";
 /** What stands before that line, for SINGLE. */
@@ -75,26 +78,35 @@ const child = (age: number, more: Facts = {}): MemberSpec => ({
 
 describe("the list", () => {
   it("names results and inputs that the program has, and not its headline", () => {
-    expect(Object.keys(WITHHELD_RESULTS)).toEqual([slug]);
+    expect(Object.keys(WITHHELD_RESULTS)).toEqual([slug, illinois.slug]);
     expect(fiit.outputs.map((o) => o.name)).toEqual(expect.arrayContaining(withheld));
     expect(Object.values(fiit.inputs).flat().map((slot) => slot.name)).toEqual(expect.arrayContaining([...inputs, ...headline_inputs]));
-    expect(Object.keys(reasons)).toEqual(Object.keys(REASONS));
+    expect(Object.values(WITHHELD_RESULTS).flatMap((entry) => Object.keys(entry.reasons))).toEqual(Object.keys(REASONS));
     expect(reasons.credits.outputs).toEqual(expect.arrayContaining(["eitc", "ctc_after_advance_payments", "income_tax_before_refundable_credits"]));
     expect(reasons.minimum_tax.outputs).toEqual(expect.arrayContaining(["alternative_minimum_tax", "income_tax_before_credits"]));
+    expect(reasons.senior.outputs).toEqual(["senior_deduction", "senior_deduction_amount_per_qualified_individual", "senior_deduction_eligible", "senior_deduction_modified_adjusted_gross_income", "senior_deduction_qualified_individual"]);
+    expect(reasons.abroad.outputs).toEqual(expect.arrayContaining(["section_911_amount_excluded_from_gross_income", "amount_excluded_from_gross_income_under_section_931", "income_excluded_from_gross_income_under_section_933"]));
+    expect(reasons.military.outputs).toEqual(["amount_excluded_from_gross_income_by_reason_of_section_112"]);
+    expect(withheld).not.toContain(THRESHOLD);
     expect(new Set(withheld).size).toBe(withheld.length);
     expect(withheld).not.toContain(headline);
     expect(inputs.filter((name) => headline_inputs.includes(name))).toEqual([]);
     expect(fiit.primary_output).toBe(headline);
+    // In Illinois it's the headline, and nothing else.
+    const deferral = WITHHELD_RESULTS[illinois.slug];
+    expect(deferral.reasons.property_tax_deferral.outputs).toEqual([DEFERRAL]);
+    expect(illinois.primary_output).toBe(DEFERRAL);
+    expect(Object.values(illinois.inputs).flat().map((slot) => slot.name)).toEqual(expect.arrayContaining(deferral.inputs));
   });
 
   // Fails when a release adds a result that rests on one of these: `bun run withheld-results` rewrites the list.
-  it.skipIf(!hasEngine || hostedOnly([slug]))("holds exactly what rests on them in the compiled rules", () => {
+  it.skipIf(!hasEngine || hostedOnly(Object.keys(WITHHELD_RESULTS)))("holds exactly what rests on them in the compiled rules", () => {
     expect(compiledRules(slug).length).toBeGreaterThan(100);
-    expect(WITHHELD_RESULTS[slug]).toEqual(withheldBy(slug, WITHHELD_RESULTS[slug]));
+    for (const [program, entry] of Object.entries(WITHHELD_RESULTS)) expect(entry, program).toEqual(withheldBy(program, entry));
   });
 
   it("leaves every other program as it is", () => {
-    for (const program of getCatalog().programs.filter((p) => p.slug !== slug)) {
+    for (const program of getCatalog().programs.filter((p) => !WITHHELD_RESULTS[p.slug])) {
       const result = { outputs: [], applied: { notes: [] } } as unknown as ShapedResult;
       expect(shownProgram(program), program.slug).toBe(program);
       expect(withoutWithheld(program, result), program.slug).toBe(result);
@@ -112,6 +124,13 @@ describe("the tools", () => {
     }
     expect(await look("eitc")).toMatchObject({ error: CREDITS_REPLY });
     expect(await look("alternative_minimum_tax")).toMatchObject({ error: MINIMUM_TAX_REPLY });
+    for (const output of [DEFERRAL, illinois.outputs.find((o) => o.name === DEFERRAL)!.id!]) expect(await call(tools.lookup_value, { program: illinois.slug, output })).toMatchObject({ kind: "result_withheld", reason: "property_tax_deferral", error: REASONS.property_tax_deferral.reply });
+    // It's all that a calculation for this program gives, unless something was asked for besides.
+    for (const extra_outputs of [undefined, [], [DEFERRAL], ["no_such_result"]]) {
+      const refused = await call(tools.compute, { program: illinois.slug, facts: { household_income: 45000 }, extra_outputs });
+      expect(refused).toMatchObject({ kind: "result_withheld", reason: "property_tax_deferral", error: REASONS.property_tax_deferral.reply });
+      expect(refused.extra_outputs_errors?.length ?? 0).toBe(extra_outputs?.length ?? 0);
+    }
     expect(runCompiled).not.toHaveBeenCalled();
     // The counter counts: any other result does reach the engine, whether or not one is there.
     await look(headline, SINGLE).catch(() => null);
@@ -120,7 +139,7 @@ describe("the tools", () => {
 
   it("describe the program, list it and find its rules without them", async () => {
     const described = describeProgramPayload(fiit);
-    expect(described).toMatchObject({ not_available: [CREDITS_REPLY, MINIMUM_TAX_REPLY] });
+    expect(described).toMatchObject({ not_available: [CREDITS_REPLY, MINIMUM_TAX_REPLY, REASONS.abroad.reply, REASONS.military.reply, REASONS.senior.reply] });
     expect(named(described)).toEqual([]);
     for (const name of inputs) expect(JSON.stringify(described)).not.toMatch(new RegExp(`\\b${name}\\b`));
     const listed = (await call(tools.list_programs, { search: "earned income credit maximum" })) as { programs: Array<{ slug: string }>; search_matches: Array<{ program: string; name: string; not_available?: true }> };
@@ -128,13 +147,34 @@ describe("the tools", () => {
     const matches = listed.search_matches.filter((m) => m.program === slug);
     expect(matches.length).toBeGreaterThan(0);
     for (const match of matches) expect(match.not_available === true, match.name).toBe(withheld.includes(match.name));
+    // Illinois's program is there with its other results.
+    const deferral = describeProgramPayload(illinois);
+    expect(deferral).toMatchObject({ not_available: [REASONS.property_tax_deferral.reply], published_outputs: [], disclosures: [], total_outputs: illinois.outputs.length - 1 });
+    expect(deferral.description).toBe("Deterministic composition for us-il/scretd at 2026. Corpus: unversioned corpus.");
+  });
+
+  it.skipIf(!hasEngine)("give the other results of a program whose main one isn't given", async () => {
+    const facts = { household_income: 45000, taxpayer_will_be_65_or_older_by_june_1_of_tax_deferral_year: true, taxpayer_certifies_owned_and_occupied_property_or_other_qualifying_property_in_state_for_at_least_last_3_years_except_temporary_nursing_or_sheltered_care_home_residence: true };
+    const others = illinois.outputs.map((o) => o.name).filter((name) => name !== DEFERRAL);
+    for (const output of others) {
+      const looked = await call(tools.lookup_value, { program: illinois.slug, output, facts });
+      expect(looked, output).toMatchObject({ name: output });
+      expect(looked.value ?? null, output).not.toBeNull();
+      const computed = await call(tools.compute, { program: illinois.slug, facts, extra_outputs: [output] });
+      expect(values(computed), output).toEqual([[output, looked.value]]);
+      expect(computed.extra_outputs_errors).toEqual([expect.objectContaining({ name: DEFERRAL, kind: "result_withheld", reason: "property_tax_deferral" })]);
+      const { extra_outputs_errors, primary_output, ...rest } = computed;
+      expect([extra_outputs_errors!.length, primary_output]).toEqual([1, DEFERRAL]);
+      expect(JSON.stringify(rest)).not.toContain(DEFERRAL);
+    }
   });
 
   it("name none of them in the prompt or before a question", () => {
     const prompt = buildSystemPrompt();
     for (const { reply } of Object.values(REASONS)) expect(prompt).toContain(reply);
     // Only what the assistant looks up once, to be refused.
-    expect(named(prompt).sort()).toEqual(["alternative_minimum_tax", "ctc_after_advance_payments", "eitc"]);
+    expect(named(prompt).sort()).toEqual(["alternative_minimum_tax", "amount_excluded_from_gross_income_by_reason_of_section_112", "ctc_after_advance_payments", "eitc", "section_911_amount_excluded_from_gross_income", "senior_deduction"]);
+    expect(prompt).toContain(NO_LONGER_GIVEN);
     expect(named(prefetchSection("What's my federal income tax on $60,000?"))).toEqual([]);
     expect(detectProgramSlugs("What's my federal income tax on $60,000?")).toEqual([slug]);
     for (const question of ["What's my EITC?", "How much child tax credit do I get?"]) expect(detectProgramSlugs(question), question).toEqual([]);
@@ -232,22 +272,40 @@ describe.skipIf(!hasEngine)("a federal tax, on the compiled rules", () => {
     expect((await call(tools.compute, { program: none.slug, period: "2026" })).outputs![0].value).toBe(0);
   });
 
-  it("gives the results that don't need it, such as the deduction for older people", async () => {
-    // 26 USC 151(d)(5)(C): $6,000 less 6% of what the income has above $75,000.
+  it("gives the results that don't need it, such as the income above which the deduction for seniors gets smaller", async () => {
     const older: Facts = { adjusted_gross_income: 100000, filing_status: 0, taxpayer_is_individual: true, is_taxpayer: true, age: 70, qualified_individual_social_security_number_included_on_return: true };
-    expect(await look("senior_deduction", older)).toMatchObject({ value: 4500 });
+    // 26 USC 151(d)(5)(C)(iii): $75,000, or $150,000 on a joint return.
+    for (const [filing_status, value] of [[0, 75000], [1, 150000]]) expect(await look(THRESHOLD, { ...older, filing_status })).toMatchObject({ value });
     sent.length = 0;
-    const result = await compute(older, undefined, ["senior_deduction", "eitc"]);
-    expect(values(result)).toEqual([[headline, null], ["senior_deduction", 4500]]);
+    const result = await compute(older, undefined, [THRESHOLD, "senior_deduction", "eitc"]);
+    expect(values(result)).toEqual([[headline, null], [THRESHOLD, 75000]]);
     expect(result.not_calculated).toMatchObject({ outputs: [headline], missing_inputs: ["taxable_income"], question: QUESTION });
     expect(result.applied!.notes.filter((note) => note.startsWith("WARNING"))).toEqual([]);
-    expect(result.extra_outputs_errors).toEqual([expect.objectContaining({ name: "eitc", kind: "result_withheld" })]);
+    expect(result.extra_outputs_errors).toEqual(["senior_deduction", "eitc"].map((name) => expect.objectContaining({ name, kind: "result_withheld" })));
     expect(named({ ...result, extra_outputs_errors: [] })).toEqual([]);
     expect(Object.keys(sent[0].provenance)).not.toContain(headline);
     expect(await look("income_tax_bracket_1_threshold")).toMatchObject({ value: 12400 });
     // A credit asked for in the same call keeps its reply beside the question.
     expect(await compute({}, undefined, ["eitc"])).toMatchObject({ error: QUESTION, extra_outputs_errors: [{ name: "eitc", kind: "result_withheld" }] });
     expect(await compute({})).not.toHaveProperty("extra_outputs_errors");
+  });
+
+  it("gives no senior deduction for any year, and nothing that says who would get it", async () => {
+    for (const period of ["2024", "2025", "2026", "2028", "2029"]) for (const output of reasons.senior.outputs) {
+      expect(await call(tools.lookup_value, { program: slug, output, period }), `${output} ${period}`).toMatchObject({ kind: "result_withheld", reason: "senior", error: REASONS.senior.reply });
+    }
+    for (const facts of [{ is_taxpayer: true, age: 70 }, { is_taxpayer: true }, { is_spouse_of_taxpayer: true, age: 64 }, { age: 9 }] as Facts[]) {
+      const members = [{ facts }, { facts: { is_taxpayer: true, age: 66 } }];
+      // The calculation itself finds it out.
+      const full = await computeProgram({ program: fiit, period: "2026", facts: SINGLE, members });
+      expect(JSON.stringify(full.member_checks)).toContain("senior_deduction_qualified_individual");
+      for (const result of [await compute(SINGLE, members), await compute(SINGLE, members, ["senior_deduction", "senior_deduction_eligible"]), await look(headline, SINGLE), await call(tools.lookup_value, { program: slug, period: "2026", output: headline, facts: SINGLE, members })]) {
+        const { extra_outputs_errors, ...rest } = result;
+        expect(named(rest)).toEqual([]);
+        expect(JSON.stringify(rest)).not.toContain("qualified_individual_social_security_number_included_on_return");
+        expect((extra_outputs_errors ?? []).every(({ kind }) => kind === "result_withheld")).toBe(true);
+      }
+    }
   });
 
   it("names the taxable income and the filing status that the calculation read", async () => {
@@ -264,8 +322,8 @@ describe.skipIf(!hasEngine)("a federal tax, on the compiled rules", () => {
     for (const one of [...unstated, ...single]) expect(incomeLine([one])).toBe("This is for a taxable income of $62,800, filing as single.");
     for (const one of couple) expect(incomeLine([one])).toBe("This is for a taxable income of $62,800, filing jointly.");
     expect(incomeLine([unstated[0], couple[0]])).toBe("$8,528 is for a taxable income of $62,800, filing as single. $7,040 is for a taxable income of $62,800, filing jointly.");
-    // The deduction for older people in the same call: the sentence names the tax.
-    const both = await compute({ taxable_income: 62800, filing_status: 1, adjusted_gross_income: 90000 }, undefined, ["senior_deduction"]);
+    // Another figure in the same call: the sentence names the tax.
+    const both = await compute({ taxable_income: 62800, filing_status: 1, adjusted_gross_income: 90000 }, undefined, [THRESHOLD]);
     expect(incomeLine([{ toolName: "compute", args: { program: slug }, result: both }])).toBe("$7,040 is for a taxable income of $62,800, filing jointly.");
     // The rules read whole dollars: 5,800 + 22% of 12,401.
     const [cents] = await run({ taxable_income: 62800.6 });
@@ -391,9 +449,9 @@ describe("the answer", () => {
     for (const name of ["income_tax_bracket_1_threshold", "ordinary_taxable_income"]) expect(await shown([...lookedUp(name, 12400, STATED.applied.facts_applied), text("It's $12,400."), ...END], "Where does the first bracket end?")).toBe("It's $12,400.");
     // Beside another result it names the amount, so that it can't be read as being about that one: the tax at the ordinary rates and the one on gains, unless that's $0.
     const GAIN = { taxable_income: 80000, long_term_capital_gains: 30000 };
-    const three = result(slug, { outputs: [{ name: headline, value: 5752 }, { name: "senior_deduction", value: 4350 }, { name: "capital_gains_tax", value: 4500 }], applied: { notes: [], facts_applied: GAIN } });
+    const three = result(slug, { outputs: [{ name: headline, value: 5752 }, { name: THRESHOLD, value: 75000 }, { name: "capital_gains_tax", value: 4500 }], applied: { notes: [], facts_applied: GAIN } });
     const BOTH = "$5,752 and $4,500 are for a taxable income of $80,000, filing as single.";
-    expect(await shown([...three, text("**$10,252**"), ...END], "My tax and my senior deduction?")).toContain(`**$10,252**\n\n${BOTH}\n\nThis is the tax before credits,`);
+    expect(await shown([...three, text("**$10,252**"), ...END], "My tax, and the limit for the senior deduction?")).toContain(`**$10,252**\n\n${BOTH}\n\nThis is the tax before credits,`);
     // In two calls too, and without a $0 beside another amount.
     const alone = [...lookedUp(headline, 5752, GAIN), ...lookedUp("capital_gains_tax", 4500, GAIN)];
     expect(await shown([...snap, ...alone, text("$298 and $10,252"), ...END], "SNAP and my tax?")).toContain(BOTH);
@@ -404,10 +462,10 @@ describe("the answer", () => {
     // Beside the same income without gains there are three amounts, and "This is" doesn't fit them.
     expect(await shown([...alone, ...lookedUp(headline, 12312, { taxable_income: 80000 }), text("$10,252 or $12,312"), ...END], "My tax with and without gains?"))
       .toContain("$10,252 or $12,312\n\n$5,752, $4,500 and $12,312 are for a taxable income of $80,000, filing as single.\n\nThese amounts are before credits,");
-    const none = result(slug, { outputs: [{ name: headline, value: 5020 }, { name: "senior_deduction", value: 4500 }, { name: "capital_gains_tax", value: 0 }], ...STATED });
-    expect(await shown([...none, text("**$5,020**"), ...END], "My tax and my senior deduction?")).toBe(`**$5,020**\n\n${NAMED}\n\n${LINKED}`);
-    const both = result(slug, { outputs: [{ name: headline, value: 5020 }, { name: "senior_deduction", value: 4500 }], ...STATED });
-    for (const words of ["$5,020, with a deduction of $4,500", "About $5,000 in tax, with a deduction of $4,500", "About $418 a month in tax. Your deduction is $4,500."]) expect(await shown([...both, text(words), ...END], "My tax and my senior deduction?"), words).toBe(`${words}\n\n${NAMED}\n\n${LINKED}`);
+    const none = result(slug, { outputs: [{ name: headline, value: 5020 }, { name: THRESHOLD, value: 75000 }, { name: "capital_gains_tax", value: 0 }], ...STATED });
+    expect(await shown([...none, text("**$5,020**"), ...END], "My tax, and the limit for the senior deduction?")).toBe(`**$5,020**\n\n${NAMED}\n\n${LINKED}`);
+    const both = result(slug, { outputs: [{ name: headline, value: 5020 }, { name: THRESHOLD, value: 75000 }], ...STATED });
+    for (const words of ["$5,020, and the deduction gets smaller above $75,000", "About $5,000 in tax, and $75,000 is the limit", "About $418 a month in tax. The limit is $75,000."]) expect(await shown([...both, text(words), ...END], "My tax, and the limit for the senior deduction?"), words).toBe(`${words}\n\n${NAMED}\n\n${LINKED}`);
     expect(await shown([...snap, ...tax, text("SNAP is $298 a month, and the tax is $5,020."), ...END], "SNAP and my federal income tax?")).toBe(`SNAP is $298 a month, and the tax is $5,020.\n\n${SNAP_LINE}\n\n${NAMED}\n\n${LINKED}`);
   });
 
@@ -441,8 +499,8 @@ describe("the answer", () => {
   });
 
   it("asks beside another result of the same call, whatever the visitor's words are", async () => {
-    const both = result(slug, { outputs: [{ name: headline, value: null }, { name: "senior_deduction", value: 4500 }], not_calculated: { outputs: [headline], missing_inputs: ["taxable_income"], question: QUESTION, hint: "h" }, applied: { notes: [], facts_applied: { adjusted_gross_income: 100000 } } });
-    const words = "The deduction is **$4,500**.";
+    const both = result(slug, { outputs: [{ name: headline, value: null }, { name: THRESHOLD, value: 75000 }], not_calculated: { outputs: [headline], missing_inputs: ["taxable_income"], question: QUESTION, hint: "h" }, applied: { notes: [], facts_applied: { adjusted_gross_income: 100000 } } });
+    const words = "It gets smaller above **$75,000**.";
     for (const ask of ["How much will I owe the IRS at 70?", "Will I get a refund this year? I'm 70.", "Am I taxed on my pension of $60,000, and how much?", "\u00bfCu\u00e1nto pago de impuestos con 70 a\u00f1os?", "How much is my new senior deduction?"]) {
       expect(await shown([...both, text(words), ...END], ask), ask).toBe(`${QUESTION}\n\n${words}`);
     }
@@ -450,8 +508,8 @@ describe("the answer", () => {
     // Another figure of the program doesn't answer the question, with an income or without.
     const asked = result(slug, { error: QUESTION, kind: "taxable_income_missing", program: slug });
     for (const bracket of [{}, { taxable_income: 43900 }].map((facts) => lookedUp("income_tax_bracket_1_threshold", 12400, facts))) for (const parts of [[...bracket, ...asked], [...asked, ...bracket], [...both, ...bracket]]) expect(await shown([...parts, text("The first bracket ends at $12,400."), ...END], "My federal income tax?")).toBe(`${QUESTION}\n\nThe first bracket ends at $12,400.`);
-    // The deduction looked up by itself has no question.
-    expect(await shown([...lookedUp("senior_deduction", 4500, { adjusted_gross_income: 100000 }), text(words), ...END], "How much is my new senior deduction?")).toBe(words);
+    // A figure looked up by itself has no question.
+    expect(await shown([...lookedUp(THRESHOLD, 75000, {}), text(words), ...END], "Where does the senior deduction get smaller?")).toBe(words);
   });
 
   it("asks for New York's own taxable income", async () => {
@@ -544,6 +602,31 @@ describe("the answer", () => {
     expect(await shown([...extra, text("**$5,020**"), ...END], "My federal income tax?")).toBe(`**$5,020**\n\n${BASIS}\n\n${LINKED}`);
   });
 
+  it("keeps every sentence where a tool refused one of the other results, and ends with its reply, once", async () => {
+    const words = "Your rent abroad is $900.\nYour military pay is $2,000.\nYour EITC was $3,923 last year.\nYour senior deduction is $4,500. It gets smaller above $75,000.\nIllinois lets you defer up to $7,500.";
+    const ask = "How much can I leave out?";
+    for (const [reason, { reply, answer, under_tax }] of Object.entries(REASONS).filter(([, one]) => !one.words)) {
+      const program = reason === "property_tax_deferral" ? illinois.slug : slug;
+      const error = { error: reply, kind: "result_withheld", reason, program };
+      const alone = result(program, error, "lookup_value");
+      expect(await shown([...alone, text(words), ...END], ask), reason).toBe(`${words}\n\n${answer}`);
+      expect(await shown([...alone, ...alone, ...END], ask), reason).toBe(answer);
+      expect(await shown([...alone, text(reply), ...END], ask), reason).toBe(reply);
+      // A tool refuses it between two pieces of a sentence.
+      expect(await shown([text("Your rent abr"), ...alone, text("oad is $900."), ...END], ask), reason).toBe(`Your rent abroad is $900.\n\n${answer}`);
+      // Under a federal tax the line says it only for the minimum tax.
+      const rest = under_tax ? "" : `\n\n${answer}`;
+      const extra = result(slug, { outputs: [{ name: headline, value: 5020 }], ...STATED, extra_outputs_errors: [{ name: "x", ...error }] });
+      for (const parts of [[...tax, ...alone], [...alone, ...tax], extra]) expect(await shown([...parts, text(words), ...END], ask), reason).toBe(`${words}\n\n${BASIS}\n\n${LINKED}${rest}`);
+      // Beside a refused credit, and beside a question, the text stays as beside a result.
+      expect(await shown([...refused, ...alone, text(words), ...END], ask), reason).toBe(`${words}\n\n${CREDITS_ANSWER}\n\n${answer}`);
+      const question = result("us-ny-snap", { error: "How much money ...?", kind: "household_facts_missing", program: "us-ny-snap" });
+      expect(await shown([...question, ...alone, text(words), ...END], `SNAP in New York City? ${ask}`), reason).toBe(`How much money ...?\n\n${words}\n\n${answer}`);
+      const asked = result(slug, { error: QUESTION, kind: "taxable_income_missing", program: slug, extra_outputs_errors: [{ name: "x", ...error }] });
+      expect(await shown([...asked, text(words), ...END], ask), reason).toBe(`${QUESTION}\n\n${words}\n\n${answer}`);
+    }
+  });
+
   it("leaves questions on another credit, an amount or a tax rate to the model", async () => {
     for (const [question, answer] of [
       ["Can I get a premium tax credit for my kids?", "Marketplace plans can come with one: up to $400 a month."], ["Child care tax credit for my kids?", "It covers up to $6,000 of costs."],
@@ -565,17 +648,27 @@ describe("an open chat", () => {
   const facts_applied = { taxable_income: 43900, rent: 900 };
   /** A result from before, with the credits in it. */
   const EARLIER = {
-    program: slug, primary_output: "income_tax_before_refundable_credits", member_checks: [{ member: 1, checks: [{ name: "eitc_qualifying_child", value: "holds" }] }],
-    outputs: [{ name: "income_tax_before_refundable_credits", value: 0 }, { name: headline, value: 5020 }, { name: "eitc", value: 3923 }, { name: "alternative_minimum_tax", value: 0 }],
+    program: slug, primary_output: "income_tax_before_refundable_credits", member_checks: [{ member: 1, checks: [{ name: "eitc_qualifying_child", value: "holds", requires: [{ slot: "x", value: true }] }] }],
+    outputs: [{ name: "income_tax_before_refundable_credits", value: 0 }, { name: headline, value: 5020 }, { name: "eitc", value: 3923, label: "EITC" }, { name: "alternative_minimum_tax", value: 0 }],
     applied: { notes: ["WARNING: income_tax_before_refundable_credits is $0, but income-like slot(s) x stayed at their 0 defaults"], disclosures: [], facts_applied },
     citations: [], incomplete_note: null,
   };
-  const LATER = { ...EARLIER, primary_output: headline, member_checks: undefined, outputs: [{ name: headline, value: 5020 }], applied: { notes: [], disclosures: [], facts_applied } };
+  const gone = (name: string) => ({ name, value: NO_LONGER_GIVEN });
+  const LATER = {
+    ...EARLIER, primary_output: headline, member_checks: [{ member: 1, checks: [gone("eitc_qualifying_child")] }],
+    outputs: [gone("income_tax_before_refundable_credits"), { name: headline, value: 5020 }, gone("eitc"), gone("alternative_minimum_tax")], applied: { notes: [], disclosures: [], facts_applied },
+  };
   const WORDS = "Your tax before credits is $5,020.\nYour EITC is $3,923.\nI used a rent of $900 for SNAP.";
-  const KEPT = "Your tax before credits is $5,020.\nI used a rent of $900 for SNAP.";
   const snap = { program: "us-ny-snap", outputs: [{ name: "snap_benefit", value: 370 }] };
+  /** A chat as the page sends it: an answer with its calls, and a later one that repeats it. */
+  const saved = (text: string, ...calls: Array<[program: string, result: object]>) => [
+    user("What do I get?"),
+    { role: "assistant", content: text, toolInvocations: calls.map(([program, result], i) => ({ state: "result", toolCallId: `${i}`, toolName: "name" in result ? "lookup_value" : "compute", args: { program, output: (result as { name?: string }).name }, result })) },
+    user("And what was my rent?"), { role: "assistant", content: `Your rent is $900. ${text}` },
+  ] as unknown as CoreMessage[];
+  const resultsOf = (messages: readonly unknown[]) => (messages as Array<{ toolInvocations?: Array<{ result: Result }> }>).flatMap((m) => m.toolInvocations ?? []).map((one) => one.result);
 
-  it("loses the withheld results and the lines that state one, and keeps the rest, in every form of a message", () => {
+  it("has a line in place of each withheld value, and every word that was written, in every form of a message", () => {
     const args = { program: slug };
     const page = (result: object, text: string) => ({
       role: "assistant", content: text,
@@ -584,34 +677,77 @@ describe("an open chat", () => {
     }) as unknown as CoreMessage;
     const chat = (one: CoreMessage) => [user("My tax and SNAP?"), one, user("What rent did you use?"), { role: "assistant", content: "I used $900." } as CoreMessage];
     const { messages, outcomes } = withoutPausedResults(chat(page(EARLIER, WORDS)));
-    expect(messages).toEqual(chat(page(LATER, KEPT)));
+    expect(messages).toEqual(chat(page(LATER, WORDS)));
     // A call stands in the message twice.
     expect(outcomes.map((o) => fieldsOf(o.result).outputs)).toEqual([LATER.outputs, snap.outputs, LATER.outputs]);
-    // What the tools give now stays as it is.
-    expect(withoutPausedResults(chat(page(LATER, KEPT))).messages).toEqual(chat(page(LATER, KEPT)));
+    // A second time changes nothing.
+    expect(withoutPausedResults(chat(page(LATER, WORDS))).messages).toEqual(chat(page(LATER, WORDS)));
 
     const core = (result: object, text: string) => [
       user("My tax?"), { role: "assistant", content: [{ type: "text", text }, { type: "tool-call", toolCallId: "a", toolName: "compute", args }] },
       { role: "tool", content: [{ type: "tool-result", toolCallId: "a", toolName: "compute", result }] },
     ] as unknown as CoreMessage[];
-    expect(withoutPausedResults(core(EARLIER, WORDS)).messages).toEqual(core(LATER, KEPT));
+    expect(withoutPausedResults(core(EARLIER, WORDS)).messages).toEqual(core(LATER, WORDS));
   });
 
-  it("loses a verdict without an amount in the turn that calculated it, also over separate messages", () => {
-    const args = { program: slug, output: "eitc_allowed" };
-    const turn = (result: object, ...after: string[]) => [
-      user("Do I get the EITC? My rent is $900."),
-      { role: "assistant", content: [{ type: "tool-call", toolCallId: "a", toolName: "lookup_value", args }] },
-      { role: "tool", content: [{ type: "tool-result", toolCallId: "a", toolName: "lookup_value", result }] },
-      ...after.map((content) => ({ role: "assistant", content })),
-      user("And the rent?"),
-      // Another turn: only a line with an amount states one. The minimum tax's name takes no line.
-      { role: "assistant", content: "The EITC doesn't read your rent.\nYour rent is $900.\nYour tax is $5,020, without the alternative minimum tax." }, user("Thanks."),
-    ] as unknown as CoreMessage[];
-    const now = { error: CREDITS_REPLY, kind: "result_withheld", program: slug, reason: "credits" };
-    const old = { program: slug, name: "eitc_allowed", value: "holds" };
-    const { messages } = withoutPausedResults(turn(old, "Yes, you are eligible for the EITC.\nYour rent is $900.", "Yes, you qualify for the earned income credit."));
-    expect(messages).toEqual(turn({ ...now, hint: expect.any(String) }, "Your rent is $900.", CREDITS_ANSWER));
+  it("has the reply and the line for a value that was looked up, for each withheld result", () => {
+    for (const [program, { reasons: all }] of Object.entries(WITHHELD_RESULTS)) for (const [reason, { outputs }] of Object.entries(all)) for (const name of outputs) {
+      const words = "You qualify: $7,316.\nYour rent is $900.";
+      const old = { program, name, value: 7316, requires: [{ slot: "x", value: true }], member_checks: [{ member: 1, checks: [{ name, value: "holds" }] }] };
+      const { messages } = withoutPausedResults(saved(words, [program, old]));
+      expect(messages, name).toEqual(saved(words, [program, { error: REASONS[reason].reply, kind: "result_withheld", program, reason, name, value: NO_LONGER_GIVEN }]));
+    }
+  });
+
+  it("has no verdict of a tax calculation on the senior deduction, though nobody asked for it", () => {
+    const ssn = { slot: "qualified_individual_social_security_number_included_on_return", value: true, members: [1], why: "Nothing was said about it." };
+    const other = { name: "exemption_individual_eligible", value: "not_holds" };
+    const old = (check: object, assumed: object) => ({
+      program: slug, primary_output: headline, outputs: [{ name: headline, value: 5020 }], member_checks: [{ member: 1, checks: [other, check] }, { member: 2, same_as: 1 }],
+      applied: { notes: ["WARNING: senior_deduction counts members through senior_deduction_qualified_individual."], facts_applied, ...assumed },
+    });
+    const now = old(gone("senior_deduction_qualified_individual"), {});
+    const { messages } = withoutPausedResults(saved("$5,020.", [slug, old({ name: "senior_deduction_qualified_individual", value: "holds", legal_id: "x" }, { assumed_facts: [ssn] })]));
+    expect(messages).toEqual(saved("$5,020.", [slug, { ...now, applied: { notes: [], facts_applied } }]));
+    // The same beside a value that was looked up and that is still given: the rest of it stays.
+    const looked = { program: slug, name: THRESHOLD, value: 75000, incomplete_note: "Flagged.", url: "u", not_calculated: undefined, applied: { notes: ["A note."], facts_applied } };
+    const gate = (one: object) => ({ ...looked, member_checks: [{ member: 1, checks: [other, one] }] });
+    const after = withoutPausedResults(saved("$75,000.", [slug, { ...gate({ name: "senior_deduction_qualified_individual", value: "holds" }), applied: { ...looked.applied, assumed_facts: [ssn] } }]));
+    expect(after.messages).toEqual(saved("$75,000.", [slug, gate(gone("senior_deduction_qualified_individual"))]));
+  });
+
+  it.skipIf(!hasEngine)("has no withheld value of an earlier calculation, and all that the tools still give", async () => {
+    const members = [{ facts: { age: 70, is_taxpayer: true } }, child(9)];
+    for (const extraOutputs of [undefined, ["senior_deduction", "eitc", THRESHOLD], ["section_911_amount_excluded_from_gross_income"]]) {
+      // The calculation as it is, before the tools take anything out.
+      const { provenance, stamps, ...full } = await computeProgram({ program: fiit, period: "2026", facts: SINGLE, members, extraOutputs });
+      expect([Object.keys(provenance).length, Object.keys(stamps).length].every(Boolean)).toBe(true);
+      const [result] = resultsOf(withoutPausedResults(saved("$5,020.", [slug, full])).messages);
+      const found = [...result.outputs!, ...result.member_checks!.flatMap((m) => m.checks ?? [])];
+      for (const one of found.filter(({ name }) => withheld.includes(name))) expect(one).toEqual(gone(one.name));
+      const { outputs, member_checks, ...rest } = result;
+      expect([outputs!.length, member_checks!.length]).toEqual([full.outputs.length, full.member_checks!.length]);
+      const { facts_applied: stated, ...applied } = rest.applied!;
+      expect(stated).toEqual(full.applied.facts_applied);
+      expect(named({ ...rest, applied })).toEqual([]);
+      const kept = await compute(SINGLE, members, extraOutputs);
+      expect(outputs!.filter(({ name }) => !withheld.includes(name))).toEqual(kept.outputs!);
+    }
+  });
+
+  it("keeps another program's result and every later answer beside Illinois's amount", () => {
+    const old = { program: illinois.slug, primary_output: DEFERRAL, outputs: [{ name: DEFERRAL, value: 4000 }], applied: { notes: [], facts_applied: { household_income: 45000 } } };
+    const words = "You can defer $4,000. Your SNAP is $370.";
+    const { messages, outcomes } = withoutPausedResults(saved(words, [illinois.slug, old], ["us-ny-snap", snap]));
+    expect(messages).toEqual(saved(words, [illinois.slug, { ...old, outputs: [gone(DEFERRAL)] }], ["us-ny-snap", snap]));
+    expect(outcomes).toHaveLength(2);
+  });
+
+  it("is read whatever an earlier result holds", () => {
+    for (const result of [null, "x", 5, [], {}, { outputs: null }, { outputs: [null] }, { outputs: [{}] }, { name: 5 }]) {
+      const open = [{ role: "assistant", content: "x", toolInvocations: [{ state: "result", toolCallId: "a", toolName: "compute", args: { program: slug }, result }] }] as unknown as CoreMessage[];
+      expect(withoutPausedResults(open).messages.map((m) => m.content), JSON.stringify(result)).toEqual(["x"]);
+    }
   });
 
   it("stays as it is where no result is withheld any more", () => {
@@ -619,11 +755,10 @@ describe("an open chat", () => {
     expect(withoutPausedResults(open).messages).toEqual(open);
   });
 
-  it("holds the reply where nothing else was said, and for a value that was looked up", () => {
-    const turn = (content: string, result: object) => ({ role: "assistant", content, toolInvocations: [{ state: "result", toolCallId: "a", toolName: "lookup_value", args: { program: slug, output: "eitc_maximum" }, result }] }) as unknown as CoreMessage;
-    const { messages } = withoutPausedResults([user("The most EITC?"), turn("**The EITC pays up to $7,316.**", { program: slug, name: "eitc_maximum", value: 7316 }), user("Thanks. My tax?")]);
-    expect(messages[1]).toMatchObject({ content: CREDITS_ANSWER, toolInvocations: [{ result: { kind: "result_withheld", reason: "credits", error: CREDITS_REPLY } }] });
-    expect(JSON.stringify(messages)).not.toContain("7316");
-    expect(messages[2]).toEqual(user("Thanks. My tax?"));
+  it("keeps what was said, also where it was all about a withheld result", () => {
+    const text = "**The EITC pays up to $7,316.**";
+    const { messages } = withoutPausedResults(saved(text, [slug, { program: slug, name: "eitc_maximum", value: 7316 }]));
+    expect(messages.map((m) => m.content)).toEqual(saved(text).map((m) => m.content));
+    expect(JSON.stringify(resultsOf(messages))).not.toContain("7316");
   });
 });

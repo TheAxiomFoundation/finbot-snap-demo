@@ -143,22 +143,6 @@ export const CATALOG_OVERLAY: Record<string, ProgramOverlay> = {
       "Axiom doesn't check whether an agreement with another country covers your job. If your pay is under that country's social security system instead of the US one, this tax may not be due.",
     ],
   },
-  "us-il-scretd": {
-    // 320 ILCS 30/2(a) sets a maximum household income for a "Qualified
-    // Taxpayer", and 30/3 lets "a taxpayer" apply. The rule for
-    // qualified_taxpayer tests the income; il_scretd_deferral_amount doesn't
-    // read that rule.
-    //
-    // 320 ILCS 30/3: the collector "may use" eligibility for the assessment
-    // freeze as qualification for items (a), 65 by June 1, and (c), three
-    // years of owning and living in qualifying property in Illinois. The
-    // deferral amount takes it for both. The rule for qualified_taxpayer
-    // doesn't: it asks for the age and the certification themselves.
-    notes: [
-      "Axiom gives the deferral amount without applying Illinois's household income limit. Ask your county collector whether your income is within it.",
-      "When calculating the deferral amount, Axiom takes eligibility for the senior assessment freeze as proof that you'll be 65 by June 1 and that you've owned and lived in an Illinois home for the last three years. Ask your county collector whether they accept it.",
-    ],
-  },
   "us-fiit": {
     // The tax by the brackets. The outputs after it hold a credit or the
     // alternative minimum tax, which the chatbot doesn't give yet
