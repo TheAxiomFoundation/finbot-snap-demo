@@ -1,7 +1,7 @@
 /**
  * Smoke gate: compute every cataloged program with pure defaults, for the
  * period that the release evaluates it for. Today's period would test the
- * calendar: some programs' rules end with their year.
+ * calendar too; last-year.test.ts has that.
  *
  * Asserts the engine accepts the generic request builder's output for all
  * programs in the pinned release — engine success, every published output

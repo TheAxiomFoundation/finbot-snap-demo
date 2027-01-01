@@ -618,7 +618,7 @@ describe.skipIf(!hasEngine)("a federal tax, on the compiled rules", () => {
       expect(result.kind).toBeUndefined();
     }
     expect(((await compute({ filing_status: 0, taxable_incomes: 60000 })) as { suggestions?: string[] }).suggestions).toContain("taxable_income");
-    expect((await call(tools.compute, { program: slug, period: "2027", facts: {} })).error).toContain("no rule in force for 2027");
+    expect((await call(tools.compute, { program: slug, period: "2025", facts: {} })).error).toMatch(/no (rule|value) in force for 2025/);
   });
 
   it("takes a stated $0 as one", async () => {

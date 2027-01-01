@@ -86,7 +86,6 @@ async function fiitCtcMembers() {
   };
   const result = await computeProgram({
     program,
-    period: "2026",
     facts: {
       taxable_income: 95000,
       adjusted_gross_income: 110000,
