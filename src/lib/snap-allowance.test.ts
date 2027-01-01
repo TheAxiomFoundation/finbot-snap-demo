@@ -7,7 +7,7 @@ import { checkGrounding } from "./grounding";
 import { answerStream } from "./paused-answer";
 import { computeProgram, type Facts } from "./request-builder";
 import { ENERGY_AID } from "./snap-added-facts";
-import { ENERGY_AID_QUESTION, EXCESS_HEAT, OWN_BILL_QUESTION, WITH_ENERGY_AID } from "./snap-allowance";
+import { ENERGY_AID_QUESTION, EXCESS_HEAT, LEAP_QUESTION, OWN_BILL_QUESTION, WITH_ENERGY_AID } from "./snap-allowance";
 import type { Given } from "./snap-given";
 import { SNAP_QUESTION, STATE_QUESTION, type ChatTurn } from "./snap-household";
 import { createTools } from "./tools";
@@ -23,8 +23,9 @@ const FIGURE_YES = "With that help California counts its full utility allowance,
 const FIGURE_EXCESS =
   "This calculation counts no heating allowance for a household that pays only for excess heating or cooling. In public housing the allowance counts, so the figures that rest on it, such as the shelter deduction, are left out here. The amount of SNAP is the same either way.";
 const OWN_BILL =
-  "Do you pay for heating or cooling yourselves, apart from your rent or mortgage? I ask because help with energy costs, such as LEAP, brings Colorado's heating allowance by itself only if somebody in your household is 60 or over or disabled.";
-const FIGURE_OWN_BILL = `I leave out the figures that rest on one more answer, such as the shelter deduction. The amount of SNAP is the same either way. ${OWN_BILL}`;
+  "Do you pay, or expect to pay, for heating or cooling apart from your rent or mortgage? I ask because an energy assistance payment of more than $20 a year, such as LEAP, brings Colorado's heating allowance by itself only if somebody in your household is 60 or over or disabled.";
+const LEAP = "In the last 12 months, did LEAP or a similar program pay more than $20 toward your household's heating or cooling?";
+const FIGURE_OWN_BILL = `I leave out the figures that change with one more answer. The amount of SNAP is the same either way. ${OWN_BILL}`;
 const NO_AID = "no help with heating or cooling costs of more than $20 from a program such as LIHEAP this month or in the 12 months before";
 const HEAT_CA = "household_has_heating_and_cooling_costs_separate_from_rent_or_mortgage";
 const AID_CO = "household_received_leap_or_e_ebt_payment_within_previous_12_months";
@@ -41,11 +42,11 @@ const SAID: ChatTurn[] = [{ role: "user", text: "CalFresh? I'm older than 60 and
 const ASKED: ChatTurn[] = [...SAID, { role: "assistant", text: QUESTION }, { role: "user", text: "No." }];
 
 describe("the sentences on heating allowances", () => {
-  it("are these, word for word", () => expect([ENERGY_AID_QUESTION, WITH_ENERGY_AID, EXCESS_HEAT, OWN_BILL_QUESTION]).toEqual([QUESTION, YES, EXCESS, OWN_BILL]));
+  it("are these, word for word", () => expect([ENERGY_AID_QUESTION, WITH_ENERGY_AID, EXCESS_HEAT, OWN_BILL_QUESTION, LEAP_QUESTION]).toEqual([QUESTION, YES, EXCESS, OWN_BILL, LEAP]));
 });
 
 describe.skipIf(!engineAvailable())("results that turn on a heating allowance, on the compiled rules", () => {
-  type Result = { kind?: string; error?: string; value?: unknown; taken_as_given?: Given; outputs?: Array<{ name: string; value: unknown }>; extra_outputs_errors?: Array<{ name: string; error: string }> };
+  type Result = { kind?: string; error?: string; hint?: string; value?: unknown; taken_as_given?: Given; applied: { notes: string[]; added_allowances?: unknown[] }; citations?: Array<{ id: string }>; outputs?: Array<{ name: string; value: unknown }>; extra_outputs_errors?: Array<{ name: string; error: string }> };
   const context = { toolCallId: "snap-allowance-test", messages: [] };
   const call = (program: string, facts: Facts, ...people: Facts[]) => ({
     program, period: SNAP_TEST_PERIOD, facts: { ...answers(program).facts, household_size: people.length, ...facts }, members: people.map((own) => ({ facts: own })),
@@ -103,7 +104,9 @@ describe.skipIf(!engineAvailable())("results that turn on a heating allowance, o
 
   const RENT_CO = { other_gain_or_benefit_payments: 1009, household_shelter_costs_incurred: 450 };
   const ASKED_CO: ChatTurn[] = [{ role: "user", text: "SNAP? I have no savings and I'm not disabled. I got LEAP." }, { role: "assistant", text: `${SNAP_QUESTION} ${STATE_QUESTION}` }, { role: "user", text: "Colorado, nobody." }];
-  const ANSWERED_CO: ChatTurn[] = [...ASKED_CO, { role: "assistant", text: OWN_BILL }, { role: "user", text: "No." }];
+  const PLAIN_CO: ChatTurn[] = [{ role: "user", text: "SNAP? I have no savings and I'm not disabled." }, ...ASKED_CO.slice(1)];
+  const answered = (reply: string): ChatTurn[] => [...ASKED_CO, { role: "assistant", text: OWN_BILL }, { role: "user", text: reply }];
+  const ANSWERED_CO = answered("No.");
 
   /** The benefit without the help, and the benefit or the kind of what stands in its place with it. */
   const CASES_CO: Array<[string, Facts, Facts[], unknown[]]> = [
@@ -117,25 +120,93 @@ describe.skipIf(!engineAvailable())("results that turn on a heating allowance, o
     ["the most either way", {}, [adult], [298, 298]],
   ];
   it.each(CASES_CO)("Colorado, %s: help with energy costs", async (_case, facts, people, wanted) => {
-    const found = [await compute(call(CO, facts, ...people), createTools(undefined, ASKED_CO)), await compute(call(CO, { ...facts, [AID_CO]: true }, ...people), createTools(undefined, ASKED_CO))];
+    const found = [await compute(call(CO, facts, ...people), createTools(undefined, PLAIN_CO)), await compute(call(CO, { ...facts, [AID_CO]: true }, ...people), createTools(undefined, ASKED_CO))];
     if (found[1].kind) expect(found[1].error).toBe(OWN_BILL);
     expect(found.map((result) => result.kind ?? benefit(result))).toEqual(wanted);
   }, 60_000);
 
+  const aid = (more: Facts = {}, own: Facts = adult) => call(CO, { ...RENT_CO, [AID_CO]: true, ...more }, own);
+  /** The ways in which a call can put what the visitor has said: the help stated, left out or denied, and a "no" to a bill or nothing on it. */
+  const CALLS = ([{ [AID_CO]: true }, {}, { [AID_CO]: false }] as Facts[]).flatMap((help): Facts[] => [{ ...help, [HEAT_NY]: false }, help]).map((more) => call(CO, { ...RENT_CO, ...more }, adult));
+
   it("Colorado: calculates once the visitor has answered", async () => {
-    const aid = (more: Facts = {}, own: Facts = adult) => call(CO, { ...RENT_CO, [AID_CO]: true, ...more }, own);
-    // Before the question a "no" to a bill isn't the visitor's.
     const waiting = createTools(undefined, ASKED_CO);
+    // Before the question a "no" to a bill isn't the visitor's. Within one answer it stands, whatever the next call says.
     for (const args of [aid({ [HEAT_NY]: false }), aid(), call(CO, RENT_CO, adult), aid({ [HEAT_NY]: true })]) expect(await compute(args, waiting)).toMatchObject({ kind: ASK, error: OWN_BILL });
     for (const output of ["snap_benefit", "snap_excess_shelter_deduction", "snap_standard_utility_allowance"]) expect(await lookup(output, aid(), createTools(undefined, ASKED_CO)), output).toMatchObject({ kind: ASK, error: OWN_BILL });
-    expect((await compute(aid())).error).toBe(OWN_BILL);
-    for (const [args, amount] of [[aid({ [HEAT_NY]: false }), 73], [call(CO, RENT_CO, adult), 73], [aid({ [HEAT_NY]: true }), 251], [aid({}, ill), 251], [aid({ [HEAT_NY]: false }, ill), 251]] as const) {
-      const result = await compute(args, createTools(undefined, ANSWERED_CO));
-      expect(benefit(result), JSON.stringify(args)).toBe(amount);
+    for (const [args, amount] of [...CALLS.map((one) => [one, 73] as const), [aid({ [HEAT_NY]: true }), 251], [aid({}, ill), 251], [aid({ [HEAT_NY]: false }, ill), 251]] as const) {
+      expect(benefit(await compute(args, createTools(undefined, ANSWERED_CO))), JSON.stringify(args)).toBe(amount);
       expect((await lookup("snap_benefit", args, createTools(undefined, ANSWERED_CO))).value).toBe(amount);
     }
+    // Without a chat the call's own word counts.
+    expect((await compute(aid())).error).toBe(OWN_BILL);
     expect(benefit(await compute(aid({ [HEAT_NY]: false })))).toBe(73);
-    expect((await compute(aid(), createTools(undefined, ANSWERED_CO))).error).toBe(`Axiom can't give an amount without this: ${OWN_BILL} If you don't know, your State's SNAP office can work it out.`);
+  }, 60_000);
+
+  it("Colorado: only the visitor's own no settles the bill, however a call puts it", async () => {
+    const AGAIN = `Axiom can't give an amount without this: ${OWN_BILL} If you don't know, your State's SNAP office can work it out.`;
+    for (const reply of ["I don't know.", "I don\u2019t know", "Not sure.", "No idea.", "I have to ask my landlord.", "What about Medicaid?", "How much would it be if I earned $200 more?", "Heat isn't included in my rent.", "Yes, but I don't know how much."]) {
+      for (const args of CALLS) expect(await compute(args, createTools(undefined, answered(reply))), `${reply} ${JSON.stringify(args.facts)}`).toMatchObject({ kind: ASK, error: AGAIN });
+    }
+    for (const reply of ["No", "nope, all in the rent", "No, nobody.", "Heat is in my rent.", "We don\u2019t pay for that separately, the bills go to the owner.", "It's included.", "The landlord pays that.", "Just rent and a phone.", "I never pay for heat."]) {
+      expect(benefit(await compute(CALLS[0], createTools(undefined, answered(reply)))), reply).toBe(73);
+    }
+    const { hint } = await compute(aid(), createTools(undefined, ASKED_CO));
+    expect(hint).toContain(`with ${AID_CO} as the user said it`);
+    expect(hint).not.toContain(`leave ${AID_CO} out`);
+  }, 120_000);
+
+  it("Colorado: a no to both heating and cooling counts unasked, and a part of it doesn't", async () => {
+    const told = (text: string) => createTools(undefined, [{ role: "user", text: `SNAP in Colorado? I have no savings and nobody is disabled. ${text}` }]);
+    for (const text of ["I got LEAP. Heating and cooling are in my rent.", "I got LEAP and all heating and cooling are included in rent, how much would I get?", "I got LEAP. All utilities are included.", "LEAP paid, but I don't pay for heating or cooling."]) {
+      for (const args of CALLS) expect(benefit(await compute(args, told(text))), text).toBe(73);
+    }
+    for (const text of ["I got LEAP. Heat is in my rent.", "I got LEAP. Heating and cooling aren't included in my rent.", "I got LEAP. I'm not sure whether heating and cooling are included.", "I got LEAP. Utilities are $90."]) {
+      expect(await compute(aid({ [HEAT_NY]: false }), told(text)), text).toMatchObject({ kind: ASK, error: OWN_BILL });
+    }
+  }, 120_000);
+
+  it("Colorado: asks where the visitor has spoken of the help and the call leaves it out", async () => {
+    const told = (text: string) => createTools(undefined, [{ role: "user", text: `SNAP in Colorado? I have no savings. ${text}` }]);
+    for (const text of ["Nobody is disabled. I got LEAP.", "nobody is disabled, and leap paid some of it", "Nobody is disabled. I get energy assistance.", "Nobody is disabled. LIHEAP helped me."]) {
+      expect(await compute(call(CO, RENT_CO, adult), told(text)), text).toMatchObject({ kind: ASK, error: OWN_BILL });
+      // For somebody older the help decides by itself.
+      for (const more of [{}, { [HEAT_NY]: false }] as Facts[]) expect(await compute(call(CO, { ...RENT_CO, ...more }, old), told(text)), text).toMatchObject({ kind: ASK, error: LEAP });
+    }
+    for (const [help, amount] of [[true, 251], [false, 73]] as const) expect(benefit(await compute(call(CO, { ...RENT_CO, [AID_CO]: help }, old), told("I'm 70 and disabled. I got LEAP.")))).toBe(amount);
+    for (const [args, amount] of [[call(CO, RENT_CO, adult), 73], [call(CO, RENT_CO, old), 73], [call(CO, { ...RENT_CO, [HEAT_NY]: true }, old), 251]] as const) expect(benefit(await compute(args, told("Nobody else is disabled. It was a leap year.")))).toBe(amount);
+  }, 60_000);
+
+  it("Colorado: tells no allowance that hangs on the answer, and no source of a figure that is left out", async () => {
+    const [ALLOWANCE, NAME] = ["snap_standard_utility_allowance", "snap_excess_shelter_deduction"];
+    const seen: Array<Record<string, unknown>> = [];
+    const run = (facts: Facts, chat = ASKED_CO) => {
+      const tools = createTools((event) => seen.push(event.provenance), chat);
+      const args = call(CO, { household_shelter_costs_incurred: 300, ...facts }, adult);
+      return Promise.all([compute({ ...args, extra_outputs: [ALLOWANCE, NAME, "snap_net_income"] }, tools), compute(args, tools), lookup("snap_benefit", args, tools), lookup("snap_net_income", args, tools)]);
+    };
+    const paid = await run({ [HEAT_NY]: true, [AID_CO]: true });
+    const amount = valueOf(ALLOWANCE, paid[0]) as number;
+    expect(amount).toBeGreaterThan(300);
+    for (const result of paid) expect(result.applied.added_allowances).toEqual([expect.objectContaining({ added: [{ rule: ALLOWANCE, amount }] })]);
+    const sources = ({ citations }: Result) => (citations ?? []).map(({ id }) => id);
+    // The four calls run at once, so their sources come in any order.
+    expect(seen.some((provenance) => [ALLOWANCE, NAME].every((name) => name in provenance))).toBe(true);
+    seen.length = 0;
+    for (const facts of [{ [AID_CO]: true }, { [AID_CO]: true, [HEAT_NY]: false }] as Facts[]) {
+      const open = await run(facts);
+      expect([benefit(open[0]), benefit(open[1]), open[2].value, open[3].value]).toEqual([298, 298, 298, 0]);
+      for (const result of open) {
+        expect(result.applied.added_allowances).toBeUndefined();
+        expect(JSON.stringify(result)).not.toMatch(new RegExp(`\\b${amount}\\b`));
+        expect(result.applied.notes.join(" ")).not.toContain("the rules added");
+      }
+      expect(open[0].extra_outputs_errors!.map(({ name }) => name).sort()).toEqual([NAME, ALLOWANCE].sort());
+      expect(sources(open[0]).length).toBeLessThan(sources(paid[0]).length);
+    }
+    for (const provenance of seen) for (const name of [ALLOWANCE, NAME]) expect(Object.keys(provenance)).not.toContain(name);
+    // With the answer there's nothing to leave out.
+    expect(valueOf(ALLOWANCE, (await run({ [AID_CO]: true }, ANSWERED_CO))[0])).toBe(0);
   }, 60_000);
 
   it("leaves out a figure that differs behind a benefit that doesn't, and only that one", async () => {

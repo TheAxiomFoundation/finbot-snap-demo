@@ -18,7 +18,7 @@ import { askFor, personNeeds, WEEKS_PAY, WEEKS_PAY_HINT, weeksPayOpen, withWeeks
 export interface Need {
   programs: readonly string[];
   /** Whether the first one is stated and the second isn't. */
-  open: (everyone: readonly Facts[]) => boolean;
+  open: (everyone: readonly Facts[], chat?: readonly ChatTurn[]) => boolean;
   /** The same call with the second one at its other end. */
   other: (options: BuildOptions) => BuildOptions;
   /** And with it in between, where the result can differ there alone. */
@@ -32,6 +32,8 @@ export interface Need {
   figure?: string;
   /** Results that go with the benefit: withheld where it is, also if both calculations agree on them. */
   besides?: readonly string[];
+  /** Results that are given all the same: they're the household's own figures, and the other calculation only puts others in their place. */
+  keeps?: readonly string[];
   /** How a call states the second one. */
   hint?: string;
 }
@@ -39,9 +41,9 @@ export interface Need {
 export const MONTHS_EARNINGS = "How much does your household earn in a month in all: from jobs before taxes and payroll deductions, and from a business after its costs (0 if it makes a loss, but say so if it's a farm that takes in $1,000 or more a year)? If it varies, an average month is enough. If a job begins or ends in that month, give what you expect for it.";
 export const RENT_HOURS = "How many hours a week do you spend managing the rented-out property? If several of you do it, give the hours of whoever does the most. If it varies, an average week is enough.";
 /** Colorado's standard deduction for medical costs, which its benefit doesn't read here: 10 CCR 2506-1, 4.407.61. */
-export const STANDARD_MEDICAL = "Colorado has a standard deduction for medical costs of this size. I can't calculate with it yet, so I can't give you an amount. Your county can.";
-export const FIGURE_STANDARD_MEDICAL =
-  "Colorado has a standard deduction for medical costs of this size. I can't calculate with it yet, so I leave out the figures that rest on it, such as the net income. The amount of SNAP is the same either way.";
+const MEDICAL_COSTS = "For verified medical costs of this size, of somebody who is 60 or over or disabled, Colorado has a standard medical deduction. I can't count it in the benefit yet, so ";
+export const STANDARD_MEDICAL = `${MEDICAL_COSTS}I can't give you an amount. Your county SNAP office can.`;
+export const FIGURE_STANDARD_MEDICAL = `${MEDICAL_COSTS}I leave out the figures that change with it. The amount of SNAP is the same either way.`;
 const [CA, CO, NY] = ["us-ca-snap", "us-co-snap", "us-ny-snap"];
 const MEDICAL = "total_medical_expenses";
 /** A household's earnings for the month. */
@@ -105,7 +107,9 @@ const gaveUpWork: Need = {
 };
 
 /** Above $35 a month Colorado deducts $165 at least. The rules here deduct what goes beyond $35, and that's as much from
- *  $200 on. A household with nobody 60 or over or disabled has no such deduction, and its results are the same. */
+ *  $200 on. They read whole dollars: $199.99 is $200 in both calculations. $35.01 is $35 in the first one, where the
+ *  State's deduction counts already.
+ *  A household with nobody 60 or over or disabled has no such deduction, and its results are the same. */
 const standardMedical: Need = {
   programs: [CO],
   open: (everyone) => most(everyone, MEDICAL) > 35 && most(everyone, MEDICAL) < 200,
@@ -114,6 +118,7 @@ const standardMedical: Need = {
   says: STANDARD_MEDICAL,
   figure: FIGURE_STANDARD_MEDICAL,
   // These read the State's deduction, and the benefit beside them doesn't.
+  keeps: ["snap_total_medical_expenses", "medical_excess"],
   besides: ["snap_net_income_pre_shelter", "snap_net_income", "snap_net_income_for_allotment", "snap_household_food_contribution", "snap_allotment_before_minimum", "snap_regular_month_allotment"],
 };
 
@@ -127,7 +132,7 @@ export async function openNeeds(given: BuildOptions, names: readonly string[], m
   const { program } = given;
   // In a chat that hasn't come to energy assistance yet, a "no" on it isn't the visitor's, so the app asks all the same.
   const options = withoutUnaskedNo(given, chat);
-  const open = [...NEEDS.filter((need) => need.programs.includes(program.slug) && need.open(memberFacts(options))), ...personNeeds(options)];
+  const open = [...NEEDS.filter((need) => need.programs.includes(program.slug) && need.open(memberFacts(options), chat)), ...personNeeds(options)];
   const personal = (name: string) => program.outputs.find((output) => output.name === name)?.entity === program.member_entity;
   const results = [...new Set([...names, ...main])].filter((name) => program.outputs.some((output) => output.name === name) && (!personal(name) || memberFacts(options).length === 1));
   if (open.length === 0 || results.length === 0) return null;
@@ -144,14 +149,19 @@ export async function openNeeds(given: BuildOptions, names: readonly string[], m
     return runs.get(key)!;
   };
   // What each one changes by itself, and beside all the others: one can matter only once another is known.
+  const byItself = new Map<Need, (name: string) => boolean>();
   const differ = await Promise.all(open.map(async (need) => {
     const [now, alone, all, without, between] = await Promise.all([...[[], [need], open, open.filter((one) => one !== need)].map(run), need.between ? readAll(need.between(options)) : run([])]);
     // Two calculations without an answer don't agree on one.
     const turns = (name: string) => [[now, alone], [all, without], [now, between]].some(([one, two]) => !one || !two || one[name] !== two[name]);
-    return results.filter((name) => turns(name) || (need.besides?.includes(name) && main.some((one) => results.includes(one) && turns(one))));
+    byItself.set(need, (name) => !now || !alone || now[name] !== alone[name]);
+    return results.filter((name) => !need.keeps?.includes(name) && (turns(name) || (need.besides?.includes(name) && main.some((one) => results.includes(one) && turns(one)))));
   }));
   const turning = (on: readonly string[]) => open.filter((_, i) => differ[i].some((name) => on.includes(name)));
-  const [first, ...more] = (turning(main).length > 0 ? turning(main) : turning(results)).sort((one, two) => two.answer.localeCompare(one.answer));
+  const on = turning(main).length > 0 ? main : results;
+  // What no answer can settle goes first, unless it matters only under an answer that the visitor hasn't given.
+  const rank = (need: Need) => (need.answer === "ask" ? 1 : on.some((name) => results.includes(name) && byItself.get(need)!(name)) ? 0 : 2);
+  const [first, ...more] = turning(on).sort((one, two) => rank(one) - rank(two));
   if (!first) return null;
   const same = [first, ...more.filter(({ answer }) => answer === first.answer)];
   return {

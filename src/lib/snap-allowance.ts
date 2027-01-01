@@ -10,7 +10,9 @@
  * - Colorado's rules here count the allowance for everybody who got help with
  *   energy costs. By itself that help brings it only to a household with
  *   somebody 60 or over or disabled, so the app asks the others for a bill of
- *   their own.
+ *   their own. Only the visitor's own "no" settles that. A household with
+ *   somebody older or disabled is asked about the help if the visitor has
+ *   spoken of it and the call doesn't say.
  *
  * A second calculation, with the allowance, shows which results differ
  * (snap-needs.ts).
@@ -35,9 +37,10 @@ export const FIGURE_WITH_EXCESS_HEAT =
   "This calculation counts no heating allowance for a household that pays only for excess heating or cooling. In public housing the allowance counts, so the figures that rest on it, such as the shelter deduction, are left out here. The amount of SNAP is the same either way.";
 /** Who gets Colorado's allowance without a bill: 7 U.S.C. 2014(e)(6)(C). */
 export const OWN_BILL_QUESTION =
-  "Do you pay for heating or cooling yourselves, apart from your rent or mortgage? I ask because help with energy costs, such as LEAP, brings Colorado's heating allowance by itself only if somebody in your household is 60 or over or disabled.";
-export const FIGURE_ASKS_OWN_BILL =
-  `I leave out the figures that rest on one more answer, such as the shelter deduction. The amount of SNAP is the same either way. ${OWN_BILL_QUESTION}`;
+  "Do you pay, or expect to pay, for heating or cooling apart from your rent or mortgage? I ask because an energy assistance payment of more than $20 a year, such as LEAP, brings Colorado's heating allowance by itself only if somebody in your household is 60 or over or disabled.";
+export const LEAP_QUESTION = "In the last 12 months, did LEAP or a similar program pay more than $20 toward your household's heating or cooling?";
+const figureAsks = (question: string) => `I leave out the figures that change with one more answer. The amount of SNAP is the same either way. ${question}`;
+export const FIGURE_ASKS_OWN_BILL = figureAsks(OWN_BILL_QUESTION);
 
 const CA_HEATING = "household_has_heating_and_cooling_costs_separate_from_rent_or_mortgage";
 /** The name in Colorado and New York. */
@@ -52,9 +55,10 @@ const spokenOfAid = (chat: readonly ChatTurn[]) =>
   chat.some(({ role, text }) => (role === "assistant" ? text.includes(ENERGY_AID_QUESTION) : AID_WORDS.some((words) => words.test(text))));
 
 const says = (everyone: readonly Facts[], name: string, value: boolean) => everyone.some((own) => own[name] === value);
+const older = (everyone: readonly Facts[]) => says(everyone, "snap_member_is_elderly_or_disabled", true);
 
 /** Whether an older or disabled person's heating allowance in California hangs on energy assistance. */
-const hangsOnAid = (everyone: readonly Facts[]) => says(everyone, "snap_member_is_elderly_or_disabled", true) && !says(everyone, CA_HEATING, true);
+const hangsOnAid = (everyone: readonly Facts[]) => older(everyone) && !says(everyone, CA_HEATING, true);
 /** Whether it hangs on that, and a call says that there was none. */
 export const withoutEnergyAid = ({ program, ...stated }: Pick<BuildOptions, "program" | "facts" | "members">): boolean => {
   const everyone = memberFacts(stated);
@@ -70,15 +74,41 @@ function withoutNoToAid(options: BuildOptions): BuildOptions {
 /** A call without a "no" that isn't the visitor's: in a chat that hasn't come to energy assistance yet. */
 export const withoutUnaskedNo = (options: BuildOptions, chat?: readonly ChatTurn[]) => (chat && !spokenOfAid(chat) ? withoutNoToAid(options) : options);
 
-/** Whether a household in Colorado got help with energy costs that brings no allowance by itself. */
-const idleAid = (everyone: readonly Facts[]) => says(everyone, CO_AID, true) && !says(everyone, "snap_member_is_elderly_or_disabled", true);
+/** Somebody who can't say, and a bill that isn't in the rent. */
+const UNSURE = /\b(do not|don't|did not|didn't) (know|understand)\b|\b(not|un) ?(sure|certain)\b|\bno (idea|clue)\b|\b(dunno|idk|maybe|perhaps)\b|\b(have|need) to (ask|check|look)\b/i;
+const NOT_IN_RENT = /(\bnot|n't) (included|covered|part of|in)\b/i;
+const IN_RENT = /\b(included|covered)\b|\b(in|with|part of) (my|our|the) rent\b|\brent (includes|covers)\b|\b(landlord|building|owner) (pays|covers|provides)\b/i;
+/** What answers the app's question with a no. */
+const NO_BILL = [/^\W*(no|nope|nah|neither|none|not)\b/i, /\b(do not|don't|does not|doesn't|never|no|not)\b[^.?!]*\b(pay\w*|bills?|separate\w*|heat\w*|cool\w*|utilit\w*)\b/i, /\b(only|just)\b[^.?!]*\b(rent|electric\w*|lights?)\b/i, IN_RENT];
+/** What says it unasked: both heating and cooling, or all utilities. */
+const BOTH = /\bheat\w*\b[^.?!]*\b(cool\w*|air[- ]condition\w*|a\/?c)\b|\b(cool\w*|air[- ]condition\w*|a\/?c)\b[^.?!]*\bheat\w*\b|\butilities\b/i;
+const PAYS_NO = /\b(do not|don't|never) (have to )?pay\b|\bno (separate )?(bills?|heat\w*|cool\w*)\b/i;
 
-/** A call without help that brings no allowance: once the visitor has said that there's no bill either. In a chat
- *  that's after the app's question, because a "no" before it isn't the visitor's. */
+/** Whether the visitor has said that there's no bill for heating or cooling: in reply to the app's question, or unasked. */
+const saidNoBill = (chat: readonly ChatTurn[]) =>
+  chat.some(({ role, text }, i) => {
+    const words = text.replaceAll("\u2019", "'");
+    const before = chat[i - 1];
+    if (role !== "user") return false;
+    if (before?.role === "assistant" && before.text.includes(OWN_BILL_QUESTION) && !UNSURE.test(words) && !NOT_IN_RENT.test(words) && NO_BILL.some((no) => no.test(words))) return true;
+    return words.split(/(?<=[.?!\n])/).some((one) => BOTH.test(one) && (IN_RENT.test(one) || PAYS_NO.test(one)) && !UNSURE.test(one) && !NOT_IN_RENT.test(one));
+  });
+/** In a chat the visitor's own word counts, also if the call leaves it out. Without one the call's. */
+const noBill = (everyone: readonly Facts[], chat?: readonly ChatTurn[]) => !says(everyone, OWN_HEATING, true) && (chat ? saidNoBill(chat) : says(everyone, OWN_HEATING, false));
+
+/** Whether the visitor has spoken of help with energy costs in Colorado, and a call says nothing of it. */
+const leavesAidOut = (everyone: readonly Facts[], chat: readonly ChatTurn[] = []) =>
+  ![true, false].some((value) => says(everyone, CO_AID, value)) && chat.some(({ role, text }) => role === "user" && [/\bleap\b(?! years?\b)/i, ...AID_WORDS].some((words) => words.test(text)));
+/** Whether the amount hangs on a bill, because the help brings no allowance by itself. Once the app has asked, a later
+ *  call doesn't get round the question by what it says of the help: the answer settles the amount with and without it. */
+const hangsOnBill = (everyone: readonly Facts[], chat: readonly ChatTurn[] = []) =>
+  !older(everyone) && !says(everyone, OWN_HEATING, true) &&
+  (says(everyone, CO_AID, true) || leavesAidOut(everyone, chat) || chat.some(({ role, text }) => role === "assistant" && text.includes(OWN_BILL_QUESTION)));
+
+/** A call without help that brings no allowance: once the visitor has said that there's no bill either. */
 export function withoutIdleAid(options: BuildOptions, chat?: readonly ChatTurn[]): BuildOptions {
   const everyone = memberFacts(options);
-  const answered = says(everyone, OWN_HEATING, false) && (!chat || chat.some(({ role, text }) => role === "assistant" && text.includes(OWN_BILL_QUESTION)));
-  return options.program.slug === "us-co-snap" && idleAid(everyone) && answered ? withFacts(options, { [CO_AID]: false }) : options;
+  return options.program.slug === "us-co-snap" && says(everyone, CO_AID, true) && !older(everyone) && noBill(everyone, chat) ? withFacts(options, { [CO_AID]: false }) : options;
 }
 
 /** The same household with these facts in place of what was stated for them. */
@@ -120,12 +150,22 @@ export const HEATING: readonly Need[] = [
   },
   {
     programs: ["us-co-snap"],
-    open: idleAid,
-    other: (options) => withFacts(options, { [CO_AID]: false }),
+    open: (everyone, chat) => hangsOnBill(everyone, chat) && !noBill(everyone, chat),
+    other: (options) => withFacts(options, { [CO_AID]: !says(memberFacts(options), CO_AID, true) }),
     answer: "ask",
     kind: "energy_aid_missing",
     says: OWN_BILL_QUESTION,
     figure: FIGURE_ASKS_OWN_BILL,
-    hint: `After the user's next message call again: with snap_member_is_elderly_or_disabled true for whoever is 60 or over or disabled, or with ${OWN_HEATING} true if they pay for heating or cooling themselves. If neither is so, leave ${CO_AID} out, because that help then brings no allowance.`,
+    hint: `After the user's next message call again with ${CO_AID} as the user said it, and with ${OWN_HEATING} true if they pay for heating or cooling, or false if they have said that they don't. If they don't know, leave ${OWN_HEATING} out. If somebody is 60 or over or disabled, send snap_member_is_elderly_or_disabled true for that person.`,
+  },
+  {
+    programs: ["us-co-snap"],
+    open: (everyone, chat) => older(everyone) && !says(everyone, OWN_HEATING, true) && leavesAidOut(everyone, chat),
+    other: (options) => withFacts(options, { [CO_AID]: true }),
+    answer: "ask",
+    kind: "energy_aid_missing",
+    says: LEAP_QUESTION,
+    figure: figureAsks(LEAP_QUESTION),
+    hint: `After the user's next message call again with ${CO_AID} true or false among the household's facts.`,
   },
 ];

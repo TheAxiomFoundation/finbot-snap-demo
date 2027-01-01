@@ -4,6 +4,9 @@
  *
  * - A refusal is the server's to state: the paused State's reply, or the
  *   tools' question, stands in the answer whatever the model writes.
+ * - A refusal of a SNAP amount holds for that household in the whole answer:
+ *   no other result of it stands beside the refusal, and no amount that the
+ *   text has from elsewhere (beside-refusal.ts).
  * - Under every SNAP result it prints what the calculation took as given
  *   (snap-given.ts). When a tool withheld the first month, it says before that
  *   that the part can't be calculated yet, and whom to ask.
@@ -28,6 +31,7 @@
  */
 import type { StreamTextTransform, TextStreamPart, ToolSet } from "ai";
 
+import { figureLines, isFigure, saysNoMore, withoutRefusedAmounts } from "./beside-refusal";
 import { getProgram } from "./catalog";
 import { withYearSentence } from "./last-year";
 import { FIRST_MONTH_OFFICE, FIRST_MONTH_REASON, FULL_MONTH_ONLY, restsOnTaxableIncome, TAXABLE_INCOME_MISSING } from "./missing-number";
@@ -290,7 +294,7 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
     const uncorrected = new Map<string, string>();
     /** Programs with a SNAP result in this chat, and in this answer. */
     const calculated = new Set(history.flatMap((outcome) => snapResultFor(outcome) ?? []));
-    const given: Array<Given & { program: string }> = [];
+    const given: Array<Given & { program: string; from: ToolOutcome }> = [];
     const refused = new Set<string>();
     /** On SNAP's first month: a tool withheld it in this answer, a result for it
      *  was calculated, and so was one for a full month. */
@@ -328,7 +332,7 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
         // A fuller call was looked at by itself, and gave a result.
         if (after_refusal) barred.delete(slug);
       }
-      if (taken_as_given) given.push({ ...(taken_as_given as Given), program: slug ?? "" });
+      if (taken_as_given) given.push({ ...(taken_as_given as Given), program: slug ?? "", from: outcome });
       const { facts_applied } = fields(fields(outcome.result).applied);
       if (facts_applied && calculatedFor(outcome)?.slug === "us-ca-snap") {
         if (name === undefined || THE_BENEFIT.test(String(name))) benefit = true;
@@ -353,6 +357,18 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
       ...new Set([...barred.values(), ...uncorrected.values()]),
       ...[...refusals].flatMap(([program, text]) => (calculated.has(program) ? [] : [text])),
     ];
+    /** The calls whose refusal stands. */
+    const refusedCalls = () => {
+      const open = new Set([...barred.keys(), ...uncorrected.keys(), ...asked, ...[...refusals.keys()].filter((program) => !calculated.has(program))]);
+      return outcomes.filter(({ result }) => (SNAP_REFUSALS.has(String(fields(result).kind)) || fields(result).kind === MEMBER_REFUSAL) && open.has(String(fields(result).program)));
+    };
+    /** Whether a result of the answer goes with one of them. */
+    const goesWith = (one: ToolOutcome, refused: readonly ToolOutcome[]) => {
+      const slug = snapResultFor(one);
+      if (!slug) return false;
+      if (asked.has(slug)) return true;
+      return !isOtherResult(getProgram(slug)!, String(fields(one.result).name)) && !isFigure(one, refused) && refused.some((other) => saysNoMore(one, other));
+    };
     const release = (atEnd: boolean): string => {
       let text = held;
       held = "";
@@ -362,10 +378,15 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
       }
       // The question is the whole reply, unless the answer calculated something.
       // Only the reply on cash assistance stays beside it, also without a tool call.
-      const stands = (one: ToolOutcome) => (calculatedFor(one) !== null && !asked.has(snapResultFor(one) ?? "")) || list(fields(one.result).other_results).length > 0;
-      if (replies.length > paused.size && !outcomes.some(stands)) {
+      const refusedHere = refusedCalls();
+      const figures = outcomes.filter((one) => refusedHere.some(({ result }) => fields(result).program === calculatedFor(one)?.slug) && !goesWith(one, refusedHere) && isFigure(one, refusedHere));
+      const standing = outcomes.filter((one) => (calculatedFor(one) !== null && !goesWith(one, refusedHere) && !figures.includes(one)) || list(fields(one.result).other_results).length > 0);
+      if (refusedHere.length > 0) given.splice(0, given.length, ...given.filter((one) => !goesWith(one.from, refusedHere)));
+      if (replies.length > paused.size && standing.length === 0) {
         const written = Object.keys(PAUSED_PROGRAMS).filter((slug) => !isSnapSlug(slug)).map(pausedReply).filter((reply) => text.includes(reply) && !sent.includes(reply));
         text = written.join("\n\n");
+      } else if (refusedHere.length > 0) {
+        text = withoutRefusedAmounts(text, { standing, figures, words: [...replies, ...chat.flatMap((turn) => (turn.role === "user" ? [turn.text] : []))].join("\n") });
       }
       if (withheld().length > 0 && !outcomes.some(calculatedFor)) {
         text = text.split("\n").filter((line) => !(DOLLARS.test(line) && Object.values(REASONS).some(({ words }) => words.test(line)))).join("\n");
@@ -374,6 +395,7 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
         if (sent.includes(reply)) text = text.replace(reply, "");
         else if (atEnd && !text.includes(reply)) text = [reply, text].filter((t) => t.trim()).join("\n\n");
       }
+      if (atEnd) for (const line of figureLines(figures, sent + text)) text = `${text.trimEnd()}\n\n${line}`.trimStart();
       if (atEnd && month.withheld && !month.first && (sent + text).trim()) {
         const whole = (sent + text).replaceAll("\u2019", "'");
         const sentences = [FIRST_MONTH_REASON, FIRST_MONTH_OFFICE, ...(month.full ? [FULL_MONTH_ONLY] : [])].filter((sentence) => !whole.includes(sentence));

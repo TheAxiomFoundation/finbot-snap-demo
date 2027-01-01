@@ -38,6 +38,7 @@ import {
   resolveOutput,
   type BuildOptions,
   type RuleProvenance,
+  type ShapedResult,
   type Stamps,
 } from "./request-builder";
 import { FIRST_MONTH, resultOf, takenAsGiven, type Given } from "./snap-given";
@@ -48,7 +49,7 @@ import { openNeeds } from "./snap-needs";
 import { isNamed, isOtherResult, misnamedFacts, states, underReadNames, type Misnamed } from "./snap-member-facts";
 import { besideNothing, CANNOT_TELL, householdSize, leftOpen, memberRefusal, memberRules, saysAll, withSettledFacts, type MemberRefusal } from "./snap-members";
 import { undeterminedSnap } from "./snap-undetermined";
-import { shownProgram, withheldFor, withheldReply, withoutWithheld } from "./withheld-results";
+import { shownProgram, withheldFor, withheldReply, withoutFigures, withoutWithheld } from "./withheld-results";
 
 const FactsSchema = z
   .record(z.union([z.boolean(), z.number(), z.string()]))
@@ -422,10 +423,13 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
   };
   /** The results of a call that turn on a fact nobody stated, or that the rules
    *  can't settle, and what stands in their place (snap-needs.ts), or null. */
-  const allowanceFor = async (options: BuildOptions, names: readonly string[], question: HouseholdQuestion | null) => {
+  const allowanceFor = async (options: BuildOptions, { outputs, applied }: ShapedResult, question: HouseholdQuestion | null) => {
     const { program } = options;
+    const names = outputs.map(({ name }) => name);
     const benefit = [program.primary_output, ...program.certified_outputs];
-    const open = await openNeeds(options, names, benefit, chat);
+    // An allowance that the rules added to a cost is told beside the results, so it's looked at with them.
+    const added = (applied.added_allowances ?? []).flatMap((slot) => slot.added.map(({ rule }) => rule));
+    const open = await openNeeds(options, [...names, ...added], benefit, chat);
     // A question about the person leaves every result open. It's put together with what else is missing.
     const found = question ? { figure: question.error, answer: open && benefit.some((name) => open.differ.has(name)) ? open.answer : question, differ: new Set([...names, ...benefit]) } : open;
     if (!found) return null;
@@ -599,15 +603,16 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           if (barred) return withOthers(barred);
           const undetermined = await open;
           if (undetermined?.kind === "snap_not_determined") return undetermined;
-          const { provenance, stamps, ...shaped } = withoutWithheld(program, full);
-          const allowance = await allowanceFor(options, shaped.outputs.map(({ name }) => name), undetermined);
+          const whole = withoutWithheld(program, full);
+          const allowance = await allowanceFor(options, whole, undetermined);
           const differs = ({ name }: { name: string }) => allowance?.differ.has(name) ?? false;
           if (allowance && "kind" in allowance.instead) return allowance.instead;
+          const { provenance, stamps, ...shaped } = allowance ? withoutFigures(whole, allowance.differ) : whole;
           const lines = await linesFor(withoutUnaskedNo(options, chat));
           const above = (one: { name: string; value: unknown }) => besideNothing(options, one.name, one.value);
-          const rest = { ...shaped, outputs: shaped.outputs.filter((one) => !above(one) && !differs(one)) };
-          for (const { name } of shaped.outputs.filter(differs)) extraErrors.push({ name, ...allowance!.instead });
-          for (const { name } of shaped.outputs.filter((one) => above(one) && !differs(one))) extraErrors.push({ name, ...beforeDecided(name) });
+          const rest = { ...shaped, outputs: shaped.outputs.filter((one) => !above(one)) };
+          for (const { name } of whole.outputs.filter(differs)) extraErrors.push({ name, ...allowance!.instead });
+          for (const { name } of shaped.outputs.filter(above)) extraErrors.push({ name, ...beforeDecided(name) });
           const income = questionInstead(program.slug, rest);
           if (income) return extraErrors.length === 0 ? income : { ...income, extra_outputs_errors: extraErrors };
           const headline = rest.outputs.find((o) => o.name === program.primary_output);
@@ -667,10 +672,11 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           if (barred) return barred;
           const undetermined = await open;
           if (undetermined?.kind === "snap_not_determined") return undetermined;
-          const allowance = tableValue ? null : await allowanceFor(options, [meta.name], undetermined);
+          const whole = withoutWithheld(program, full);
+          const allowance = tableValue ? null : await allowanceFor(options, whole, undetermined);
           if (allowance?.differ.has(meta.name)) return allowance.instead;
           const lines = tableValue ? [] : await linesFor(withoutUnaskedNo(options, chat));
-          const shaped = withoutWithheld(program, full);
+          const shaped = allowance ? withoutFigures(whole, allowance.differ) : whole;
           const income = questionInstead(program.slug, shaped);
           if (income) return income;
           onProvenance?.({

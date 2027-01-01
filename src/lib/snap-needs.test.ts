@@ -93,13 +93,17 @@ describe.skipIf(!engineAvailable())("facts that count only together with another
     const older: Facts = { member_age: 70, member_is_us_citizen: true, snap_member_is_elderly_or_disabled: true };
     const younger: Facts = { member_age: 40, member_is_us_citizen: true };
     const bills = (amount: number, more: Facts = {}): Facts => ({ other_gain_or_benefit_payments: 1000, total_medical_expenses: amount, ...more });
-    const STANDARD = "Colorado has a standard deduction for medical costs of this size. I can't calculate with it yet, so I can't give you an amount. Your county can.";
-    const FIGURE = "Colorado has a standard deduction for medical costs of this size. I can't calculate with it yet, so I leave out the figures that rest on it, such as the net income. The amount of SNAP is the same either way.";
+    const COSTS_LIKE_THESE = "For verified medical costs of this size, of somebody who is 60 or over or disabled, Colorado has a standard medical deduction. I can't count it in the benefit yet, so ";
+    const STANDARD = `${COSTS_LIKE_THESE}I can't give you an amount. Your county SNAP office can.`;
+    const FIGURE = `${COSTS_LIKE_THESE}I leave out the figures that change with it. The amount of SNAP is the same either way.`;
 
     it("gives no amount where the State's standard deduction would change it", async () => {
       // By hand, without shelter costs: $1,000 less $209 is $791, and less the costs over $35 from $200 on; $298 less 30 percent of it.
       for (const [facts, people, wanted] of [
-        [bills(0), [older], 60], [bills(35), [older], 60], [bills(36), [older], null], [bills(100), [older], null], [bills(165), [older], null], [bills(199), [older], null], [bills(200), [older], 110], [bills(400), [older], 170],
+        [bills(0), [older], 60], [bills(35), [older], 60], [bills(36), [older], null], [bills(100), [older], null], [bills(165), [older], null], [bills(199), [older], null], [bills(200), [older], 110],
+        // The rules read whole dollars. From the first cent above $35 on the State's deduction counts; $199.99 is $200 for them, and a cent above $200 changes nothing.
+        [bills(34.99), [older], 60], [bills(35.01), [older], null], [bills(199.49), [older], null], [bills(199.99), [older], 110], [bills(200.01), [older], 110],
+        [bills(400), [older], 170],
         [bills(100), [younger], 60], [bills(100), [younger, older], null], [bills(100, { other_gain_or_benefit_payments: 200 }), [older], 298],
       ] as Array<[Facts, Facts[], number | null]>) {
         const args = call(CO, facts, ...people);
@@ -114,10 +118,11 @@ describe.skipIf(!engineAvailable())("facts that count only together with another
     it("gives no figure in its place, and the State's deduction itself", async () => {
       for (const facts of [bills(100), bills(100, { household_shelter_costs_incurred: 700 })]) {
         const args = call(CO, facts, older);
-        for (const name of ["snap_benefit", "snap_monthly_allotment", "snap_regular_month_allotment", "snap_allotment_before_minimum", "snap_net_income", "snap_net_income_pre_shelter", "snap_net_monthly_income", "snap_excess_medical_deduction_for_net_income"]) {
+        for (const name of ["snap_benefit", "snap_monthly_allotment", "snap_regular_month_allotment", "snap_allotment_before_minimum", "snap_net_income", "snap_net_income_pre_shelter", "snap_net_income_for_allotment", "snap_household_food_contribution", "snap_net_monthly_income", "snap_excess_medical_deduction_for_net_income"]) {
           expect(await lookup(name, args, createTools(undefined, ASKED)), name).toMatchObject({ kind: "member_cannot_get_snap", error: STANDARD });
         }
-        expect((await lookup("medical_deduction", args, createTools(undefined, ASKED))).value).toBe(165);
+        // The household's own costs, and what of them goes beyond $35.
+        for (const [name, value] of [["medical_deduction", 165], ["snap_total_medical_expenses", 100], ["medical_excess", 65]] as const) expect((await lookup(name, args, createTools(undefined, ASKED))).value, name).toBe(value);
       }
       // The most for one person either way: only what rests on the costs is left out.
       const most = call(CO, bills(100, { other_gain_or_benefit_payments: 200 }), older);
@@ -125,6 +130,41 @@ describe.skipIf(!engineAvailable())("facts that count only together with another
       expect([figure.error, figure.kind]).toEqual([FIGURE, undefined]);
       expect(said(await compute(most, createTools(undefined, ASKED)))).toBe(298);
       expect((await lookup("snap_regular_month_allotment", most, createTools(undefined, ASKED))).value).toBe(298);
+    }, 60_000);
+
+    it("waits for the hours of managing where it matters only with them", async () => {
+      // By hand: $1,350 less $209 is $1,141, and 30 percent of that is more than $298, with and without the costs. So it's the least, $24, unless the rent counts as earnings.
+      const renting = (more: Facts) => call(CO, { [RENT]: 1350, total_medical_expenses: 100, ...more }, older);
+      expect(await compute(renting({}), createTools(undefined, ASKED))).toMatchObject({ kind: "fact_missing", error: RENT_HOURS });
+      expect(said(await compute(renting({ [MANAGING]: 0 }), createTools(undefined, ASKED)))).toBe(24);
+      // With less rent the costs matter whatever the hours are.
+      expect(await compute(renting({ [RENT]: 900 }), createTools(undefined, ASKED))).toMatchObject({ kind: "member_cannot_get_snap", error: STANDARD });
+    }, 60_000);
+
+    it("stands beside two values for land", async () => {
+      const land: Facts = { real_property_county_assessor_actual_value: 2000, real_property_current_assessed_valuation: 150 };
+      expect(await compute(call(CO, bills(100, land), older), createTools(undefined, ASKED))).toMatchObject({ kind: "member_cannot_get_snap", error: STANDARD });
+      expect(said(await compute(call(CO, bills(300, land), older), createTools(undefined, ASKED)))).toBe(140);
+    }, 60_000);
+
+    it("leaves no amount of that household in the answer, and the table value that was asked for", async () => {
+      const args = call(CO, bills(100), older);
+      const refused = { toolName: "compute", args, result: await compute(args, createTools(undefined, ASKED)) };
+      const looked = async (output: string) => ({ toolName: "lookup_value", args: { ...args, output }, result: await lookup(output, args, createTools(undefined, ASKED)) });
+      const table = await looked("snap_standard_deduction");
+      const TABLE = "SNAP standard deduction for 1 person: $209 a month.";
+      // Without the costs the same household comes to $60, and a younger one with less income to $180.
+      const [fewer, other] = [call(CO, bills(0), older), call(CO, { other_gain_or_benefit_payments: 600 }, younger)];
+      const [before, another] = [{ toolName: "compute", args: fewer, result: await compute(fewer, createTools(undefined, ASKED)) }, { toolName: "compute", args: other, result: await compute(other, createTools(undefined, ASKED)) }];
+      expect([said(before.result), said(another.result)]).toEqual([60, 180]);
+      for (const text of ["You'd get $80.", "You'd get $60.", "You'd get $209 a month.", "About 80 dollars."]) {
+        for (const both of [[refused, table], [table, refused]]) expect(await read(both, text), text).toBe(`${STANDARD}\n\n${TABLE}`);
+        for (const both of [[refused, before], [before, refused]]) expect(await read(both, text), text).toBe(STANDARD);
+      }
+      expect(await read([refused, await looked("medical_excess")], "You'd get $80.")).toContain("Medical excess for 1 person: $65 a month.");
+      // Another household's amount stays, and only what it gives.
+      const beside = await read([refused, another], "With $600 of income, somebody of 40 would get $180. You'd get $80. Ask your county.");
+      expect(beside.startsWith(`${STANDARD}\n\nWith $600 of income, somebody of 40 would get $180. Ask your county.\n\n`)).toBe(true);
     }, 60_000);
 
     it("holds for the rest of the answer, and goes before a question", async () => {
