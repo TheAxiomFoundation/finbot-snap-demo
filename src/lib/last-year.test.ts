@@ -223,6 +223,8 @@ describe("the answer", () => {
   const tax = call("us-ny-income-tax", { ...YEAR, ...NY });
   const failed = call("us-ny-income-tax", { error: 'unknown input "wages"', suggestions: [] });
   const WORDS = "You owe **$3,104** to New York.";
+  const ERROR = { type: "error", error: new Error("cut off") };
+  const credits = { name: "eitc", kind: "result_withheld", reason: "credits", error: CREDITS_REPLY };
 
   async function pieces(parts: object[], chat = says("What's my income tax?")): Promise<string[]> {
     const stream = answerStream(chat)({ tools: {}, stopStream() {} } as never) as unknown as TransformStream<object, { type: string; textDelta?: string }>;
@@ -244,15 +246,22 @@ describe("the answer", () => {
   });
 
   it("has it once: with two taxes, over several steps, and where the assistant writes it too", async () => {
-    const federal = call("us-nh-income-tax", { ...YEAR, outputs: [] });
-    expect(await shown([tax, federal, NEXT, text(WORDS), ...LAST])).toBe(`${SENTENCE}\n\n${WORDS}`);
-    expect(await shown([tax, NEXT, text("New York first."), federal, NEXT, text(WORDS), ...LAST])).toBe(`${SENTENCE}\n\nNew York first.${WORDS}`);
+    const newYork = (year: object) => call("us-ny-income-tax", { ...year, ...NY });
+    const federal = (year: object) => call("us-fiit", { ...year, outputs: [{ name: TAXES[0][1], value: 7912 }], applied: { notes: [], facts_applied: TAXES[0][2] } });
+    for (const answer of [
+      (year: object) => [newYork(year), federal(year), NEXT, text(WORDS), ...LAST],
+      (year: object) => [newYork(year), NEXT, text("New York first."), federal(year), NEXT, text(WORDS), ...LAST],
+    ]) {
+      const without = await shown(answer({}));
+      expect(without).toContain(WORDS);
+      expect(await shown(answer(YEAR))).toBe(`${SENTENCE}\n\n${without}`);
+    }
     for (const own of [SENTENCE, SENTENCE.replace("'", "\u2019")]) {
       const split = [own.slice(0, 7), own.slice(7, 60), own.slice(60)].map(text);
       expect(await shown([tax, NEXT, text(own), text(`\n\n${WORDS}`), ...LAST])).toBe(`${SENTENCE}\n\n${WORDS}`);
       expect(await shown([tax, NEXT, ...split, text("\n\n"), text(WORDS), ...LAST])).toBe(`${SENTENCE}\n\n${WORDS}`);
       expect(await shown([tax, NEXT, text(`${WORDS}\n\n${own}`), ...LAST])).toBe(`${SENTENCE}\n\n${WORDS}\n\n`);
-      expect(await shown([tax, NEXT, text("New York first.\n\n"), federal, NEXT, ...split, text(` ${WORDS}`), ...LAST])).toBe(`${SENTENCE}\n\nNew York first.\n\n${WORDS}`);
+      expect(await shown([tax, NEXT, text("New York first.\n\n"), tax, NEXT, ...split, text(` ${WORDS}`), ...LAST])).toBe(`${SENTENCE}\n\nNew York first.\n\n${WORDS}`);
       expect(await shown([tax, NEXT, ...split, ...LAST])).toBe(SENTENCE);
     }
     // Words that only begin like it stay.
@@ -265,14 +274,34 @@ describe("the answer", () => {
     expect(await shown([text("I'll calculate that."), tax, NEXT, text(WORDS), ...LAST])).toBe(`I'll calculate that.\n\n${SENTENCE}\n\n${WORDS}`);
     expect(await shown([failed, NEXT, text("Once more.\n"), tax, NEXT, text(`\n\n${WORDS}`), ...LAST])).toBe(`Once more.\n\n${SENTENCE}\n\n${WORDS}`);
     expect(await shown([failed, NEXT, tax, NEXT, text(WORDS), ...LAST])).toBe(`${SENTENCE}\n\n${WORDS}`);
-    expect(await shown([tax, NEXT, text("You owe "), { type: "error", error: new Error("cut off") }])).toBe(`${SENTENCE}\n\nYou owe `);
     // No word after the result.
     expect(await shown([tax, NEXT, ...LAST])).toBe(SENTENCE);
     expect(await shown([text("I'll calculate that."), tax, NEXT, text("\n"), ...LAST])).toBe(`I'll calculate that.\n\n${SENTENCE}`);
   });
 
+  it("has it once where the stream breaks off or just closes after a result", async () => {
+    for (const before of [[tax], [tax, NEXT], [failed, NEXT, tax, NEXT]]) {
+      for (const ending of [[], [ERROR], [ERROR, ...LAST], [ERROR, ERROR], LAST]) {
+        expect(await shown([...before, ...ending])).toBe(SENTENCE);
+        // The assistant's own copy, whole or in pieces, and one that broke off.
+        expect(await shown([...before, text(SENTENCE), ...ending])).toBe(SENTENCE);
+        expect(await shown([...before, text(SENTENCE.slice(0, 30)), text(SENTENCE.slice(30)), ...ending])).toBe(SENTENCE);
+        expect(await shown([...before, text("The income tax"), ...ending])).toBe(`${SENTENCE}\n\nThe income tax`);
+        expect(await shown([...before, text("You owe "), ...ending])).toBe(`${SENTENCE}\n\nYou owe `);
+      }
+    }
+    // What still comes after the error starts a paragraph.
+    expect(await shown([tax, NEXT, ERROR, text(WORDS), ...LAST])).toBe(`${SENTENCE}\n\n${WORDS}`);
+    expect(await shown([call("us-ny-income-tax", { ...YEAR, ...NY, extra_outputs_errors: [credits] }), NEXT, ERROR, ...LAST])).toBe(`${SENTENCE}\n\n${CREDITS_ANSWER}`);
+    // Before any result there's nothing to say.
+    for (const ending of [[], LAST]) {
+      expect(await shown([ERROR, ...ending])).toBe("");
+      expect(await shown([text("I'll calculate that."), failed, NEXT, ERROR, ...ending])).toBe("I'll calculate that.");
+    }
+    expect(await shown([ERROR, tax, NEXT, text(WORDS), ...LAST])).toBe(`${SENTENCE}\n\n${WORDS}`);
+  });
+
   it("has it above the credits' reply, and above a tax beside SNAP", async () => {
-    const credits = { name: "eitc", kind: "result_withheld", reason: "credits", error: CREDITS_REPLY };
     expect(await shown([call("us-ny-income-tax", { ...YEAR, ...NY, extra_outputs_errors: [credits] }), NEXT, text("You owe "), text("**$3,104**."), ...LAST])).toBe(`${SENTENCE}\n\nYou owe **$3,104**.\n\n${CREDITS_ANSWER}`);
     const snap = call("us-co-snap", { outputs: [{ name: "snap_benefit", value: 298 }], taken_as_given: { result: "$298", facts: "1 person" } });
     const answer = [text("**SNAP: $298.**"), text(`\n\n${WORDS}`), ...LAST];
@@ -282,24 +311,31 @@ describe("the answer", () => {
     expect(await shown([snap, tax, NEXT, ...answer], chat)).toBe(`${SENTENCE}\n\n${without}`);
   });
 
-  it("is otherwise word for word the answer without it, in any order of steps", async () => {
+  it("is otherwise word for word the answer without it, in any order of steps and wherever it breaks off", async () => {
     const words = fc.constantFrom("You owe $3,104.", "The", " income tax amounts here", "The income tax amounts here are for 2026.", "\n\n", " ", "SNAP: $298.", "Axiom", "- a line\n", "T", "");
     const fails = fc.constant(failed), works = fc.constant(tax);
     const snap = fc.constant(call("us-co-snap", { outputs: [{ name: "snap_benefit", value: 298 }], taken_as_given: { result: "$298", facts: "1 person" } }));
     const refused = fc.constant(call("us-fiit", { kind: "result_withheld", reason: "credits", program: "us-fiit", error: CREDITS_REPLY }, "lookup_value"));
     const step = fc.record({ before: fc.array(words, { maxLength: 4 }), calls: fc.array(fc.oneof(fails, works, snap, refused), { minLength: 1, maxLength: 3 }), after: fc.array(words, { maxLength: 2 }) });
     const same = (value: string) => value.replace(/\s+/g, "");
-    await fc.assert(fc.asyncProperty(fc.array(step, { minLength: 1, maxLength: 4 }), fc.array(words, { maxLength: 6 }), fc.boolean(), async (steps, last, aboutSnap) => {
-      const parts = (year: object) => [
+    const ending = fc.constantFrom("as it should", "after an error", "with an error", "without one");
+    await fc.assert(fc.asyncProperty(fc.array(step, { minLength: 1, maxLength: 4 }), fc.array(words, { maxLength: 6 }), fc.boolean(), ending, fc.nat(), async (steps, last, aboutSnap, ends, place) => {
+      const whole = (year: object) => [
         ...steps.flatMap(({ before, calls, after }) => [
           ...before.map(text), ...calls.map((one) => (one === tax ? call("us-ny-income-tax", { ...year, ...NY }) : one)), ...after.map(text), NEXT,
         ]),
         ...last.map(text), ...LAST,
       ];
+      // The same order with an error or an end at any place.
+      const parts = (year: object): object[] => {
+        const all = whole(year), at = place % (all.length + 1);
+        if (ends === "as it should") return all;
+        return [...all.slice(0, at), ...(ends === "without one" ? [] : [ERROR]), ...(ends === "after an error" ? all.slice(at) : [])];
+      };
       const chat = says(aboutSnap ? "How much SNAP in Colorado, and my tax?" : "What's my tax?");
       const [without, withIt] = [await shown(parts({}), chat), await shown(parts(YEAR), chat)];
       const found = withIt.split(SENTENCE);
-      expect(found.length - 1).toBe(steps.some(({ calls }) => calls.includes(tax)) ? 1 : 0);
+      expect(found.length - 1).toBe(parts(YEAR).some((part) => "result" in part && "calculated_year" in (part.result as object)) ? 1 : 0);
       expect(same(found.join(""))).toBe(same(without));
     }), { numRuns: 300, seed: 2027 });
   }, 30_000);

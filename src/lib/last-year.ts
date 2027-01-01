@@ -54,8 +54,9 @@ export function periodFor(program: CatalogProgram, period: string | undefined, o
 }
 
 /** The answer with the sentence on its year: once, before the first text after a
- *  result for the last year. All other text goes through as it comes, in its order.
- *  Only the same sentence, written by the assistant too, is taken out. */
+ *  result for the last year, or by itself where the answer ends or breaks off without
+ *  one. All other text goes through as it comes, in its order. Only the same sentence,
+ *  written by the assistant too, is taken out. */
 export function withYearSentence<IN, TOOLS extends ToolSet>(answer: TransformStream<IN, TextStreamPart<TOOLS>>): TransformStream<IN, TextStreamPart<TOOLS>> {
   type Out = TransformStreamDefaultController<TextStreamPart<TOOLS>>;
   let sentence = "";
@@ -66,20 +67,24 @@ export function withYearSentence<IN, TOOLS extends ToolSet>(answer: TransformStr
   let held = "";
   /** The assistant's own sentence was just taken out: the space after it goes too. */
   let cut = false;
+  /** The sentence went out by itself: what still comes starts a paragraph. */
+  let alone = false;
   const write = (out: Out, text: string) => {
     sent = (sent + text).slice(-2);
     out.enqueue({ type: "text-delta", textDelta: text });
   };
   const say = (out: Out, text: string) => {
     said = true;
+    alone = !text;
     write(out, [sent && "\n\n".slice(/\n*$/.exec(sent)![0].length), sentence, text && `\n\n${text}`].join(""));
   };
   const put = (out: Out, words: string) => {
-    const text = cut || (sentence && !said) ? words.trimStart() : words;
+    const text = cut || alone || (sentence && !said) ? words.trimStart() : words;
     if (!text) return;
-    cut = false;
+    const before = alone ? "\n\n" : "";
+    cut = alone = false;
     if (sentence && !said) say(out, text);
-    else write(out, text);
+    else write(out, before + text);
   };
   const plain = (text: string) => text.replaceAll("\u2019", "'");
   const read = (out: Out, text: string) => {
@@ -98,6 +103,11 @@ export function withYearSentence<IN, TOOLS extends ToolSet>(answer: TransformStr
     put(out, held);
     held = "";
   };
+  /** An answer that ends or breaks off without a word after its result still says the year. */
+  const end = (out: Out) => {
+    rest(out);
+    if (sentence && !said) say(out, "");
+  };
   const readable = answer.readable.pipeThrough(new TransformStream<TextStreamPart<TOOLS>, TextStreamPart<TOOLS>>({
     transform(part, out) {
       if (part.type === "text-delta") {
@@ -105,14 +115,13 @@ export function withYearSentence<IN, TOOLS extends ToolSet>(answer: TransformStr
         else write(out, part.textDelta);
         return;
       }
-      rest(out);
-      // An answer without a word after its result still says the year.
-      if (sentence && !said && (part.type === "finish" || (part.type === "step-finish" && part.finishReason !== "tool-calls"))) say(out, "");
+      if (part.type === "error" || part.type === "finish" || (part.type === "step-finish" && part.finishReason !== "tool-calls")) end(out);
+      else rest(out);
       const { calculated_year } = ((part.type === "tool-result" && (part as unknown as { result?: unknown }).result) || {}) as Partial<ForLastYear>;
       if (calculated_year) sentence ||= yearSentence(calculated_year);
       out.enqueue(part);
     },
-    flush: rest,
+    flush: end,
   }));
   return { readable, writable: answer.writable };
 }
