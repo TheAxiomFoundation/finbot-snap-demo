@@ -7,12 +7,12 @@ import { checkGrounding } from "./grounding";
 import { answerStream } from "./paused-answer";
 import { computeProgram, type Facts } from "./request-builder";
 import { ENERGY_AID } from "./snap-added-facts";
-import { ENERGY_AID_QUESTION, EXCESS_HEAT, WITH_ENERGY_AID } from "./snap-allowance";
+import { ENERGY_AID_QUESTION, EXCESS_HEAT, OWN_BILL_QUESTION, WITH_ENERGY_AID } from "./snap-allowance";
 import type { Given } from "./snap-given";
-import type { ChatTurn } from "./snap-household";
+import { SNAP_QUESTION, STATE_QUESTION, type ChatTurn } from "./snap-household";
 import { createTools } from "./tools";
 
-const [CA, NY] = ["us-ca-snap", "us-ny-snap"];
+const [CA, CO, NY] = ["us-ca-snap", "us-co-snap", "us-ny-snap"];
 const QUESTION =
   "This month or in the 12 months before, did LIHEAP, or a similar program that helps low-income households with heating or cooling, pay more than $20 to you or on your behalf? Your county may have put it on your EBT card. A discount on electricity for light and appliances doesn't count.";
 const YES = "With that help California counts its full utility allowance, even if heat is in your rent. I can't calculate that yet, so I can't give you an amount. Your county can.";
@@ -22,8 +22,13 @@ const FIGURE_ASKS = `I leave out the figures that rest on one more answer, such 
 const FIGURE_YES = "With that help California counts its full utility allowance, even if heat is in your rent. I can't calculate that yet, so I leave out the figures that rest on it, such as the shelter deduction. The amount of CalFresh is the same either way.";
 const FIGURE_EXCESS =
   "This calculation counts no heating allowance for a household that pays only for excess heating or cooling. In public housing the allowance counts, so the figures that rest on it, such as the shelter deduction, are left out here. The amount of SNAP is the same either way.";
+const OWN_BILL =
+  "Do you pay for heating or cooling yourselves, apart from your rent or mortgage? I ask because help with energy costs, such as LEAP, brings Colorado's heating allowance by itself only if somebody in your household is 60 or over or disabled.";
+const FIGURE_OWN_BILL = `I leave out the figures that rest on one more answer, such as the shelter deduction. The amount of SNAP is the same either way. ${OWN_BILL}`;
 const NO_AID = "no help with heating or cooling costs of more than $20 from a program such as LIHEAP this month or in the 12 months before";
 const HEAT_CA = "household_has_heating_and_cooling_costs_separate_from_rent_or_mortgage";
+const AID_CO = "household_received_leap_or_e_ebt_payment_within_previous_12_months";
+/** The name in Colorado and New York. */
 const HEAT_NY = "household_incurred_or_anticipated_heating_or_cooling_costs_separate_from_rent_or_mortgage";
 const EXCESS_NY = "household_in_central_meter_housing_charged_only_for_excess_heating_or_cooling";
 
@@ -36,7 +41,7 @@ const SAID: ChatTurn[] = [{ role: "user", text: "CalFresh? I'm older than 60 and
 const ASKED: ChatTurn[] = [...SAID, { role: "assistant", text: QUESTION }, { role: "user", text: "No." }];
 
 describe("the sentences on heating allowances", () => {
-  it("are these, word for word", () => expect([ENERGY_AID_QUESTION, WITH_ENERGY_AID, EXCESS_HEAT]).toEqual([QUESTION, YES, EXCESS]));
+  it("are these, word for word", () => expect([ENERGY_AID_QUESTION, WITH_ENERGY_AID, EXCESS_HEAT, OWN_BILL_QUESTION]).toEqual([QUESTION, YES, EXCESS, OWN_BILL]));
 });
 
 describe.skipIf(!engineAvailable())("results that turn on a heating allowance, on the compiled rules", () => {
@@ -96,11 +101,49 @@ describe.skipIf(!engineAvailable())("results that turn on a heating allowance, o
     expect(benefit(await compute(call(NY, { [EXCESS_NY]: true }, adult)))).toBe(298);
   }, 60_000);
 
+  const RENT_CO = { other_gain_or_benefit_payments: 1009, household_shelter_costs_incurred: 450 };
+  const ASKED_CO: ChatTurn[] = [{ role: "user", text: "SNAP? I have no savings and I'm not disabled. I got LEAP." }, { role: "assistant", text: `${SNAP_QUESTION} ${STATE_QUESTION}` }, { role: "user", text: "Colorado, nobody." }];
+  const ANSWERED_CO: ChatTurn[] = [...ASKED_CO, { role: "assistant", text: OWN_BILL }, { role: "user", text: "No." }];
+
+  /** The benefit without the help, and the benefit or the kind of what stands in its place with it. */
+  const CASES_CO: Array<[string, Facts, Facts[], unknown[]]> = [
+    ["nobody older or disabled, heat in the rent", RENT_CO, [adult], [73, ASK]],
+    ["two people", { ...RENT_CO, other_gain_or_benefit_payments: 1500 }, [adult, adult], [158, ASK]],
+    ["a phone bill", { ...RENT_CO, household_pays_telephone_service_cost: true }, [adult], [102, ASK]],
+    ["70", RENT_CO, [old], [73, 251]],
+    ["40 with a disability", RENT_CO, [ill], [73, 251]],
+    ["70 and 40", { ...RENT_CO, other_gain_or_benefit_payments: 1500 }, [adult, old], [158, 278]],
+    ["a bill of their own", { ...RENT_CO, [HEAT_NY]: true }, [adult], [251, 251]],
+    ["the most either way", {}, [adult], [298, 298]],
+  ];
+  it.each(CASES_CO)("Colorado, %s: help with energy costs", async (_case, facts, people, wanted) => {
+    const found = [await compute(call(CO, facts, ...people), createTools(undefined, ASKED_CO)), await compute(call(CO, { ...facts, [AID_CO]: true }, ...people), createTools(undefined, ASKED_CO))];
+    if (found[1].kind) expect(found[1].error).toBe(OWN_BILL);
+    expect(found.map((result) => result.kind ?? benefit(result))).toEqual(wanted);
+  }, 60_000);
+
+  it("Colorado: calculates once the visitor has answered", async () => {
+    const aid = (more: Facts = {}, own: Facts = adult) => call(CO, { ...RENT_CO, [AID_CO]: true, ...more }, own);
+    // Before the question a "no" to a bill isn't the visitor's.
+    const waiting = createTools(undefined, ASKED_CO);
+    for (const args of [aid({ [HEAT_NY]: false }), aid(), call(CO, RENT_CO, adult), aid({ [HEAT_NY]: true })]) expect(await compute(args, waiting)).toMatchObject({ kind: ASK, error: OWN_BILL });
+    for (const output of ["snap_benefit", "snap_excess_shelter_deduction", "snap_standard_utility_allowance"]) expect(await lookup(output, aid(), createTools(undefined, ASKED_CO)), output).toMatchObject({ kind: ASK, error: OWN_BILL });
+    expect((await compute(aid())).error).toBe(OWN_BILL);
+    for (const [args, amount] of [[aid({ [HEAT_NY]: false }), 73], [call(CO, RENT_CO, adult), 73], [aid({ [HEAT_NY]: true }), 251], [aid({}, ill), 251], [aid({ [HEAT_NY]: false }, ill), 251]] as const) {
+      const result = await compute(args, createTools(undefined, ANSWERED_CO));
+      expect(benefit(result), JSON.stringify(args)).toBe(amount);
+      expect((await lookup("snap_benefit", args, createTools(undefined, ANSWERED_CO))).value).toBe(amount);
+    }
+    expect(benefit(await compute(aid({ [HEAT_NY]: false })))).toBe(73);
+    expect((await compute(aid(), createTools(undefined, ANSWERED_CO))).error).toBe(`Axiom can't give an amount without this: ${OWN_BILL} If you don't know, your State's SNAP office can work it out.`);
+  }, 60_000);
+
   it("leaves out a figure that differs behind a benefit that doesn't, and only that one", async () => {
     const figure = "snap_excess_shelter_deduction";
     const households: Array<[string, Facts, Facts, string, ChatTurn[]?]> = [
       [CA, { household_shelter_costs_incurred: 300 }, old, FIGURE_ASKS], [CA, { household_shelter_costs_incurred: 300 }, old, `${FIGURE_ASKS} If you don't know, your State's SNAP office can work it out.`, ASKED],
       [CA, { household_shelter_costs_incurred: 300, [ENERGY_AID]: true }, old, FIGURE_YES], [NY, { household_shelter_costs_incurred: 300, [EXCESS_NY]: true }, adult, FIGURE_EXCESS],
+      [CO, { household_shelter_costs_incurred: 300, [AID_CO]: true }, adult, FIGURE_OWN_BILL, ASKED_CO],
     ];
     for (const [program, facts, person, sentence, chat = SAID] of households) {
       const tools = createTools(undefined, chat);

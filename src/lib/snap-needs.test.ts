@@ -89,6 +89,51 @@ describe.skipIf(!engineAvailable())("facts that count only together with another
     }, 60_000);
   });
 
+  describe("medical costs in Colorado", () => {
+    const older: Facts = { member_age: 70, member_is_us_citizen: true, snap_member_is_elderly_or_disabled: true };
+    const younger: Facts = { member_age: 40, member_is_us_citizen: true };
+    const bills = (amount: number, more: Facts = {}): Facts => ({ other_gain_or_benefit_payments: 1000, total_medical_expenses: amount, ...more });
+    const STANDARD = "Colorado has a standard deduction for medical costs of this size. I can't calculate with it yet, so I can't give you an amount. Your county can.";
+    const FIGURE = "Colorado has a standard deduction for medical costs of this size. I can't calculate with it yet, so I leave out the figures that rest on it, such as the net income. The amount of SNAP is the same either way.";
+
+    it("gives no amount where the State's standard deduction would change it", async () => {
+      // By hand, without shelter costs: $1,000 less $209 is $791, and less the costs over $35 from $200 on; $298 less 30 percent of it.
+      for (const [facts, people, wanted] of [
+        [bills(0), [older], 60], [bills(35), [older], 60], [bills(36), [older], null], [bills(100), [older], null], [bills(165), [older], null], [bills(199), [older], null], [bills(200), [older], 110], [bills(400), [older], 170],
+        [bills(100), [younger], 60], [bills(100), [younger, older], null], [bills(100, { other_gain_or_benefit_payments: 200 }), [older], 298],
+      ] as Array<[Facts, Facts[], number | null]>) {
+        const args = call(CO, facts, ...people);
+        const result = await compute(args, createTools(undefined, ASKED));
+        expect(said(result), JSON.stringify([facts, people.length])).toBe(wanted ?? "member_cannot_get_snap");
+        if (wanted !== null) continue;
+        expect(result.error).toBe(STANDARD);
+        expect(await read([{ args, result }], "You'd get $80.")).toBe(STANDARD);
+      }
+    }, 60_000);
+
+    it("gives no figure in its place, and the State's deduction itself", async () => {
+      for (const facts of [bills(100), bills(100, { household_shelter_costs_incurred: 700 })]) {
+        const args = call(CO, facts, older);
+        for (const name of ["snap_benefit", "snap_monthly_allotment", "snap_regular_month_allotment", "snap_allotment_before_minimum", "snap_net_income", "snap_net_income_pre_shelter", "snap_net_monthly_income", "snap_excess_medical_deduction_for_net_income"]) {
+          expect(await lookup(name, args, createTools(undefined, ASKED)), name).toMatchObject({ kind: "member_cannot_get_snap", error: STANDARD });
+        }
+        expect((await lookup("medical_deduction", args, createTools(undefined, ASKED))).value).toBe(165);
+      }
+      // The most for one person either way: only what rests on the costs is left out.
+      const most = call(CO, bills(100, { other_gain_or_benefit_payments: 200 }), older);
+      const figure = await lookup("snap_excess_medical_deduction_for_net_income", most, createTools(undefined, ASKED));
+      expect([figure.error, figure.kind]).toEqual([FIGURE, undefined]);
+      expect(said(await compute(most, createTools(undefined, ASKED)))).toBe(298);
+      expect((await lookup("snap_regular_month_allotment", most, createTools(undefined, ASKED))).value).toBe(298);
+    }, 60_000);
+
+    it("holds for the rest of the answer, and goes before a question", async () => {
+      const tools = createTools(undefined, ASKED);
+      for (const facts of [bills(100), bills(0), bills(400), { other_gain_or_benefit_payments: 1000 }]) expect(await compute(call(CO, facts, older), tools)).toMatchObject({ kind: "member_cannot_get_snap", error: STANDARD });
+      expect(await compute(call(CO, { other_gain_or_benefit_payments: 1000, total_medical_expenses: 100 }, older, { ...younger, member_weekly_wages: 200 }))).toMatchObject({ error: STANDARD });
+    }, 60_000);
+  });
+
   describe("a week's pay without the month's earnings", () => {
     const adult: Facts = { member_age: 30, member_is_us_citizen: true };
     const WEEKLY = ["member_weekly_wages", "student_self_employment_weekly_earnings"];

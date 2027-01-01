@@ -7,6 +7,10 @@
  *   rent. No rule here reads the assistance, so the app asks for it.
  * - New York's rules here count no allowance for a household that pays only for
  *   excess heating or cooling. In public housing it counts.
+ * - Colorado's rules here count the allowance for everybody who got help with
+ *   energy costs. By itself that help brings it only to a household with
+ *   somebody 60 or over or disabled, so the app asks the others for a bill of
+ *   their own.
  *
  * A second calculation, with the allowance, shows which results differ
  * (snap-needs.ts).
@@ -29,9 +33,16 @@ export const FIGURE_WITH_ENERGY_AID =
   "With that help California counts its full utility allowance, even if heat is in your rent. I can't calculate that yet, so I leave out the figures that rest on it, such as the shelter deduction. The amount of CalFresh is the same either way.";
 export const FIGURE_WITH_EXCESS_HEAT =
   "This calculation counts no heating allowance for a household that pays only for excess heating or cooling. In public housing the allowance counts, so the figures that rest on it, such as the shelter deduction, are left out here. The amount of SNAP is the same either way.";
+/** Who gets Colorado's allowance without a bill: 7 U.S.C. 2014(e)(6)(C). */
+export const OWN_BILL_QUESTION =
+  "Do you pay for heating or cooling yourselves, apart from your rent or mortgage? I ask because help with energy costs, such as LEAP, brings Colorado's heating allowance by itself only if somebody in your household is 60 or over or disabled.";
+export const FIGURE_ASKS_OWN_BILL =
+  `I leave out the figures that rest on one more answer, such as the shelter deduction. The amount of SNAP is the same either way. ${OWN_BILL_QUESTION}`;
 
 const CA_HEATING = "household_has_heating_and_cooling_costs_separate_from_rent_or_mortgage";
-const NY_HEATING = "household_incurred_or_anticipated_heating_or_cooling_costs_separate_from_rent_or_mortgage";
+/** The name in Colorado and New York. */
+const OWN_HEATING = "household_incurred_or_anticipated_heating_or_cooling_costs_separate_from_rent_or_mortgage";
+const CO_AID = "household_received_leap_or_e_ebt_payment_within_previous_12_months";
 const NY_EXCESS = "household_in_central_meter_housing_charged_only_for_excess_heating_or_cooling";
 
 /** The names of such a program. Help from the family is none, and neither is a payment that the visitor makes. */
@@ -59,6 +70,17 @@ function withoutNoToAid(options: BuildOptions): BuildOptions {
 /** A call without a "no" that isn't the visitor's: in a chat that hasn't come to energy assistance yet. */
 export const withoutUnaskedNo = (options: BuildOptions, chat?: readonly ChatTurn[]) => (chat && !spokenOfAid(chat) ? withoutNoToAid(options) : options);
 
+/** Whether a household in Colorado got help with energy costs that brings no allowance by itself. */
+const idleAid = (everyone: readonly Facts[]) => says(everyone, CO_AID, true) && !says(everyone, "snap_member_is_elderly_or_disabled", true);
+
+/** A call without help that brings no allowance: once the visitor has said that there's no bill either. In a chat
+ *  that's after the app's question, because a "no" before it isn't the visitor's. */
+export function withoutIdleAid(options: BuildOptions, chat?: readonly ChatTurn[]): BuildOptions {
+  const everyone = memberFacts(options);
+  const answered = says(everyone, OWN_HEATING, false) && (!chat || chat.some(({ role, text }) => role === "assistant" && text.includes(OWN_BILL_QUESTION)));
+  return options.program.slug === "us-co-snap" && idleAid(everyone) && answered ? withFacts(options, { [CO_AID]: false }) : options;
+}
+
 /** The same household with these facts in place of what was stated for them. */
 export function withFacts(options: BuildOptions, counted: Facts): BuildOptions {
   const { program, facts, members } = options;
@@ -67,7 +89,7 @@ export function withFacts(options: BuildOptions, counted: Facts): BuildOptions {
   return { ...options, facts: { ...own(facts), ...counted }, members: members?.map((member) => ({ ...member, facts: own(member.facts) })) };
 }
 
-/** The two States' cases, for the table of facts that need another one (snap-needs.ts). */
+/** The three States' cases, for the table of facts that need another one (snap-needs.ts). */
 export const HEATING: readonly Need[] = [
   {
     programs: ["us-ca-snap"],
@@ -91,9 +113,19 @@ export const HEATING: readonly Need[] = [
     // 7 CFR 273.9(d)(6)(iii)(G)(2)
     programs: ["us-ny-snap"],
     open: (everyone) => says(everyone, NY_EXCESS, true),
-    other: (options) => withFacts(options, { [NY_EXCESS]: false, [NY_HEATING]: true }),
+    other: (options) => withFacts(options, { [NY_EXCESS]: false, [OWN_HEATING]: true }),
     answer: "withhold",
     says: EXCESS_HEAT,
     figure: FIGURE_WITH_EXCESS_HEAT,
+  },
+  {
+    programs: ["us-co-snap"],
+    open: idleAid,
+    other: (options) => withFacts(options, { [CO_AID]: false }),
+    answer: "ask",
+    kind: "energy_aid_missing",
+    says: OWN_BILL_QUESTION,
+    figure: FIGURE_ASKS_OWN_BILL,
+    hint: `After the user's next message call again: with snap_member_is_elderly_or_disabled true for whoever is 60 or over or disabled, or with ${OWN_HEATING} true if they pay for heating or cooling themselves. If neither is so, leave ${CO_AID} out, because that help then brings no allowance.`,
   },
 ];

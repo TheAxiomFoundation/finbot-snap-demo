@@ -41,7 +41,7 @@ import {
   type Stamps,
 } from "./request-builder";
 import { FIRST_MONTH, resultOf, takenAsGiven, type Given } from "./snap-given";
-import { withoutUnaskedNo } from "./snap-allowance";
+import { withoutIdleAid, withoutUnaskedNo } from "./snap-allowance";
 import { linesFor, sentencesUnder, withLines, type Line } from "./snap-cases";
 import { ageContradiction, careContradiction, questionBefore, SNAP_TABLE_VALUES, type ChatTurn, type HouseholdQuestion } from "./snap-household";
 import { openNeeds } from "./snap-needs";
@@ -579,7 +579,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           const { period: at, year } = periodFor(program, period);
           period = at;
           const sent = { program, period, facts, members };
-          const options = withSettledFacts({ ...sent, extraOutputs: validExtras });
+          const options = withoutIdleAid(withSettledFacts({ ...sent, extraOutputs: validExtras }), chat);
           // What was asked besides on how the office handles a case stands beside
           // an amount that is withheld for a fact that the calculation doesn't use.
           const others = (validExtras ?? []).map((name) => resolveOutput(program, name).name).filter((name) => isOtherResult(program, name));
@@ -653,7 +653,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           const { period: at, year } = periodFor(program, period, meta);
           period = at;
           const sent = { program, period, facts, members };
-          const options = withSettledFacts({ ...sent, outputsOverride: [meta.name] });
+          const options = withoutIdleAid(withSettledFacts({ ...sent, outputsOverride: [meta.name] }), chat);
           const tableValue = SNAP_TABLE_VALUES.has(meta.name);
           const other = isOtherResult(program, meta.name);
           const question = await askedFirst(options, { tableValue, other });

@@ -30,13 +30,20 @@ export interface Need {
   says: string;
   /** The same where only a figure behind the benefit turns on it, and the benefit is given. */
   figure?: string;
+  /** Results that go with the benefit: withheld where it is, also if both calculations agree on them. */
+  besides?: readonly string[];
   /** How a call states the second one. */
   hint?: string;
 }
 
 export const MONTHS_EARNINGS = "How much does your household earn in a month in all: from jobs before taxes and payroll deductions, and from a business after its costs (0 if it makes a loss, but say so if it's a farm that takes in $1,000 or more a year)? If it varies, an average month is enough. If a job begins or ends in that month, give what you expect for it.";
 export const RENT_HOURS = "How many hours a week do you spend managing the rented-out property? If several of you do it, give the hours of whoever does the most. If it varies, an average week is enough.";
+/** Colorado's standard deduction for medical costs, which its benefit doesn't read here: 10 CCR 2506-1, 4.407.61. */
+export const STANDARD_MEDICAL = "Colorado has a standard deduction for medical costs of this size. I can't calculate with it yet, so I can't give you an amount. Your county can.";
+export const FIGURE_STANDARD_MEDICAL =
+  "Colorado has a standard deduction for medical costs of this size. I can't calculate with it yet, so I leave out the figures that rest on it, such as the net income. The amount of SNAP is the same either way.";
 const [CA, CO, NY] = ["us-ca-snap", "us-co-snap", "us-ny-snap"];
+const MEDICAL = "total_medical_expenses";
 /** A household's earnings for the month. */
 const earned = (slug: string) => (slug === CO ? "snap_countable_earned_income" : "snap_gross_monthly_earned_income");
 const stated = (everyone: readonly Facts[], name: string) => everyone.some((own) => isNumber(own[name]));
@@ -97,7 +104,20 @@ const gaveUpWork: Need = {
   hint: WEEKS_PAY_HINT,
 };
 
-const NEEDS: readonly Need[] = [...HEATING, ...[CA, CO, NY].map(weeklyPay), rentHours, gaveUpWork];
+/** Above $35 a month Colorado deducts $165 at least. The rules here deduct what goes beyond $35, and that's as much from
+ *  $200 on. A household with nobody 60 or over or disabled has no such deduction, and its results are the same. */
+const standardMedical: Need = {
+  programs: [CO],
+  open: (everyone) => most(everyone, MEDICAL) > 35 && most(everyone, MEDICAL) < 200,
+  other: (options) => withFacts(options, { [MEDICAL]: 200 }),
+  answer: "withhold",
+  says: STANDARD_MEDICAL,
+  figure: FIGURE_STANDARD_MEDICAL,
+  // These read the State's deduction, and the benefit beside them doesn't.
+  besides: ["snap_net_income_pre_shelter", "snap_net_income", "snap_net_income_for_allotment", "snap_household_food_contribution", "snap_allotment_before_minimum", "snap_regular_month_allotment"],
+};
+
+const NEEDS: readonly Need[] = [...HEATING, ...[CA, CO, NY].map(weeklyPay), rentHours, gaveUpWork, standardMedical];
 
 /** What stands in place of the results that turn on a second fact, and their
  *  names; null where none of these does. A rule about one person is compared for
@@ -127,7 +147,8 @@ export async function openNeeds(given: BuildOptions, names: readonly string[], m
   const differ = await Promise.all(open.map(async (need) => {
     const [now, alone, all, without, between] = await Promise.all([...[[], [need], open, open.filter((one) => one !== need)].map(run), need.between ? readAll(need.between(options)) : run([])]);
     // Two calculations without an answer don't agree on one.
-    return results.filter((name) => [[now, alone], [all, without], [now, between]].some(([one, two]) => !one || !two || one[name] !== two[name]));
+    const turns = (name: string) => [[now, alone], [all, without], [now, between]].some(([one, two]) => !one || !two || one[name] !== two[name]);
+    return results.filter((name) => turns(name) || (need.besides?.includes(name) && main.some((one) => results.includes(one) && turns(one))));
   }));
   const turning = (on: readonly string[]) => open.filter((_, i) => differ[i].some((name) => on.includes(name)));
   const [first, ...more] = (turning(main).length > 0 ? turning(main) : turning(results)).sort((one, two) => two.answer.localeCompare(one.answer));
