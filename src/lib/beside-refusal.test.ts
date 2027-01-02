@@ -5,7 +5,7 @@ import { yearSentence } from "./last-year";
 import { answerStream, chatTurns, type ToolOutcome } from "./paused-answer";
 import { energyHistory } from "./snap-allowance";
 import type { ChatTurn } from "./snap-household";
-import { homeKey } from "./snap-members";
+import { homeKey, MEMBER_CANNOT_GET_SNAP } from "./snap-members";
 import { MONTHS_EARNINGS, STANDARD_MEDICAL } from "./snap-needs";
 import { creditsLine } from "./withheld-results";
 
@@ -36,6 +36,15 @@ const show = async (calls: ToolOutcome[], chat: ChatTurn[] = []) => {
 };
 
 describe("the app writes the entire answer", () => {
+  it("keeps a member refusal when a parallel call drops a person, in either order", async () => {
+    const family = home(40, 70);
+    const barred = compute(family, { program, kind: "member_cannot_get_snap", error: MEMBER_CANNOT_GET_SNAP });
+    const alone = amount(son, 180);
+    for (const calls of [[barred, alone], [alone, barred]]) {
+      expect(await show([...calls, lookup("snap_net_income", 390, son)])).toBe(MEMBER_CANNOT_GET_SNAP);
+    }
+  });
+
   it("keeps other households and independent figures, even if prose arrived before a later refusal", async () => {
     const table = lookup("snap_standard_deduction", 209);
     const other = amount(son, 180);

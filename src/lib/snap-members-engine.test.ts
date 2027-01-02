@@ -645,14 +645,13 @@ describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real en
     const alone = (own: Facts) => ({ program: slug, period: SNAP_TEST_PERIOD, facts: { ...answers(slug).facts, household_size: 1 }, members: [{ facts: own }] });
     const other = createTools(undefined, turns);
     for (const tools of [named, other]) expect(await tools.compute.execute!(alone({ ...first, person_age: 40 }), context)).toHaveProperty("error");
-    expect(benefitOf(await other.compute.execute!(alone({ ...first, ...YES, member_age: 41 }), context))).toBe(298);
+    expect(await other.compute.execute!(alone({ ...first, ...YES, member_age: 41 }), context)).toMatchObject(refusal(slug, "cannot_tell"));
     expect(benefitOf(await named.compute.execute!(alone({ ...first, ...YES, member_age: 40 }), context))).toBe(298);
     const [listed, fewer] = [createTools(undefined, turns), createTools(undefined, turns)];
     const uncounted = (call: ReturnType<typeof two>) => ({ ...call, facts: Object.fromEntries(Object.entries(call.facts).filter(([name]) => name !== "household_size")) });
     for (const tools of [listed, fewer]) expect(await tools.compute.execute!(two(first), context)).toMatchObject(refusal(slug, "cannot_tell"));
     const fuller = uncounted(two({ ...first, ...YES }));
-    const single = { ...fuller, members: fuller.members.slice(0, 1) };
-    expect(benefitOf(await fewer.compute.execute!(single, context))).toBe(benefitOf(await tools.compute.execute!(single, context)));
+    expect(await fewer.compute.execute!({ ...fuller, members: fuller.members.slice(0, 1) }, context)).toMatchObject(refusal(slug, "cannot_tell"));
     expect(benefitOf(await listed.compute.execute!(fuller, context))).toBe(546);
     // Another number of people beside the same list isn't the same household.
     const sized = (own: Facts, household_size: number) => ({ ...two(own), facts: { ...two(own).facts, household_size } });

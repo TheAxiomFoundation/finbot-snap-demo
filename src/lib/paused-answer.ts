@@ -5,7 +5,7 @@
  */
 import type { StreamTextTransform, TextStreamPart, ToolSet } from "ai";
 
-import { callOf, keyOf, resultLines } from "./beside-refusal";
+import { callOf, keyOf, refusedProgram, resultLines } from "./beside-refusal";
 import { getProgram } from "./catalog";
 import { withYearSentence, yearSentence } from "./last-year";
 import { FIRST_MONTH_OFFICE, FIRST_MONTH_REASON, FULL_MONTH_ONLY, restsOnTaxableIncome, TAXABLE_INCOME_MISSING } from "./missing-number";
@@ -392,7 +392,10 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
       snapResult ||= calculatedFor(one) !== null;
       const { kind, taken_as_given, not_calculated, name, value, outputs, after_refusal } = result;
       const key = keyOf(one);
-      if (kind === MEMBER_REFUSAL) barred.set(key, one);
+      if (kind === MEMBER_REFUSAL) {
+        const scope = refusedProgram(one) ?? key;
+        if (!result.until_corrected || !barred.has(scope)) barred.set(scope, one);
+      }
       if (SNAP_REFUSALS.has(String(kind))) {
         if (kind === "household_facts_missing" || kind === AGE) calculated.delete(key);
         if (!WAITS.has(String(fields(questions.get(key)?.result).kind))) questions.set(key, one);
@@ -403,7 +406,7 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
       const slug = snapResultFor(one);
       if (slug && !isOtherResult(getProgram(slug)!, String(name))) {
         calculated.add(key);
-        if (after_refusal || fields(barred.get(key)?.result).until_corrected) barred.delete(key);
+        if (after_refusal || fields(barred.get(slug)?.result).until_corrected) barred.delete(slug);
       }
       if (!slug) return;
       const month = months.get(key) ?? { withheld: false, first: false, full: false };

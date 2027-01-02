@@ -14,7 +14,7 @@ import { z } from "zod";
 import { getCatalog, getProgram, searchOutputs, type CatalogProgram } from "./catalog";
 import { citationUrl, fetchCitation } from "./citations";
 import { programDisclosures } from "./catalog-overlay";
-import { computeProgram, questionInstead } from "./missing-number";
+import { computeProgram, missingFirstMonthShare, questionInstead } from "./missing-number";
 import { describeProgramPayload } from "./describe";
 import { EngineError } from "./engine";
 import { periodFor } from "./last-year";
@@ -331,7 +331,7 @@ export interface ProvenanceAnnotation {
 export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void, chat?: readonly ChatTurn[]) {
   const energyChat = energyHistory(chat ?? []);
   const prepare = (options: BuildOptions) => coloradoEnergy(withSettledFacts(options), chat ? energyChat : energyHistory([]));
-  /** Households this answer was refused for because a member can't get SNAP. In a
+  /** Programs this answer was refused for because a member can't get SNAP. In a
    *  chat that holds for the rest of the answer: leaving the member out of the
    *  next call would bring the amount back. One for a fact on no list isn't
    *  kept from a call that fails on its inputs: the next call may name that fact
@@ -339,17 +339,17 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
    *  that every refused one said, and more, is looked at by itself. */
   const barredHere = new Map<string, { refusal: MemberRefusal; calls: BuildOptions[] }>();
   const barredFor = (options: BuildOptions): MemberRefusal | undefined => {
-    const barred = barredHere.get(homeKey(options));
+    const barred = barredHere.get(options.program.slug);
     return barred && (barred.calls.includes(options) || barred.refusal.error !== CANNOT_TELL || !barred.calls.every((call) => saysAll(options, call))) ? barred.refusal : undefined;
   };
   /** The refusal that stands for a call. What this one said counts from now on, too. */
   const stillBarred = (options: BuildOptions): MemberRefusal | undefined => {
     const refusal = barredFor(options);
-    if (refusal) barredHere.get(homeKey(options))!.calls.push(options);
+    if (refusal) barredHere.get(options.program.slug)!.calls.push(options);
     return refusal;
   };
   const noteBarred = (refusal: MemberRefusal, options: BuildOptions) => {
-    if (chat && refusal.kind === "member_cannot_get_snap" && (!refusal.other_results_stand || isBuilt(options)) && !stillBarred(options)) barredHere.set(homeKey(options), { refusal, calls: [options] });
+    if (chat && refusal.kind === "member_cannot_get_snap" && (!refusal.other_results_stand || isBuilt(options)) && !stillBarred(options)) barredHere.set(refusal.program, { refusal, calls: [options] });
   };
   const refusalFor = async (options: BuildOptions, sent: BuildOptions) => {
     const barred = await memberRefusal(options, sent);
@@ -362,22 +362,28 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
    *  without it would give the amount for other facts. A call after that one
    *  states the input too, with any value. */
   const misnamedHere = new Map<string, Array<Pick<Misnamed, "reads" | "member"> & { values: Misnamed["value"][]; stated: boolean }>>();
+  // Ages given on the household have no member positions yet. Using homeKey
+  // would give every person the highest age and lose the correction on retry.
+  const householdAgeKey = (options: BuildOptions) => `${options.program.slug}:${householdSize(options)}`;
   /** The correction to make, or null. Like a misspelt name it's asked for
    *  before anything is calculated, and no result has a value carried over. */
   const otherName = async (options: BuildOptions) => {
     const { program } = options;
-    const found = misnamedFacts(program, options, householdSize(options)).filter((one) => !isNamed(one, options));
+    const size = householdSize(options);
+    const found = misnamedFacts(program, options, size).filter((one) => !isNamed(one, options));
     if (chat && found.length > 0) {
-      const asked = misnamedHere.get(homeKey(options)) ?? [];
       for (const { reads, member, value } of found) {
+        const unplaced = member === null && reads === "member_age" && (size ?? 1) > 1;
+        const key = unplaced ? householdAgeKey(options) : homeKey(options);
+        const asked = misnamedHere.get(key) ?? [];
         const isIt = (one: { reads: string; member: number | null }) => one.reads === reads && one.member === member;
         // Each value of one call has to be stated; one from a later call may stand in for it.
         if (!asked.some(isIt) || new Set(found.filter(isIt).map((one) => String(one.value))).size > 1) asked.push({ reads, member, values: [value], stated: false });
         else for (const one of asked.filter(isIt)) Object.assign(one, { values: [...one.values, value], stated: false });
+        misnamedHere.set(key, asked);
       }
-      misnamedHere.set(homeKey(options), asked);
       // What else in the call stops SNAP does so as beside the right name: its sentence goes out at once.
-      const named = underReadNames(options, householdSize(options));
+      const named = underReadNames(options, size);
       const barred = await memberRefusal(withSettledFacts(named), named).catch(() => null);
       if (barred) noteBarred(barred, options);
       if (barredFor(options)) return null;
@@ -393,13 +399,14 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
   /** What stands in place of SNAP as long as a call hasn't made it, or null. */
   const notCorrected = (options: BuildOptions): MemberRefusal | null => {
     const { program } = options;
-    const asked = misnamedHere.get(homeKey(options)) ?? [];
+    const asked = [...(misnamedHere.get(homeKey(options)) ?? []), ...(misnamedHere.get(householdAgeKey(options)) ?? [])];
     const names = [
       ...asked.filter(({ reads, member, values, stated }) => !states(options, reads, member, stated ? undefined : values)),
       ...misnamedFacts(program, options, householdSize(options)).filter((one) => !isNamed(one, options)),
     ].map(({ reads }) => reads);
     if (names.length === 0) {
       for (const one of asked) one.stated = true;
+      misnamedHere.delete(householdAgeKey(options));
       return null;
     }
     return {
@@ -431,6 +438,9 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
     const { program } = options;
     const names = outputs.map(({ name }) => name);
     const benefit = [program.primary_output, ...program.certified_outputs];
+    // While the Colorado form is open, the comparison's false flags don't
+    // establish that no allowance applies, even for an unchanged benefit.
+    if (energy) applied.notes = applied.notes.filter((note) => !note.startsWith("NOTE: the rules added none of "));
     // An allowance that the rules added to a cost is told beside the results, so it's looked at with them.
     const added = (applied.added_allowances ?? []).flatMap((slot) => slot.added.map(({ rule }) => rule));
     const open = await openNeeds(options, [...names, ...added], benefit, chat, energy);
@@ -456,7 +466,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
     const printed_notes = firstMonth ? [] : sentencesUnder(options, name, value);
     return {
       // Two calls of one step don't know of each other when they start.
-      ...(barredHere.has(homeKey(options)) && !barredFor(options) && { after_refusal: true }),
+      ...(barredHere.has(options.program.slug) && !barredFor(options) && { after_refusal: true }),
       taken_as_given: {
         result: firstMonth ? FIRST_MONTH : resultOf(options.program, name, value), facts: takenAsGiven(options),
         ...(not_asked && { not_asked }), ...(student && { student }), ...(sentences.length > 0 && { sentences }), ...(printed_notes.length > 0 && { printed_notes }), ...(closing && { closing }),
@@ -598,7 +608,11 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           const question = await askedFirst(options);
           if (question) return question;
           const before = stillBarred(options) ?? notCorrected(options);
-          if (before) return withOthers(before);
+          if (before) {
+            const share = missingFirstMonthShare(options);
+            if (!share) return withOthers(before);
+            return { ...await withOthers(before), not_calculated: { outputs: [program.primary_output], missing_inputs: [share], hint: before.hint } };
+          }
           const open = undeterminedSnap(options);
           open.catch(() => {}); // It's read below; the refusal doesn't hang on its run, nor on the one for the lines.
           const [full, barred] = await Promise.all([computeProgram(options), refusalFor(options, sent)]);

@@ -117,13 +117,18 @@ function withoutAmounts({ unstated_ages, notes }: ShapedResult["applied"], names
   };
 }
 
+/** The missing share can be identified even on a retry barred before calculation. */
+export function missingFirstMonthShare({ program, facts }: BuildOptions): string | undefined {
+  const { flag, programs, share } = FIRST_MONTH;
+  return programs.includes(program.slug) && facts?.[flag] === true && (amount(facts[share]) ?? -1) < 0 ? share : undefined;
+}
+
 /** The request builder's calculation, for the tools. */
 export async function computeProgram(options: BuildOptions): Promise<ShapedResult> {
   // A benefit lookup can lack a trace. Ask for eligibility in the same run
   // to distinguish an ineligible household's $0 from an unstated share.
-  const { flag, programs, share } = FIRST_MONTH;
   const lookup = options.outputsOverride?.length === 1 && options.outputsOverride[0] === "snap_benefit" && !options.extraOutputs?.length;
-  if (lookup && programs.includes(options.program.slug) && options.facts?.[flag] === true && (amount(options.facts[share]) ?? -1) < 0) {
+  if (lookup && missingFirstMonthShare(options)) {
     const result = await calculate({ ...options, extraOutputs: ["snap_eligible"] });
     return withoutFigures(withholdMissing(options, result), new Set(["snap_eligible"]));
   }

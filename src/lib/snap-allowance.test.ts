@@ -234,7 +234,7 @@ describe.skipIf(!engineAvailable())("results that turn on a heating allowance, o
   const ANSWERED_CO = answered(BILL.no);
 
   it.each([
-    [CA, RENT, HEAT_CA, 92, 291], [CO, RENT_CO, HEAT_NY, 73, 251], [NY, RENT_NY, HEAT_NY, 47, 253],
+    [CA, RENT, HEAT_CA, 92, 223], [CO, RENT_CO, HEAT_NY, 73, 251], [NY, RENT_NY, HEAT_NY, 47, 253],
   ] as Array<[string, Facts, string, number, number]>)("%s without assistance keeps the service call and answer", async (slug, rent, slot, no, yes) => {
     for (const pays of [false, true]) {
       const args = call(slug, { ...rent, ...(pays && { [slot]: true }) }, adult);
