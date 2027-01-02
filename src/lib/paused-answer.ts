@@ -33,9 +33,23 @@ const DOLLARS = /\$\s?\d|\b\d[\d,.]*\s?(dollars|usd|bucks)\b/i;
 
 /** Any number, or an amount in words. */
 const NUMBER = /\d|\b(?:dollars?|bucks)\b/i;
-/** In place of a third time the same question. */
+const NO_MONEY = String.raw`(?![\d%]|[.,]\d|\s*(?:dollars?|bucks|usd|monthly|\/\s*mo|(?:a|per|each|every|\/)\s*(?:month|week|year)|(?:in|of) (?:snap|calfresh|food|benefits?)))`;
+/** A number to call or text for help: 988, 911, 2-1-1, a telephone number, also with letters in it, and the short number of "Text HOME to 741741". */
+const HELP_NUMBER = new RegExp([
+  String.raw`(?<![$\d.,-]|\$\s)(?:\+?1[-. ])?\(?\d{3}\)?[-. ]\d{3}[-. ]\d{4}${NO_MONEY}`,
+  String.raw`(?<![$\d.,-]|\$\s)1[-. ]?\(?8\d\d\)?[-. ](?=[a-z\d-]*[a-z])[a-z\d-]{5,12}(?: ?\(\d{4}\))?`,
+  String.raw`(?<=\btext\b[^.!?\n]{0,30}\bto )\d{5,6}${NO_MONEY}`,
+  String.raw`(?<![$\d.,-]|\$\s|\b(?:gets?|receives?|roughly|approximately)(?: about| around| roughly)? )(?:988|[9723]11|9-8-8|[9723]-1-1)${NO_MONEY}`,
+].join("|"), "gi");
+/** What often stands beside one, and is no amount either. */
+const BESIDE_HELP = /(?<!\$\s?)(?:\b24\/7\b|\b24[- ]hours?\b|\b7 days a week\b|\b365 days a year\b|\b(?:press(?:ing)?|option) \d\b)/gi;
+const hasNumber = (text: string) => NUMBER.test(text.replace(HELP_NUMBER, " ").replace(BESIDE_HELP, " "));
+/** The sentences of a text with such a number and no other one: they always go out. */
+const helpIn = (text: string) => text.split(/\n+|(?<=[.!?]["')*_]*)\s+/).map((sentence) => sentence.replace(/^\s*\d+[.)]\s+/, "").trim())
+  .filter((sentence) => sentence.replace(HELP_NUMBER, "") !== sentence && !hasNumber(sentence) && !readyQuestion(sentence)).join("\n\n");
 /** In place of a text with a number in it, where nothing was calculated with the newest answer yet. */
 export const NOT_YET = "I haven't calculated the amount of SNAP yet. Please ask me for it again.";
+/** In place of a third time the same question. */
 export const UNANSWERED = "I can't give an amount of SNAP for this household yet. The question above still needs one of its answers.";
 
 /** What California's rules here leave out: the limited and the telephone utility
@@ -127,7 +141,9 @@ export function chatTurns(messages: readonly ChatMessage[]): ChatTurn[] {
   const results = resultsIn(messages);
   return messages.flatMap((m): ChatTurn[] => {
     if (m.role !== "user" && m.role !== "assistant") return [];
-    const calls = m.role === "user" ? [] : callsIn(m, results).filter(({ args }) => getProgram(String(fields(args).program))?.program_id === "snap").map(({ args, result }) => ({ args, result }));
+    // The page sends each call twice, among the parts and beside them.
+    const own = m.role === "user" ? [] : callsIn(m, results).filter(({ toolCallId }, i, all) => toolCallId === undefined || all.findIndex((one) => one.toolCallId === toolCallId) === i);
+    const calls = own.filter(({ args }) => getProgram(String(fields(args).program))?.program_id === "snap").map(({ args, result }) => ({ args, result }));
     return [{ role: m.role, text: messageText(m), ...(calls.length > 0 && { calls }) }];
   });
 }
@@ -437,8 +453,8 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[]): 
       const { result: amount = "", facts = "", full_month } = (taken_as_given ?? {}) as Partial<Given>;
       if (!full_month && amount.startsWith("$") && FIRST_MONTH_FACT.test(facts)) month.first = true;
     };
-    /** What the assistant wrote itself, or nothing where that has a number in it or the question: a part of it could mislead. */
-    const words = () => (NUMBER.test(own) || readyQuestion(own) ? "" : own.trim());
+    /** What the assistant wrote itself. Where that has a number in it or the question, a part of it could mislead, and only its sentences with a number to call for help stay. */
+    const words = () => (hasNumber(own) || readyQuestion(own) ? helpIn(own) : own.trim());
     const fixedAnswer = () => {
       const refused = [...questions, ...barred.values()];
       const missing = [...months.values()].filter((month) => month.withheld && !month.first);
@@ -460,7 +476,7 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[]): 
         if (missing.length) fixed.push(`${FIRST_MONTH_REASON} ${FIRST_MONTH_OFFICE}`);
         // The assistant calculated again while the question is open. What it says on something else stays.
         const again = pending && !figures.size && !missing.length && !paused && refused.every((one) => readyQuestion(String(fields(one.result).error)) === pending.form);
-        return together(again ? words() : "", [year, ...fixed, ...replies, ...(!asked ? taxQuestions : []), ...results()]);
+        return together(again ? words() : helpIn(own), [year, ...fixed, ...replies, ...(!asked ? taxQuestions : []), ...results()]);
       }
       // An open question, or an answer to it that nothing was calculated with, holds back the amount, never the conversation.
       // The question stands under two other answers at most. The next calculation asks again.

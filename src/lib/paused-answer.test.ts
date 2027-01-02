@@ -326,6 +326,51 @@ ${line(plain)}`);
       }
     });
 
+    it("takes each call of a message once, which the page sends among the parts and beside them", () => {
+      const toolInvocations = ["2026-01", "2026-02"].map((period, i) => ({ state: "result", toolCallId: `call-${i}`, toolName: "compute", args: { ...args, period }, result: { kind: "fact_missing", error: copy.PLACE_TO_STAY.question } }));
+      const [turn] = chatTurns([{ role: "assistant", content: AGAIN, toolInvocations, parts: [...toolInvocations.map((toolInvocation) => ({ type: "tool-invocation", toolInvocation })), { type: "text", text: AGAIN }] }]);
+      expect(turn.calls!.map((one) => (one.args as { period: string }).period)).toEqual(["2026-01", "2026-02"]);
+    });
+
+    describe("never cuts a number to call for help", () => {
+      const HELP = [
+        "I'm so sorry that you feel this way. Please call or text 988 now. It's free and open 24/7.", "Call 911 if you're in danger.", "Please dial 9-1-1 right away.", "You can call 2-1-1 for food today.", "Call 211 or 311.",
+        "The number is 988, and you can press 1 for the Veterans Crisis Line.", "The National Hunger Hotline is 1-866-348-6479.", "Call the National Domestic Violence Hotline at 1-800-799-SAFE (7233).", "Call (800) 273-8255, 24 hours a day, 7 days a week.",
+        "Text HOME to 741741.", "LEAP has a line of its own: 1 866 432 8435.", "- **988 Suicide & Crisis Lifeline**: call or text 9-8-8", "Call 1.800.985.5990. People who listen are there.",
+      ];
+      const refused = result("us-co-snap", { error: copy.PLACE_TO_STAY.question, kind: "fact_missing", program: "us-co-snap" }, "compute", args);
+
+      it("in a text without another number, which goes out whole", async () => {
+        for (const words of HELP) {
+          for (const count of [0, 1]) expect(await shown([text(words), ...END], after(count, "I don't want to live anymore")), words).toBe(`${words}\n\n${AGAIN}`);
+          expect(await shown([text(words), ...END], shownOnce(copy.PLACE_TO_STAY.yes)), words).toBe(words);
+          // As the assistant writes it, in pieces.
+          expect(await shown([...words.split(/(?<= )/).map(text), ...END], after(0, "I have nothing to eat today")), words).toBe(`${words}\n\n${AGAIN}`);
+        }
+      });
+
+      it("in a text with an amount, a list or the question, of which the sentences for help stay", async () => {
+        const first = `${HOME} \u2014 ${copy.PLACE_TO_STAY.question}`;
+        for (const [words, left] of [
+          ["Please call or text 988 now. You'd get $298 a month.", "Please call or text 988 now."], ["SNAP would be about $298. If you have nothing to eat, call 2-1-1 today! Offices open at 8.", "If you have nothing to eat, call 2-1-1 today!"],
+          ["1. Call 911 if you're in danger.\n2. Call 988 to talk to somebody.\n3. Apply for SNAP.", "Call 911 if you're in danger.\n\nCall 988 to talk to somebody."], ["1) Call 988.\n2) It's $211.", "Call 988."],
+          [`You can call 211. ${copy.PLACE_TO_STAY.question}`, "You can call 211."],
+        ]) {
+          expect(await shown([text(words), ...END], after(0, "I have nothing to eat today")), words).toBe(`${left}\n\n${AGAIN}`);
+          expect(await shown([text(words), ...END], shownOnce(copy.PLACE_TO_STAY.yes)), words).toBe(left);
+          // Beside the question where it comes the first time, and beside another reason.
+          expect(await shown([...refused, text(words), ...END], ["SNAP in Colorado? I have nothing to eat today."]), words).toBe(`${left}\n\n${first}`);
+          expect(await shown([...result("us-co-snap", { error: CANNOT_TELL, kind: "member_cannot_get_snap", program: "us-co-snap" }), text(words), ...END], ["SNAP in Colorado? I have nothing to eat today."]), words).toBe(`${left}\n\n${CANNOT_TELL}`);
+        }
+      });
+
+      it("and lets no amount through", async () => {
+        for (const words of ["You'd get $211.", "You'd get $ 988 now.", "It's 211 a month.", "It comes to 911 dollars.", "You'd get 211.", "You'd receive about 311.", "It's 988/month.", "That's 211 in SNAP.", "Call 988 or you'd get 298.", "About 2110.", "It's 211.50.", "24 a month.", "You get $24 hours from now."]) {
+          expect(await shown([text(words), ...END], after(0, "And now?")), words).toBe(AGAIN);
+        }
+      });
+    });
+
     it("holds the amount back after an answer too, until a calculation gives it", async () => {
       const clicked = shownOnce(copy.PLACE_TO_STAY.yes);
       const later: ChatTurn[] = [...clicked, { role: "assistant", text: "Thanks." }, { role: "user", text: "And how long does it take?" }];
