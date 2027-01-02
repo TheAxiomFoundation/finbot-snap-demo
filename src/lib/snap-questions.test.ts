@@ -167,7 +167,8 @@ describe("questions with ready answers", () => {
     const facts = (...args: Parameters<typeof run>) => { const { options } = run(...args); return [options.facts!.total_medical_expenses, options.facts!.snap_countable_earned_income, ...options.members!.map((own) => [own.facts!.member_age, own.facts!.member_is_us_citizen])]; };
     const everybody = [[40, undefined], [5, false]];
     // What the call leaves out is as in the question, and what it says counts.
-    for (const call of [one, { program: CO, facts: {} }, people(CO, {}, {}, {}), people(CO, {}, { member_age: 40 }, {}), { program: CO, facts: { household_size: 2, member_age: 40 } }]) expect(facts(call), JSON.stringify(call)).toEqual([20, 300, ...everybody]);
+    const calls: Array<Parameters<typeof run>[0]> = [one, { program: CO, facts: {} }, people(CO, {}, {}, {}), people(CO, {}, { member_age: 40 }, {}), { program: CO, facts: { household_size: 2, member_age: 40 } }];
+    for (const call of calls) expect(facts(call), JSON.stringify(call)).toEqual([20, 300, ...everybody]);
     expect(facts(people(CO, {}, { member_age: 5 }, { member_age: 40, member_is_us_citizen: true }))).toEqual([20, 300, [5, false], [40, true]]);
     expect(facts({ program: CO, facts: { total_medical_expenses: 60, other_gain_or_benefit_payments: 300 } })).toEqual([60, undefined, ...everybody]);
     // The next calculation is compared with that whole household.
