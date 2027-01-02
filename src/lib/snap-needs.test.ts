@@ -3,10 +3,14 @@ import { describe, expect, it } from "vitest";
 
 import { answers, engineAvailable, SNAP_TEST_PERIOD } from "../../scripts/snap-scenarios";
 import { answerStream } from "./paused-answer";
+import { checkGrounding } from "./grounding";
+import { FULL_MONTH } from "./missing-number";
+import { buildSystemPrompt } from "./prompts";
 import type { Facts } from "./request-builder";
 import { ENERGY_AID } from "./snap-added-facts";
 import { ENERGY_AID_QUESTION } from "./snap-allowance";
 import type { Given } from "./snap-given";
+import { PAY_TO_MONTH } from "./snap-needs";
 import { SNAP_QUESTION, STATE_QUESTION, type ChatTurn } from "./snap-household";
 import { createTools } from "./tools";
 
@@ -20,6 +24,19 @@ const GAVE_UP = "member_voluntarily_quit_or_reduced_work_below_30_hours_without_
 const RENT_HOURS = "How many hours a week do you spend managing the rented-out property? If several of you do it, give the hours of whoever does the most. If it varies, an average week is enough.";
 const MANAGED =
   "In Colorado, rent from a property that somebody in the household manages for 20 hours a week or more counts as earnings, after its costs, and this calculation doesn't include that. The county can work out the amount.";
+
+describe("a month's pay", () => {
+  const NUMBERS: Array<[string, string, string, string]> = [[CO, "Colorado", "4.3", "2.15"], [CA, "California", "4.33", "2.167"], [NY, "New York", "4.333333", "2.166666"]];
+
+  it("is worked out with the State's own number of weeks", () => {
+    expect(PAY_TO_MONTH).toEqual(Object.fromEntries(NUMBERS.map(([slug, , week, twoWeeks]) => [slug, [week, twoWeeks]])));
+    for (const [, state, week, twoWeeks] of NUMBERS) expect(buildSystemPrompt()).toContain(`in ${state} times ${week}, or ${twoWeeks}`);
+    // $500 a week in each State, and $1,000 every two weeks: a reply may show each of them.
+    expect(checkGrounding("$2,150, $2,165 and $2,167", [], "I make $500 a week.").invented).toEqual([]);
+    expect(checkGrounding("$2,150 and $2,167", [], "I make $1,000 every two weeks.").invented).toEqual([]);
+    expect(checkGrounding("$2,200", [], "I make $500 a week.").invented).toEqual([2200]);
+  });
+});
 
 describe.skipIf(!engineAvailable())("facts that count only together with another one, on the compiled rules", () => {
   type Result = { kind?: string; error?: string; value?: unknown; hint?: string; taken_as_given?: Given; outputs?: Array<{ name: string; value: unknown }> };
@@ -36,9 +53,9 @@ describe.skipIf(!engineAvailable())("facts that count only together with another
   /** The benefit, or the kind of what stands in its place. */
   const said = (result: Result) => result.kind ?? result.outputs?.find(({ name }) => name === "snap_benefit")?.value;
   /** What the visitor reads after these results if the assistant adds only this. */
-  const read = async (results: Array<{ args: object; result: object }>, text = "Here is the result.") => {
+  const read = async (results: Array<{ args: object; result: object }>, text = "Here is the result.", visitor = "How much SNAP?") => {
     const parts = [...results.map((one) => ({ type: "tool-result", toolName: "compute", ...one })), { type: "step-finish", finishReason: "tool-calls" }, { type: "text-delta", textDelta: text }, { type: "step-finish", finishReason: "stop" }, { type: "finish" }];
-    const stream = answerStream([{ role: "user", text: "How much SNAP?" }])({ tools: {}, stopStream() {} } as never) as unknown as TransformStream<object, { type: string; textDelta?: string }>;
+    const stream = answerStream([{ role: "user", text: visitor }])({ tools: {}, stopStream() {} } as never) as unknown as TransformStream<object, { type: string; textDelta?: string }>;
     let all = "";
     for await (const part of convertArrayToReadableStream<object>(parts).pipeThrough(stream) as unknown as AsyncIterable<{ type: string; textDelta?: string }>) if (part.type === "text-delta") all += part.textDelta;
     return all;
@@ -89,6 +106,92 @@ describe.skipIf(!engineAvailable())("facts that count only together with another
     }, 60_000);
   });
 
+  describe("medical costs in Colorado", () => {
+    const older: Facts = { member_age: 70, member_is_us_citizen: true, snap_member_is_elderly_or_disabled: true };
+    const younger: Facts = { member_age: 40, member_is_us_citizen: true };
+    const bills = (amount: number, more: Facts = {}): Facts => ({ other_gain_or_benefit_payments: 1000, total_medical_expenses: amount, ...more });
+    const COSTS_LIKE_THESE = "For verified medical costs of this size, of somebody who is 60 or over or disabled, Colorado has a standard medical deduction. I can't count it in the benefit yet, so ";
+    const STANDARD = `${COSTS_LIKE_THESE}I can't give you an amount. Your county SNAP office can.`;
+    const FIGURE = `${COSTS_LIKE_THESE}I leave out the figures that change with it. The amount of SNAP is the same either way.`;
+
+    it("gives no amount where the State's standard deduction would change it", async () => {
+      // By hand, without shelter costs: $1,000 less $209 is $791, and less the costs over $35 from $200 on; $298 less 30 percent of it.
+      for (const [facts, people, wanted] of [
+        [bills(0), [older], 60], [bills(35), [older], 60], [bills(36), [older], null], [bills(100), [older], null], [bills(165), [older], null], [bills(199), [older], null], [bills(200), [older], 110],
+        // The rules read whole dollars. From the first cent above $35 on the State's deduction counts; $199.99 is $200 for them, and a cent above $200 changes nothing.
+        [bills(34.99), [older], 60], [bills(35.01), [older], null], [bills(199.49), [older], null], [bills(199.99), [older], 110], [bills(200.01), [older], 110],
+        [bills(400), [older], 170],
+        [bills(100), [younger], 60], [bills(100), [younger, older], null], [bills(100, { other_gain_or_benefit_payments: 200 }), [older], 298],
+      ] as Array<[Facts, Facts[], number | null]>) {
+        const args = call(CO, facts, ...people);
+        const result = await compute(args, createTools(undefined, ASKED));
+        expect(said(result), JSON.stringify([facts, people.length])).toBe(wanted ?? "member_cannot_get_snap");
+        if (wanted !== null) continue;
+        expect(result.error).toBe(STANDARD);
+        expect(await read([{ args, result }], "You'd get $80.")).toBe(STANDARD);
+      }
+    }, 60_000);
+
+    it("gives no figure in its place, and the State's deduction itself", async () => {
+      for (const facts of [bills(100), bills(100, { household_shelter_costs_incurred: 700 })]) {
+        const args = call(CO, facts, older);
+        for (const name of ["snap_benefit", "snap_monthly_allotment", "snap_regular_month_allotment", "snap_allotment_before_minimum", "snap_net_income", "snap_net_income_pre_shelter", "snap_net_income_for_allotment", "snap_household_food_contribution", "snap_net_monthly_income", "snap_excess_medical_deduction_for_net_income"]) {
+          expect(await lookup(name, args, createTools(undefined, ASKED)), name).toMatchObject({ kind: "member_cannot_get_snap", error: STANDARD });
+        }
+        // The household's own costs, and what of them goes beyond $35.
+        for (const [name, value] of [["medical_deduction", 165], ["snap_total_medical_expenses", 100], ["medical_excess", 65]] as const) expect((await lookup(name, args, createTools(undefined, ASKED))).value, name).toBe(value);
+      }
+      // The most for one person either way: only what rests on the costs is left out.
+      const most = call(CO, bills(100, { other_gain_or_benefit_payments: 200 }), older);
+      const figure = await lookup("snap_excess_medical_deduction_for_net_income", most, createTools(undefined, ASKED));
+      expect([figure.error, figure.kind]).toEqual([FIGURE, undefined]);
+      expect(said(await compute(most, createTools(undefined, ASKED)))).toBe(298);
+      expect((await lookup("snap_regular_month_allotment", most, createTools(undefined, ASKED))).value).toBe(298);
+    }, 60_000);
+
+    it("waits for the hours of managing where it matters only with them", async () => {
+      // By hand: $1,350 less $209 is $1,141, and 30 percent of that is more than $298, with and without the costs. So it's the least, $24, unless the rent counts as earnings.
+      const renting = (more: Facts) => call(CO, { [RENT]: 1350, total_medical_expenses: 100, ...more }, older);
+      expect(await compute(renting({}), createTools(undefined, ASKED))).toMatchObject({ kind: "fact_missing", error: RENT_HOURS });
+      expect(said(await compute(renting({ [MANAGING]: 0 }), createTools(undefined, ASKED)))).toBe(24);
+      // With less rent the costs matter whatever the hours are.
+      expect(await compute(renting({ [RENT]: 900 }), createTools(undefined, ASKED))).toMatchObject({ kind: "member_cannot_get_snap", error: STANDARD });
+    }, 60_000);
+
+    it("stands beside two values for land", async () => {
+      const land: Facts = { real_property_county_assessor_actual_value: 2000, real_property_current_assessed_valuation: 150 };
+      expect(await compute(call(CO, bills(100, land), older), createTools(undefined, ASKED))).toMatchObject({ kind: "member_cannot_get_snap", error: STANDARD });
+      expect(said(await compute(call(CO, bills(300, land), older), createTools(undefined, ASKED)))).toBe(140);
+    }, 60_000);
+
+    it("keeps independent results on the same tools in sequence and in parallel", async () => {
+      const args = call(CO, bills(100, { household_pays_electricity_utility_cost: true, household_pays_water_utility_cost: true }), older);
+      const son = call(CO, { other_gain_or_benefit_payments: 600 }, younger);
+      for (const parallel of [false, true]) {
+        const tools = createTools(undefined, ASKED);
+        const first = compute(args, tools);
+        if (!parallel) await first;
+        const look = async (output: string) => ({ toolName: "lookup_value", args: { ...args, output }, result: await lookup(output, args, tools) });
+        const [refused, another, table, excess, count] = await Promise.all([
+          first, compute(son, tools), look("snap_standard_deduction"), look("medical_excess"), look("snap_non_heating_cooling_utility_expense_count"),
+        ]);
+        expect([refused.error, said(another), table.result.value, excess.result.value, count.result.value]).toEqual([STANDARD, 180, 209, 65, 2]);
+        const mixed = await read([{ args, result: refused }, { args: son, result: another }, table, excess, count], "You both get $180. You'd get $80.");
+        const label = "Colorado, 1 person, age 70 (2026-10) — ";
+        expect(mixed.split("\n\n").sort()).toEqual([
+          STANDARD, "Colorado, 1 person, age 40 (2026-10) — SNAP benefit is $180 a month.", "Colorado, 1 person, age 40 (2026-10) — SNAP eligible is yes.",
+          label + "SNAP standard deduction is $209 a month.", label + "Medical excess is $65 a month.", label + "SNAP non heating cooling utility expense count is 2.", FULL_MONTH,
+        ].sort());
+      }
+    }, 60_000);
+
+    it("holds for the rest of the answer, and goes before a question", async () => {
+      const tools = createTools(undefined, ASKED);
+      for (const facts of [bills(100), bills(0), bills(400), { other_gain_or_benefit_payments: 1000 }]) expect(await compute(call(CO, facts, older), tools)).toMatchObject({ kind: "member_cannot_get_snap", error: STANDARD });
+      expect(await compute(call(CO, { other_gain_or_benefit_payments: 1000, total_medical_expenses: 100 }, older, { ...younger, member_weekly_wages: 200 }))).toMatchObject({ error: STANDARD });
+    }, 60_000);
+  });
+
   describe("a week's pay without the month's earnings", () => {
     const adult: Facts = { member_age: 30, member_is_us_citizen: true };
     const WEEKLY = ["member_weekly_wages", "student_self_employment_weekly_earnings"];
@@ -101,6 +204,7 @@ describe.skipIf(!engineAvailable())("facts that count only together with another
         const asked = await compute(call(slug, {}, ...people), tools);
         expect(asked).toMatchObject({ kind: "fact_missing", error: MONTHS_EARNINGS });
         expect(asked.hint).toContain(earned(slug));
+        expect(asked.hint).toContain(`by the week counts times ${PAY_TO_MONTH[slug][0]}, and pay every two weeks times ${PAY_TO_MONTH[slug][1]}.`);
         expect(asked.hint).toContain("0 if it makes a loss, except for a farm that takes in $1,000 or more a year. Then say");
         // It stands until the visitor answers.
         expect(said(await compute(call(slug, { [earned(slug)]: 1204 }, ...people), tools))).toBe("fact_missing");
@@ -160,12 +264,12 @@ describe.skipIf(!engineAvailable())("facts that count only together with another
       expect((await compute(call(slug, {}, adult, pupil))).hint).toContain("a pupil under 18");
     }, 60_000);
 
-    it("asks at once with California's question on energy assistance", async () => {
+    it("asks separately from California's question on energy assistance", async () => {
       // With $1,100 of other income each of the two changes the amount by itself.
       const older = { member_age: 70, member_is_us_citizen: true, snap_member_is_elderly_or_disabled: true, member_weekly_wages: 100 };
       const facts = { household_shelter_costs_incurred: 700, snap_total_monthly_unearned_income: 1100 };
       const asked = await compute(call(CA, facts, older));
-      expect(asked).toMatchObject({ kind: "fact_missing", error: `${ENERGY_AID_QUESTION} ${MONTHS_EARNINGS}` });
+      expect(asked).toMatchObject({ kind: "energy_aid_missing", error: ENERGY_AID_QUESTION });
       expect(asked.hint).toContain("household_received_energy_assistance_payment_over_20_dollars");
       expect((await compute(call(CA, { ...facts, household_has_heating_and_cooling_costs_separate_from_rent_or_mortgage: true }, older))).error).toBe(MONTHS_EARNINGS);
     }, 60_000);
@@ -178,10 +282,10 @@ describe.skipIf(!engineAvailable())("facts that count only together with another
       const chat = unanswered(first.error!);
       const args = january(CA, facts, { ...older, member_weekly_wages: 100 });
       const second = await compute(args, createTools(undefined, chat));
-      expect(second.error).toBe(`${missing(ENERGY_AID_QUESTION)} ${MONTHS_EARNINGS} ${office}`);
+      expect(second.error).toBe(`${missing(ENERGY_AID_QUESTION)} ${office}`);
       expect(await read([{ args, result: second }])).toBe(second.error!);
       const third = await compute(args, createTools(undefined, [...chat, { role: "assistant", text: second.error! }, { role: "user", text: "Still unsure." }]));
-      expect(third.error).toBe(`${missing(ENERGY_AID_QUESTION)} ${missing(MONTHS_EARNINGS)} ${office}`);
+      expect(third.error).toBe(`${missing(ENERGY_AID_QUESTION)} ${office}`);
     }, 60_000);
 
     it("recognizes a user's no to energy assistance, including a fuel program", async () => {
@@ -208,7 +312,7 @@ describe.skipIf(!engineAvailable())("facts that count only together with another
     it("asks at once for what matters only beside them", async () => {
       // California's heating allowance decides nothing without an income.
       const older = { member_age: 70, member_is_us_citizen: true, snap_member_is_elderly_or_disabled: true, member_weekly_wages: 280 };
-      expect((await compute(call(CA, { household_shelter_costs_incurred: 700 }, older))).error).toBe(`${ENERGY_AID_QUESTION} ${MONTHS_EARNINGS}`);
+      expect((await compute(call(CA, { household_shelter_costs_incurred: 700 }, older))).error).toBe(ENERGY_AID_QUESTION);
       expect((await compute(call(NY, { household_shelter_costs_incurred: 700 }, older))).error).toBe(MONTHS_EARNINGS);
     }, 60_000);
 

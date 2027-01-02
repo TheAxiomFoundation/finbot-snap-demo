@@ -56,18 +56,21 @@ export function withDerivedCombinations(grounded: Set<number>): Set<number> {
   return out;
 }
 
+/** What a State multiplies a week's pay by for a month, and pay every two weeks (PAY_TO_MONTH in snap-needs.ts). */
+export const TO_MONTH = [4.33, 4.3, 4.333333, 2.167, 2.15, 2.166666];
+
 export function derivableFromPrompt(prompt: string): Set<number> {
   const numbers = [...prompt.matchAll(/\$?\s?([\d,]+(?:\.\d+)?)/g)].map((m) => Number(m[1].replace(/,/g, "")));
   const allowed = new Set<number>(numbers.map(Math.round));
   for (const a of numbers) {
     for (const b of numbers) {
-      for (const p of [a * b, a * b * 4.33]) {
+      for (const p of [a * b, ...TO_MONTH.map((times) => a * b * times)]) {
         allowed.add(Math.round(p));
         allowed.add(Math.floor(p));
         allowed.add(Math.ceil(p));
       }
     }
-    for (const c of [a * 4.33, a * 12, a / 12]) {
+    for (const c of [...TO_MONTH.map((times) => a * times), a * 12, a / 12]) {
       allowed.add(Math.round(c));
       allowed.add(Math.floor(c));
       allowed.add(Math.ceil(c));

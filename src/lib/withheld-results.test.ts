@@ -16,11 +16,11 @@ import { answerStream, pausedComparison, withoutPausedResults } from "./paused-a
 import { pausedReply } from "./paused-programs";
 import { detectProgramSlugs, prefetchSection } from "./prefetch";
 import { buildSystemPrompt } from "./prompts";
-import { computeProgram, type Facts, type MemberSpec, type ShapedResult } from "./request-builder";
+import { computeProgram, labelFor, type Facts, type MemberSpec, type ShapedResult } from "./request-builder";
 import type { ChatTurn } from "./snap-household";
 import { createTools, type ProvenanceAnnotation } from "./tools";
 import {
-  CREDITS_ANSWER, CREDITS_REPLY, creditsLine, incomeLine, MINIMUM_TAX_REPLY, NO_LONGER_GIVEN, REASONS, SHORT_REPLIES, shownProgram, WITHHELD_RESULTS, withheldFor, withoutWithheld,
+  CREDITS_ANSWER, CREDITS_REPLY, creditsLine, incomeLine, MINIMUM_TAX_REPLY, NO_LONGER_GIVEN, REASONS, SHORT_REPLIES, shownProgram, SINGLE_RULES, WITHHELD_RESULTS, withheldFor, withheldReplies, withoutWithheld,
 } from "./withheld-results";
 
 // Counts the calls that reach the engine.
@@ -39,6 +39,20 @@ const { reasons, inputs, headline_inputs } = WITHHELD_RESULTS[slug];
 const withheld = Object.values(reasons).flatMap(({ outputs }) => outputs);
 /** Seniors in Illinois can defer a part of their property tax: the program's own main result. */
 const [illinois, DEFERRAL] = [getProgram("us-il-scretd")!, "il_scretd_deferral_amount"];
+/** Rules of Colorado's SNAP that no benefit rests on, each with what its reply is about. */
+const colorado = getProgram("us-co-snap")!;
+const COLORADO: Record<string, [about: string, ...names: string[]]> = {
+  foster_children_and_boarders: ["how a foster child or a boarder's payment counts for SNAP in Colorado", "boarder_payment_treated_as_household_self_employment_income", "foster_child_excluded_from_snap_household_determination"],
+  notice_to_uscis: ["when a Colorado SNAP office has to inform USCIS", "failure_to_report_immigration_violation_not_quality_assurance_error_or_administrative_deficiency", "local_office_uscis_notification_required"],
+  strike_income: ["which income counts for SNAP in Colorado when a member is on strike", "striking_household_income_used_for_benefits", "striking_member_income_used_for_application_month"],
+  gave_up_work: ["whether somebody in Colorado can't get SNAP after quitting a job or cutting hours", "snap_participation_ineligible_due_to_voluntary_quit_or_reduction"],
+  day_treatment: ["whether a member in day treatment counts in a SNAP household in Colorado", "nonresident_treatment_program_member_included_in_household_determination"],
+  treatment_center: [
+    "what follows in Colorado when a treatment center misuses SNAP benefits",
+    "authorized_representative_ebt_card_and_pin_controls_met", "authorized_representative_status_suspended_for_fns_disqualification_period", "local_office_state_department_misuse_notice_required", "overissuance_claim_established_after_fns_discovery",
+  ],
+  shelter_residents: ["who can get SNAP while living in a shelter for battered women in Colorado", "battered_shelter_resident_institution_prohibition_exemption"],
+};
 const THRESHOLD = "senior_deduction_phaseout_threshold";
 const ILLINOIS_NOTE =
   "When checking the application requirements, Axiom takes eligibility for the senior assessment freeze as proof that you'll be 65 by June 1 and that you've owned and lived in an Illinois home for the last three years. Ask your county collector whether they accept it.";
@@ -94,7 +108,7 @@ const child = (age: number, more: Facts = {}): MemberSpec => ({
 
 describe("the list", () => {
   it("names results and inputs that the program has, and not its headline", () => {
-    expect(Object.keys(WITHHELD_RESULTS)).toEqual([slug, illinois.slug]);
+    expect(Object.keys(WITHHELD_RESULTS)).toEqual([slug, illinois.slug, colorado.slug]);
     expect(fiit.outputs.map((o) => o.name)).toEqual(expect.arrayContaining(withheld));
     expect(Object.values(fiit.inputs).flat().map((slot) => slot.name)).toEqual(expect.arrayContaining([...inputs, ...headline_inputs]));
     expect(Object.values(WITHHELD_RESULTS).flatMap((entry) => Object.keys(entry.reasons))).toEqual([REASONS, SHORT_REPLIES].flatMap((one) => Object.keys(one)));
@@ -117,6 +131,19 @@ describe("the list", () => {
     expect(deferral.reasons.property_tax_deferral.outputs).toEqual([DEFERRAL]);
     expect(illinois.primary_output).toBe(DEFERRAL);
     expect(Object.values(illinois.inputs).flat().map((slot) => slot.name)).toEqual(expect.arrayContaining(deferral.inputs));
+  });
+
+  it("has single rules of Colorado's SNAP, none of them with a page's or the prompt's sentences", () => {
+    const { reasons: single, inputs: unread, headline_inputs: none } = WITHHELD_RESULTS[colorado.slug];
+    expect(Object.fromEntries(Object.entries(single).map(([reason, { outputs }]) => [reason, outputs]))).toEqual(Object.fromEntries(Object.entries(COLORADO).map(([reason, [, ...names]]) => [reason, names])));
+    expect(SINGLE_RULES).toEqual(Object.fromEntries(Object.entries(COLORADO).map(([reason, [about]]) => [reason, `Axiom can't say yet ${about}: its rule for it isn't complete. The county's human services office can tell you.`])));
+    expect(none).toEqual([]);
+    // No published result goes, and no input that describe_program shows.
+    expect(colorado.certified_outputs.filter((name) => withheldFor(colorado.slug, name))).toEqual([]);
+    expect(Object.values(colorado.inputs).flat().filter(({ name, aux }) => !aux && unread.includes(name))).toEqual([]);
+    expect(withheldReplies(colorado.slug)).toEqual([]);
+    expect(describeProgramPayload(colorado)).not.toHaveProperty("not_available");
+    for (const reply of Object.values(SINGLE_RULES)) expect(buildSystemPrompt()).not.toContain(reply);
   });
 
   // Fails when a release adds a result that rests on one of these: `bun run withheld-results` rewrites the list.
@@ -187,6 +214,7 @@ describe("the tools", () => {
       ["Axiom can't calculate yet how much income from abroad or from a US territory is left out of your federal tax. The IRS can tell you what applies to you.", slug, ABROAD],
       ["Axiom can't calculate yet how much pay from a combat zone is free of federal tax. The IRS can tell you what applies to you.", slug, MILITARY],
       ["Axiom can't calculate yet how much property tax you can defer in Illinois: that also depends on the money in a State fund. Your county collector can tell you how much you can defer.", illinois.slug, [DEFERRAL]],
+      ...Object.values(COLORADO).map(([about, ...outputs]): [string, string, string[]] => [`Axiom can't say yet ${about}: its rule for it isn't complete. The county's human services office can tell you.`, colorado.slug, outputs]),
     ];
     for (const [reply, program, outputs] of expected) for (const output of outputs) {
       expect(await call(tools.lookup_value, { program, output, facts: {} }), output).toMatchObject({ kind: "result_withheld", error: reply });
@@ -247,7 +275,7 @@ describe("the tools", () => {
 
   it("name none of them in the prompt or before a question", () => {
     const prompt = buildSystemPrompt();
-    for (const reply of [...Object.values(REASONS).map((one) => one.reply), ...Object.values(SHORT_REPLIES)]) expect(prompt).toContain(reply);
+    for (const reply of [...Object.values(REASONS).map((one) => one.reply), ...Object.values(SHORT_REPLIES).filter((one) => !Object.values(SINGLE_RULES).includes(one))]) expect(prompt).toContain(reply);
     // Only what the assistant looks up once, to be refused.
     expect(named(prompt).sort()).toEqual(["alternative_minimum_tax", "amount_excluded_from_gross_income_by_reason_of_section_112", "ctc_after_advance_payments", "eitc", "section_911_amount_excluded_from_gross_income", "senior_deduction"]);
     expect(prompt).toContain(NO_LONGER_GIVEN);
@@ -661,7 +689,7 @@ describe("the answer", () => {
     // SNAP's first month is spoken of as without it.
     const first = result("us-ca-snap", { outputs: [{ name: "snap_benefit", value: null }], not_calculated: { outputs: ["snap_benefit"] }, taken_as_given: { result: "The first month", facts: "A" } });
     const applied = await shown([...first, ...refused, text("**$298**"), ...END], "I just applied for CalFresh. How much, and do I get the EITC?");
-    expect(applied).toMatch(/^\*\*\$298\*\*\n\nAxiom can't calculate the part of the first month yet\. /);
+    expect(applied).toMatch(/^Axiom can't calculate the part of the first month yet\. /);
     expect(applied.endsWith(`\n\n${CREDITS_ANSWER}`)).toBe(true);
   });
 
@@ -742,15 +770,16 @@ describe("the answer", () => {
       ["abroad", "section_911_amount_excluded_from_gross_income", 100000], ["military", "amount_excluded_from_gross_income_by_reason_of_section_112", 900], ["property_tax_deferral", DEFERRAL, 4000],
     ];
     const call = ([reason, name, value]: (typeof WITHHELD)[number]) => {
+      const line = ` \u2014 ${labelFor(name)} is `;
       const program = reason === "property_tax_deferral" ? illinois.slug : slug;
       const error = { error: SHORT_REPLIES[reason], kind: "result_withheld", reason, program };
       const year = program === slug ? { calculated_year: 2026 } : {};
       if (program === slug && random() < 0.3) {
         // Asked for beside the tax, in one call.
         const both = { outputs: [{ name: headline, value: 5020 }], ...STATED, ...year };
-        return { reason, taxed: true, before: result(slug, { ...both, outputs: [...both.outputs, { name, value }] }), now: result(slug, { ...both, extra_outputs_errors: [{ name, ...error }] }) };
+        return { reason, line, taxed: true, before: result(slug, { ...both, outputs: [...both.outputs, { name, value }] }), now: result(slug, { ...both, extra_outputs_errors: [{ name, ...error }] }) };
       }
-      return { reason, taxed: false, before: result(program, { name, value, applied, ...year }, "lookup_value"), now: result(program, error, "lookup_value") };
+      return { reason, line, taxed: false, before: result(program, { name, value, applied, ...year }, "lookup_value"), now: result(program, error, "lookup_value") };
     };
     const LINES = ["Your rent is $900.", "Your SNAP is $485.", "Your EITC is $3,923.", "You may get the EITC.", "Your alternative minimum tax is $300.", "Your federal tax is $0.", "Your senior deduction is $4,500.", "You can defer $4,000.", "Bring your ID.", ""];
     const count = { "beside an income tax result": 0, "beside another program's": 0, alone: 0, utilities: 0, equal: 0, unequal: 0, zero: 0, "no words": 0, question: 0, "line taken out": 0 };
@@ -773,7 +802,9 @@ describe("the answer", () => {
       if (taxed || others.length > 0) {
         // Beside another result: today's answer, in which the tools gave the value. The
         // sentence on the year stands above an income tax result, and goes with the last one.
-        expect(now, place).toBe(withReplies(taxed ? given : given.replace(YEAR, "").trimStart()));
+        // Where the app writes the answer, a line of its own has the value: it goes too.
+        const today = given.split("\n\n").filter((part) => !withheld.some(({ line }) => part.includes(line))).join("\n\n");
+        expect(now, place).toBe(withReplies(taxed ? today : today.replace(YEAR, "").trimStart()));
         count[taxed ? "beside an income tax result" : "beside another program's"]++;
       } else {
         // Nothing else was calculated: today's answer without these calls.
@@ -854,7 +885,8 @@ describe("the answer", () => {
     const reader = convertArrayToReadableStream<object>([...income, ...withhold("senior"), text("$500"), ...END]).pipeThrough(stream).getReader();
     const types: string[] = [];
     for (let next = await reader.read(); !next.done; next = await reader.read()) types.push(next.value.type);
-    expect(types.slice(-3)).toEqual(["text-delta", "text-delta", "finish"]);
+    // California's sentence closes the SNAP answer, and the reply comes before the chat's own end.
+    expect(types.slice(-4)).toEqual(["text-delta", "step-finish", "text-delta", "finish"]);
     expect(types.filter((type) => type !== "text-delta")).toEqual(["tool-result", "step-finish", "tool-result", "step-finish", "step-finish", "finish"]);
   });
 
@@ -1038,4 +1070,33 @@ describe("an open chat", () => {
     expect(JSON.stringify(messages)).not.toContain("7316");
     expect(messages[2]).toEqual(user("Thanks. My tax?"));
   });
+});
+
+describe.skipIf(!hasEngine)("a single rule of Colorado's SNAP", () => {
+  const CHAT: ChatTurn[] = [{ role: "user", text: "A question on SNAP in Colorado. I have no savings and nobody is disabled." }];
+  const facts = { household_size: 1 };
+  const members = [{ facts: { member_age: 40, member_is_us_citizen: true } }];
+  const ask = (tool: "compute" | "lookup_value", args: object) => call(createTools(undefined, CHAT)[tool], { program: colorado.slug, period: "2026-10", facts, members, ...args });
+
+  it("gets its reply where somebody asks for it by name, and the benefit stays", async () => {
+    for (const [reason, [, ...names]] of Object.entries(COLORADO)) for (const name of names) {
+      expect(await ask("lookup_value", { output: name }), name).toMatchObject({ kind: "result_withheld", reason, error: SINGLE_RULES[reason] });
+    }
+    const names = Object.values(COLORADO).map(([, name]) => name);
+    const [plain, beside] = [await ask("compute", {}), await ask("compute", { extra_outputs: names })];
+    expect(values(plain)).toEqual([["snap_benefit", 298], ["snap_eligible", "holds"]]);
+    expect(beside.outputs).toEqual(plain.outputs);
+    expect(beside.extra_outputs_errors).toEqual(names.map((name, i) => expect.objectContaining({ name, kind: "result_withheld", error: Object.values(SINGLE_RULES)[i] })));
+    // What other rules on the same subject say is given.
+    expect((await ask("lookup_value", { output: "snap_work_requirement_eligible" })).value).toBe("holds");
+  }, 60_000);
+
+  it("gets its reply at the end of the answer", async () => {
+    const result = await ask("lookup_value", { output: "striking_household_income_used_for_benefits" });
+    const parts = [{ type: "tool-result", toolName: "lookup_value", args: { program: colorado.slug }, result }, { type: "step-finish", finishReason: "tool-calls" }, { type: "text-delta", textDelta: "Here is what I found." }, { type: "step-finish", finishReason: "stop" }, { type: "finish" }];
+    const stream = answerStream(CHAT)({ tools: {}, stopStream() {} } as never) as unknown as TransformStream<object, { type: string; textDelta?: string }>;
+    let all = "";
+    for await (const part of convertArrayToReadableStream<object>(parts).pipeThrough(stream) as unknown as AsyncIterable<{ type: string; textDelta?: string }>) if (part.type === "text-delta") all += part.textDelta;
+    expect(all).toBe(`Here is what I found.\n\n${SINGLE_RULES.strike_income}`);
+  }, 60_000);
 });

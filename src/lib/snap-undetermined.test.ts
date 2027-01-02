@@ -158,7 +158,9 @@ describe("Colorado SNAP without a $0 or \"not eligible\"", () => {
     const before = await engineCalls({ member_age: 40 });
     const settled: Facts[] = [{ member_age: 40, [MONTHS]: 2 }, { member_age: 40, ...IMMIGRANT }, ...NO_WAIT.map((status) => ({ member_age: 40, member_is_us_citizen: false, [status]: true }))];
     for (const person of settled) expect(await engineCalls(person), JSON.stringify(person)).toBe(before);
-    expect(await engineCalls({ member_age: 40, [MONTHS]: 3 }, { snap_gross_monthly_earned_income: 943 })).toBe(before);
+    // With an income there's one more, for the State's cents (snap-rounding.ts), whoever it is.
+    const earning = { snap_gross_monthly_earned_income: 943 };
+    expect(await engineCalls({ member_age: 40, [MONTHS]: 3 }, earning)).toBe(await engineCalls({ member_age: 40 }, earning));
   }, 60_000);
 
   it.each([0, 145])("asks when only $%i a week from the business changes eligibility", async (pay) => {

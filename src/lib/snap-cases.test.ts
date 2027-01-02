@@ -52,8 +52,8 @@ describe.skipIf(!engineAvailable())("SNAP facts that the rules can't count yet, 
     ]],
     [CO, "both in one result", [[{ ...VALUES, ...LEFT }, {}, 60, [LAND, HOME], {}]]],
     [CO, "two values for land beside medical bills", [
-      [{ ...VALUES, ...INCOME, total_medical_expenses: 100 }, OLD, 80, [LAND], { snap_regular_month_allotment: [110, [LAND]] }],
-      [{ ...INCOME, total_medical_expenses: 100 }, OLD, 80, [], { snap_regular_month_allotment: [110] }],
+      [{ ...VALUES, ...INCOME, total_medical_expenses: 300 }, OLD, 140, [LAND], { snap_regular_month_allotment: [140, [LAND]] }],
+      [{ ...INCOME, total_medical_expenses: 300 }, OLD, 140, [], { snap_regular_month_allotment: [140] }],
     ]],
   ];
   const call = (program: string, facts: Facts, person: Facts) => ({ program, period: SNAP_TEST_PERIOD, facts: { ...answers(program).facts, ...facts }, members: [{ facts: { member_age: 40, ...person } }] });
@@ -158,6 +158,7 @@ describe.skipIf(!engineAvailable())("what goes with a benefit in California and 
   const SAYS: Record<string, string> = {
     deduction: "Ask your local SNAP office to compare the fixed deduction for homeless households with your actual shelter costs. This calculation may leave out both.",
     compare: "Ask your county to compare the fixed deduction for homeless households with your actual shelter costs. This calculation may leave out both.",
+    fixed: "Ask your county to compare the fixed deduction for homeless households with your actual shelter costs. This calculation counts the fixed one.",
     care: "If you owe an outside provider for dependent care billed or due this month, ask your county to count it even before you pay.",
     support: "If your child support order has changed, ask your county which amount counts from now on.",
     heater: "A space heater used for extra heat doesn't qualify you for the heating allowance by itself. If it's your main heat, ask your county.",
@@ -176,7 +177,9 @@ describe.skipIf(!engineAvailable())("what goes with a benefit in California and 
     [NY, WAGES[NY], { all_household_members_experiencing_homelessness: true }, []], [NY, WAGES[NY], { homeless_household_has_shelter_costs: true }, []],
     [NY, {}, { ...HOMELESS, homeless_household_has_shelter_costs: true }, []],
     [CO, WAGES[CO], { ...HOMELESS, verified_higher_homeless_shelter_costs: true }, ["compare"]], [CO, WAGES[CO], { verified_higher_homeless_shelter_costs: true }, []], [CO, WAGES[CO], HOMELESS, ["compare"]],
-    [CO, WAGES[CO], { all_household_members_experiencing_homelessness: true }, []], [CO, WAGES[CO], { household_shelter_costs_incurred: 300 }, []],
+    [CO, WAGES[CO], { ...HOMELESS, homeless_household_has_shelter_costs: true }, ["fixed"]], [CO, WAGES[CO], { all_household_members_experiencing_homelessness: true, homeless_household_has_shelter_costs: true }, ["fixed"]],
+    [CO, {}, { ...HOMELESS, homeless_household_has_shelter_costs: true }, []], [CO, WAGES[CO], { ...HOMELESS, homeless_household_has_shelter_costs: true, verified_higher_homeless_shelter_costs: true }, ["compare"]],
+    [CO, WAGES[CO], { all_household_members_experiencing_homelessness: true, homeless_household_has_shelter_costs: false }, []], [CO, WAGES[CO], { household_shelter_costs_incurred: 300 }, []],
     [CO, {}, { ...HOMELESS, verified_higher_homeless_shelter_costs: true }, []],
     [CO, WAGES[CO], CARE, ["care"]], [CO, WAGES[CO], { ...CARE, dependent_care_expenses_paid: 50 }, []], [CO, WAGES[CO], { dependent_care_expenses_paid: 0 }, []], [CO, {}, CARE, []],
     [CO, WAGES[CO], SUPPORT, ["support"]], [CO, {}, SUPPORT, ["support"]], [CO, WAGES[CO], { ...SUPPORT, estimated_monthly_child_support_paid: 0 }, ["support"]],

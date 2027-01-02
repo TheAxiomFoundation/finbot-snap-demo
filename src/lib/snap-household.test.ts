@@ -110,7 +110,7 @@ describe("the question before the first SNAP calculation", () => {
   it("the model is told that the app asks and prints", () => {
     const prompt = buildSystemPrompt();
     expect(prompt).toContain("the app asks first, and prints what a result took as given");
-    expect(prompt).toContain("Don't write that line yourself");
+    expect(prompt).toContain("Don't write these lines yourself");
   });
 });
 

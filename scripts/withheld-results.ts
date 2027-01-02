@@ -28,7 +28,7 @@ export function withheldBy(slug: string, { headline, reasons }: Pick<Withheld, "
   const all = new Set<string>();
   const listed: Record<string, Reason> = {};
   for (const [reason, { sections, results, carried_by }] of Object.entries(reasons)) {
-    const outputs = new Set(rules.filter((rule) => sections.includes(rule.id.split("#")[0]) || results?.includes(rule.name)).map((rule) => rule.name));
+    const outputs = new Set(rules.filter((rule) => sections.includes((rule.id ?? "").split("#")[0]) || results?.includes(rule.name)).map((rule) => rule.name));
     for (const input of carried_by) for (const name of restingOn(rules, input)) outputs.add(name);
     for (let before = -1; before !== outputs.size; ) {
       before = outputs.size;

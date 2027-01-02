@@ -13,6 +13,7 @@ import { createTools, type ProvenanceAnnotation } from "./tools";
 import { linesFor, withLines } from "./snap-cases";
 import { takenAsGiven, type Given } from "./snap-given";
 import { CANNOT_TELL } from "./snap-members";
+import { ZERO_NEW_YORK } from "./snap-needs";
 
 const hasEngine = engineAvailable();
 if (process.env.REQUIRE_ENGINE === "1" && !hasEngine) {
@@ -51,6 +52,13 @@ it("leaves SNAP's first month as it is where nothing from the engine shows that 
   expect(withholdMissing({ program, facts: { household_initial_month: true } }, result)).toBe(result);
 });
 
+it("has no value for Colorado's benefit beside a day of application, unless the call says that it isn't the first month", () => {
+  const program = getProgram("us-co-snap")!;
+  const result = { outputs: [{ name: "snap_benefit", value: 298 }], applied: { notes: [], disclosures: [] }, provenance: {} } as unknown as ShapedResult;
+  const after = (facts: Facts) => withholdMissing({ program, facts }, result).outputs[0].value;
+  expect(([{ application_date: "2026-01-16" }, { application_for_initial_month_benefits_day_of_month: 16 }, { application_date: "2026-01-16", initial_application_month: false }, { application_date: "2026-01-01" }] as Facts[]).map(after)).toEqual([null, null, 298, 298]);
+});
+
 describe.skipIf(!hasEngine)("on the compiled rules", () => {
   // With the hosted engine alone there are no compiled rules to read.
   it.skipIf(hostedOnly(Object.keys(lists)))("lists exactly the outputs that rest on each number", () => {
@@ -82,10 +90,10 @@ describe.skipIf(!hasEngine)("SNAP for the first month, on the compiled rules", (
     const { sentences, not_asked } = withLines(await linesFor(options), "snap_benefit", amount);
     return {
       ...result,
-      taken_as_given: { result: `$${amount}`, facts: takenAsGiven(options), ...(not_asked && { not_asked }), ...(sentences.length > 0 && { sentences }) },
+      taken_as_given: { result: `$${amount}`, facts: takenAsGiven(options), ...(not_asked && { not_asked }), ...(sentences.length > 0 && { sentences }), ...(amount > 0 && !facts.household_initial_month && { full_month: true as const }) },
     };
   }
-  const without = ({ sentences: _sentences, ...given }: Given) => given;
+  const without = ({ sentences: _sentences, full_month: _full_month, ...given }: Given) => given;
   const withheld = (result: Awaited<ReturnType<typeof before>>) => ({
     ...result,
     outputs: result.outputs.map((o) => (o.name === "snap_benefit" ? { ...o, value: null } : o)),
@@ -203,6 +211,39 @@ describe.skipIf(!hasEngine)("SNAP for the first month, on the compiled rules", (
     }
   }, 60_000);
 
+  it("Colorado: gives no amount for a first month that doesn't start with its first day", async () => {
+    const CO = "us-co-snap";
+    const [FIRST, DATE, DAY] = ["initial_application_month", "application_date", "application_for_initial_month_benefits_day_of_month"];
+    const facts = answers(CO).facts;
+    for (const more of [{ [FIRST]: true }, { [FIRST]: true, [DATE]: "2026-01-16" }, { [FIRST]: true, [DAY]: 31 }] as Facts[]) {
+      const result = await compute(CO, { ...facts, ...more }, "snap_maximum_allotment", "snap_monthly_allotment");
+      expect(values(result.outputs!), JSON.stringify(more)).toEqual({ snap_eligible: "holds", snap_benefit: null, snap_maximum_allotment: 298, snap_monthly_allotment: 298 });
+      expect(result).toMatchObject({ not_calculated: { outputs: ["snap_benefit"], missing_inputs: [FIRST] }, taken_as_given: { result: "The first month" } });
+      expect(result.applied.disclosures).toContain(REASON);
+      expect(result.not_calculated!.hint).toMatch(/^snap_benefit has no value for the first month\. .* calculate snap_benefit without initial_application_month and without a day of application\.$/);
+      for (const output of ["snap_benefit", "snap_allotment", "snap_initial_month_prorated_allotment", "snap_initial_month_proration_factor"]) expect(await look(CO, output, { ...facts, ...more }), output).toMatchObject({ value: null, not_calculated: { outputs: [output] } });
+    }
+    // With a day alone the app asks which month is meant (snap-questions.ts). What is a first month's by its name has no value.
+    for (const more of [{ [DATE]: "2026-01-16" }, { [DAY]: 16 }] as Facts[]) {
+      for (const output of ["snap_benefit", "snap_allotment"]) expect(await look(CO, output, { ...facts, ...more }), output).toMatchObject({ kind: "fact_missing" });
+      expect((await look(CO, "snap_initial_month_prorated_allotment", { ...facts, ...more })).value).toBeNull();
+      expect((await look(CO, "snap_monthly_allotment", { ...facts, ...more })).value).toBe(298);
+    }
+    // Somebody who can't get SNAP has $0 in any month, also in a lookup.
+    for (const output of ["snap_benefit", "snap_allotment"]) {
+      const args = { program: CO, output, facts: { ...facts, [FIRST]: true }, members: [{ facts: { member_age: 40, member_is_us_citizen: false } }] };
+      expect((await run("lookup_value", args)).result, output).toMatchObject({ value: 0 });
+    }
+    // From the first day on it's the whole month, and so it is if the call says that it isn't the first month.
+    for (const more of [{}, { [FIRST]: false }, { [FIRST]: true, [DATE]: "2026-01-01" }, { [FIRST]: true, [DAY]: 1 }, { [FIRST]: false, [DATE]: "2026-01-16" }] as Facts[]) {
+      const result = await compute(CO, { ...facts, ...more });
+      expect([outputOf(result, "snap_benefit")?.value, result.not_calculated], JSON.stringify(more)).toEqual([298, undefined]);
+    }
+    // What is a first month's by its name has no value without the day.
+    expect((await look(CO, "snap_initial_month_prorated_allotment", facts)).value).toBeNull();
+    expect((await look(CO, "snap_allotment", facts)).value).toBe(298);
+  }, 60_000);
+
   it("California: gives the formula's part of the first month only with the full month's amount", async () => {
     const formula = "first_month_allotment_computed_by_reciprocal_table_or_formula";
     const { facts } = answers("us-ca-snap");
@@ -215,6 +256,7 @@ describe.skipIf(!hasEngine)("SNAP for the first month, on the compiled rules", (
     for (const [stated, value] of [[298, 153.8], [0, 0]]) {
       const result = await look("us-ca-snap", formula, { ...days, full_month_benefits: stated });
       expect(result.value, String(stated)).toBeCloseTo(value, 1);
+      expect(result.taken_as_given).not.toHaveProperty("full_month");
       expect(result, String(stated)).not.toHaveProperty("not_calculated");
     }
   }, 60_000);
@@ -225,8 +267,12 @@ describe.skipIf(!hasEngine)("SNAP for the first month, on the compiled rules", (
     for (const month of [facts, { ...facts, household_initial_month: false }] as Facts[]) {
       const live = await before(slug, month);
       expect(values(live.outputs)).toEqual({ snap_eligible: slug === "us-ny-snap" ? "holds" : "not_holds", snap_benefit: 0 });
-      const result = await snap(slug, month);
-      expect(result).toEqual(live);
+      const { extra_outputs_errors, extra_outputs_note: _note, citations, ...result } = (await snap(slug, month)) as Result & { extra_outputs_errors?: unknown; extra_outputs_note?: string; citations: object[] };
+      // In New York the amount goes out without a word on who counts as eligible (snap-needs.ts).
+      expect(extra_outputs_errors).toEqual(slug === "us-ny-snap" ? [expect.objectContaining({ name: "snap_eligible", error: ZERO_NEW_YORK })] : undefined);
+      const { citations: sources, ...rest } = live;
+      expect(result).toEqual({ ...rest, outputs: live.outputs.filter((o) => slug !== "us-ny-snap" || o.name !== "snap_eligible") });
+      expect(sources).toEqual(expect.arrayContaining(citations));
       expect(result.taken_as_given).toMatchObject({ result: "$0" });
       expect(result.applied.disclosures).not.toContain(REASON);
       const looked = await look(slug, "snap_benefit", month);
@@ -273,15 +319,5 @@ describe.skipIf(!hasEngine)("SNAP for the first month, on the compiled rules", (
     expect(result.applied.notes.join("\n")).toContain("If member 1 is an adult, the 0 to 15 result is not theirs. Give the 18 to 59 result, say the amount depends on their age, and ask their age.");
     expect(await snap(slug, facts, [{ facts: { household_initial_month: false } }])).toHaveProperty("kind", "not_member_input");
     expect(await snap(slug, { ...facts, household_initial_month: "yes" })).toHaveProperty("kind", "not_boolean_input");
-  });
-
-  it("changes nothing in Colorado", async () => {
-    const slug = "us-co-snap";
-    for (const [day, income] of [["2026-01-16", 0], ["2026-01-01", 1_139], ["2025-12-16", 0]] as const) {
-      const facts = { ...answers(slug).facts, initial_application_month: true, application_date: day, other_gain_or_benefit_payments: income };
-      const { taken_as_given, ...rest } = (await snap(slug, facts, undefined, ["snap_allotment"])) as unknown as { taken_as_given: { closing?: string } };
-      const { closing: _closing, ...given } = taken_as_given;
-      expect({ ...rest, taken_as_given: given }, day).toEqual(await before(slug, facts, undefined, ["snap_allotment"]));
-    }
   });
 });

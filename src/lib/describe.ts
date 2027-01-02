@@ -102,7 +102,7 @@ export function describeProgramPayload(encoded: CatalogProgram, inputsSearch?: s
       ...programDisclosures(program),
       ...annualUpdateNoticesAt(program, periodStart),
     ],
-    ...(program !== encoded && { not_available: withheldReplies(program.slug) }),
+    ...(withheldReplies(program.slug).length > 0 && { not_available: withheldReplies(program.slug) }),
     total_outputs: program.outputs.length,
     inputs,
     ...(Object.keys(hints).length > 0 && { input_hints: hints }),
