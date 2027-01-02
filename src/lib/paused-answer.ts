@@ -1,14 +1,13 @@
 /**
- * The server holds all assistant text until the last call can no longer
- * withhold SNAP. A refusal gets only the app's reasons and standing results.
- * Ordinary answers retain their assumptions and program disclosures.
+ * The server streams ordinary answers with their program disclosures.
+ * Beside a SNAP refusal it shows only the app's reasons and standing results.
  * Earlier unavailable results are removed before the model reads the chat.
  */
 import type { StreamTextTransform, TextStreamPart, ToolSet } from "ai";
 
 import { callOf, keyOf, resultLines } from "./beside-refusal";
 import { getProgram } from "./catalog";
-import { withYearSentence } from "./last-year";
+import { withYearSentence, yearSentence } from "./last-year";
 import { FIRST_MONTH_OFFICE, FIRST_MONTH_REASON, FULL_MONTH_ONLY, restsOnTaxableIncome, TAXABLE_INCOME_MISSING } from "./missing-number";
 import { isPaused, isSnapSlug, pausedReply, pausedSnapOf, pausedStatesIn } from "./paused-programs";
 import { THE_BENEFIT } from "./snap-cases";
@@ -263,35 +262,135 @@ const MEMBER_REFUSAL = "member_cannot_get_snap";
 const AGE = "age_contradicts_answer";
 const WAITS = new Set(["care_costs_contradict_answer", "energy_aid_missing", "fact_missing"]);
 
-/** Tool activity can stream immediately. Even a later step can refuse an
- * amount, so no draft text goes out until all steps have finished. */
+/** Disclosures use the order in REASONS, independent of tool completion order.
+ * The line under a federal tax covers both withheld results. */
+function disclosures(outcomes: ToolOutcome[]) {
+  const paused = new Set(outcomes.flatMap(refusedIn));
+  const withheld = new Set(outcomes.flatMap(withheldIn));
+  const taxes = new Map<string, string>();
+  const calculated = new Set<string>();
+  for (const one of outcomes) {
+    const { kind, error, not_calculated, name, outputs } = fields(one.result);
+    const tax = String(fields(one.args).program);
+    const question = kind === TAXABLE_INCOME_MISSING ? error : fields(not_calculated).question;
+    if (question) taxes.set(tax, String(question));
+    else if ([{ name }, ...list(outputs)].some((o) => restsOnTaxableIncome(tax, String(o.name)))) calculated.add(tax);
+  }
+  const credits = creditsLine(outcomes);
+  return {
+    hold: paused.size > 0 || taxes.size > 0 || (!credits && withheld.size > 0),
+    replies: [...paused].map(pausedReply),
+    taxQuestions: [...taxes].flatMap(([slug, words]) => calculated.has(slug) ? [] : [words]),
+    reasons: credits ? [] : Object.keys(REASONS).filter((reason) => withheld.has(reason)).map((reason) => REASONS[reason].answer),
+    credits,
+  };
+}
+
+/** Format the ordinary stream in order, so the year follows any preamble and
+ * a reader stopping at an error has already received the preceding words. */
+function ordinaryAnswer<TOOLS extends ToolSet>() {
+  type Part = TextStreamPart<TOOLS>;
+  type Out = TransformStreamDefaultController<Part>;
+  const outcomes: ToolOutcome[] = [];
+  let notices = disclosures(outcomes);
+  const given: Given[] = [];
+  let smallerAllowance = false;
+  let benefit = false;
+  let wrote = false;
+  let held = "";
+  let sent = "";
+  const note = (one: ToolOutcome) => {
+    outcomes.push(one);
+    notices = disclosures(outcomes);
+    const result = fields(one.result);
+    const { taken_as_given, name } = result;
+    if (taken_as_given) given.push({ ...taken_as_given as Given });
+    const { facts_applied } = fields(result.applied);
+    if (facts_applied && calculatedFor(one)?.slug === "us-ca-snap") {
+      if (name === undefined || THE_BENEFIT.test(String(name))) benefit = true;
+      else if (fields(facts_applied)[HEATING] !== true && WITH_UTILITIES.has(String(name))) smallerAllowance = true;
+    }
+  };
+  const release = (out: Out, last: boolean) => {
+    const { replies, taxQuestions, reasons, credits } = notices;
+    let text = held;
+    held = "";
+    if (taxQuestions.length && !outcomes.some(calculatedFor)) text = "";
+    if (reasons.length && !outcomes.some(calculatedFor)) {
+      text = text.split("\n").filter((line) => !(DOLLARS.test(line) && Object.values(REASONS).some(({ words }) => words.test(line)))).join("\n");
+    }
+    for (const words of new Set([...replies, ...taxQuestions])) {
+      if (sent.includes(words)) text = text.replace(words, "");
+      else if (last && !text.includes(words)) text = [words, text].filter((t) => t.trim()).join("\n\n");
+    }
+    if (last && given.length && (sent + text).trim()) {
+      const said = (words: string) => holdsNote(sent + text, words);
+      if (new Set(given.map((one) => one.facts)).size === 1) {
+        for (const one of given) one.printed_notes = one.printed_notes?.filter((words) => !said(words));
+      }
+      text = `${text.trimEnd()}\n\n${givenLines(given, said)}`;
+    }
+    if (last) {
+      const ends = [...((sent + text).trim() ? [incomeLine(outcomes), credits] : []), ...reasons];
+      for (const words of ends) if (words && !holds(sent + text, words)) text = `${text.trimEnd()}\n\n${words}`.trimStart();
+    }
+    if (!text.trim()) return;
+    if (sent && !/\s$/.test(sent) && !/^\s/.test(text)) text = `\n\n${text}`;
+    sent += text;
+    out.enqueue({ type: "text-delta", textDelta: text });
+  };
+  let done = false;
+  const finish = (out: Out) => {
+    if (done) return;
+    done = true;
+    release(out, true);
+    if (wrote && smallerAllowance && !benefit && sent.trim()) out.enqueue({ type: "text-delta", textDelta: `\n\n${SMALLER_ALLOWANCE}` });
+  };
+  return withYearSentence<Part, TOOLS>(new TransformStream<Part, Part>({
+    transform(part, out) {
+      if (part.type === "text-delta") {
+        wrote ||= part.textDelta.trim() !== "";
+        if (notices.hold) held += part.textDelta;
+        else {
+          sent += part.textDelta;
+          out.enqueue(part);
+        }
+        return;
+      }
+      if (part.type === "tool-result") note(part as unknown as ToolOutcome);
+      if (part.type === "finish" || (part.type === "step-finish" && part.finishReason !== "tool-calls")) finish(out);
+      else if (part.type === "error" || (part.type === "step-finish" && !notices.reasons.length)) release(out, false);
+      out.enqueue(part);
+    },
+    flush: finish,
+  }));
+}
+
+/** Hold only the text of a possible SNAP answer. A later step can refuse
+ * even after a successful calculation for another household. */
 export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], history: ToolOutcome[] = []): StreamTextTransform<TOOLS> {
+  const last = chat.findLast((turn) => turn.role === "user");
+  const { pending } = energyHistory(chat);
   return () => {
+    type Part = TextStreamPart<TOOLS>;
+    type Out = TransformStreamDefaultController<Part>;
     const outcomes: ToolOutcome[] = [];
-    const draft: string[] = [];
-    const paused = new Set<string>();
-    const withheld = new Set<string>();
-    const taxes = new Map<string, string>();
     const calculated = new Set(history.filter(snapResultFor).map(keyOf));
     const questions = new Map<string, ToolOutcome>();
     const barred = new Map<string, ToolOutcome>();
     const figures = new Map<string, ToolOutcome>();
-    const given: Given[] = [];
     const months = new Map<string, { withheld: boolean; first: boolean; full: boolean }>();
-    let smallerAllowance = false;
-    let benefit = false;
+    let year = "";
+    let paused = false;
+    let snapResult = false;
     const note = (one: ToolOutcome) => {
       outcomes.push(one);
-      for (const slug of refusedIn(one)) paused.add(slug);
-      for (const reason of withheldIn(one)) withheld.add(reason);
       const result = fields(one.result);
-      const { kind, error, taken_as_given, not_calculated, name, value, outputs, after_refusal } = result;
-      const tax = String(fields(one.args).program);
-      const question = kind === TAXABLE_INCOME_MISSING ? error : fields(not_calculated).question;
-      if (question) taxes.set(tax, String(question));
-      else if ([{ name }, ...list(outputs)].some((o) => restsOnTaxableIncome(tax, String(o.name)))) calculated.add(tax);
-
-      if (getProgram(tax)?.program_id !== "snap") return;
+      if (!year && result.calculated_year) year = yearSentence(Number(result.calculated_year));
+      paused ||= refusedIn(one).some(isSnapSlug);
+      if (getProgram(String(fields(one.args).program))?.program_id !== "snap") return;
+      snapResult ||= calculatedFor(one) !== null;
+      const { kind, taken_as_given, not_calculated, name, value, outputs, after_refusal } = result;
       const key = keyOf(one);
       if (kind === MEMBER_REFUSAL) barred.set(key, one);
       if (SNAP_REFUSALS.has(String(kind))) {
@@ -306,12 +405,6 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
         calculated.add(key);
         if (after_refusal || fields(barred.get(key)?.result).until_corrected) barred.delete(key);
       }
-      if (taken_as_given) given.push({ ...taken_as_given as Given });
-      const { facts_applied } = fields(result.applied);
-      if (facts_applied && calculatedFor(one)?.slug === "us-ca-snap") {
-        if (name === undefined || THE_BENEFIT.test(String(name))) benefit = true;
-        else if (fields(facts_applied)[HEATING] !== true && WITH_UTILITIES.has(String(name))) smallerAllowance = true;
-      }
       if (!slug) return;
       const month = months.get(key) ?? { withheld: false, first: false, full: false };
       months.set(key, month);
@@ -321,16 +414,12 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
       if (amount.startsWith("$") && FIRST_MONTH_FACT.test(facts)) month.first = true;
       else if (amount.startsWith("$") && amount !== "$0") month.full = true;
     };
-    const write = () => {
-      const replies = [...paused].map(pausedReply);
-      const taxQuestions = [...taxes].flatMap(([slug, words]) => calculated.has(slug) ? [] : [words]);
-      const reasons = [...withheld].map((reason) => REASONS[reason].answer);
+    const fixedAnswer = () => {
       const waiting = [...questions].flatMap(([key, one]) => WAITS.has(String(fields(one.result).kind)) || !calculated.has(key) ? [one] : []);
       const refused = [...waiting, ...barred.values()];
       const missing = [...months.values()].filter((month) => month.withheld && !month.first);
-      const pending = energyHistory(chat).pending;
       const repeat = pending && !outcomes.some((one) => snapResultFor(one) || SNAP_REFUSALS.has(String(fields(one.result).kind)) || fields(one.result).kind === MEMBER_REFUSAL);
-      if (refused.length || figures.size || missing.length || [...paused].some(isSnapSlug) || repeat) {
+      if (refused.length || figures.size || missing.length || paused || repeat) {
         const fixed: string[] = [];
         let asked = false;
         for (const one of [...refused, ...figures.values()]) {
@@ -346,47 +435,59 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
           asked = true;
         }
         if (missing.length) fixed.push([FIRST_MONTH_REASON, FIRST_MONTH_OFFICE, ...(missing.some((m) => m.full) ? [FULL_MONTH_ONLY] : [])].join(" "));
+        const { replies, reasons, taxQuestions, credits } = disclosures(outcomes);
         const lines = resultLines(outcomes, refused);
-        return [...new Set([...fixed, ...replies, ...reasons, ...(!asked ? taxQuestions : []), ...lines])].join("\n\n");
+        const parts = [year, ...fixed, ...replies, ...(!asked ? taxQuestions : []), ...lines, incomeLine(outcomes), credits, ...reasons];
+        return [...new Set(parts.filter(Boolean))].join("\n\n");
       }
-      let text = taxQuestions.length && !outcomes.some(calculatedFor) ? "" : draft.join("");
-      if (reasons.length && !outcomes.some(calculatedFor)) {
-        text = text.split("\n").filter((line) => !(DOLLARS.test(line) && Object.values(REASONS).some(({ words }) => words.test(line)))).join("\n");
-      }
-      for (const words of [...replies, ...taxQuestions]) if (!text.includes(words)) text = [words, text].filter((t) => t.trim()).join("\n\n");
-      if (given.length && text.trim()) {
-        const said = (words: string) => holdsNote(text, words);
-        if (new Set(given.map((one) => one.facts)).size === 1) {
-          for (const one of given) one.printed_notes = one.printed_notes?.filter((words) => !said(words));
-        }
-        text = `${text.trimEnd()}\n\n${givenLines(given, said)}`;
-      }
-      const credits = creditsLine(outcomes);
-      const ends = [...(text.trim() ? [incomeLine(outcomes), credits] : []), ...(credits ? [] : reasons)];
-      for (const words of ends) if (words && !holds(text, words)) text = `${text.trimEnd()}\n\n${words}`.trimStart();
-      if (smallerAllowance && !benefit && draft.join("").trim()) text += `\n\n${SMALLER_ALLOWANCE}`;
-      return text;
+      return null;
+    };
+    // A ready answer continues the SNAP question. An unrelated older
+    // mention doesn't delay the current answer. A tax can't settle SNAP.
+    const draft: string[] = [];
+    const inFlight = new Set<string>();
+    const previous = chat.at(-2);
+    let beforeCall = !last || SNAP.test(last.text) || (previous?.role === "assistant" && !!energyQuestion(previous.text));
+    const holding = () => beforeCall || inFlight.size > 0 || !!pending || paused || snapResult || questions.size > 0 || barred.size > 0 || figures.size > 0;
+    const release = (out: Out) => {
+      for (const textDelta of draft) out.enqueue({ type: "text-delta", textDelta });
+      draft.length = 0;
     };
     let done = false;
-    const finish = (out: TransformStreamDefaultController<TextStreamPart<TOOLS>>) => {
+    const finish = (out: Out, interrupted = false) => {
       if (done) return;
-      done = true;
-      const text = write();
-      const plain = text === draft.join("") && !chat.some((turn) => turn.role === "user" && SNAP.test(turn.text));
-      for (const textDelta of plain ? draft : [text]) if (textDelta) out.enqueue({ type: "text-delta", textDelta });
+      const fixed = fixedAnswer();
+      // An error can be followed by more parts, including the normal ending.
+      done = !interrupted || !!fixed;
+      if (fixed) out.enqueue({ type: "text-delta", textDelta: fixed });
+      else if (!interrupted && !outcomes.length && draft.length) out.enqueue({ type: "text-delta", textDelta: draft.join("") });
+      else release(out);
     };
-    return withYearSentence<TextStreamPart<TOOLS>, TOOLS>(new TransformStream<TextStreamPart<TOOLS>, TextStreamPart<TOOLS>>({
+    const ordinary = ordinaryAnswer<TOOLS>();
+    const readable = ordinary.readable.pipeThrough(new TransformStream<Part, Part>({
       transform(part, out) {
-        if (part.type === "text-delta") {
+        if (part.type === "text-delta" && holding()) {
           draft.push(part.textDelta);
           return;
         }
-        if (part.type === "tool-result") note(part as unknown as ToolOutcome);
+        if (part.type === "tool-call" || part.type === "tool-result") {
+          const call = part as unknown as ToolOutcome;
+          const snap = (call.toolName === "compute" || call.toolName === "lookup_value") && isSnapSlug(String(fields(call.args).program));
+          if (snap || !last) beforeCall = false;
+          if (part.type === "tool-call" && snap) inFlight.add(part.toolCallId);
+          if (part.type === "tool-result") {
+            inFlight.delete(part.toolCallId);
+            note(call);
+          }
+          if (!holding()) release(out);
+        }
         if (part.type === "finish" || (part.type === "step-finish" && part.finishReason !== "tool-calls")) finish(out);
+        else if (part.type === "error") finish(out, true);
         out.enqueue(part);
       },
       flush: finish,
     }));
+    return { readable, writable: ordinary.writable };
   };
 }
 

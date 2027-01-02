@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { resultLines } from "./beside-refusal";
 import { BILL, HELP } from "./copy";
+import { yearSentence } from "./last-year";
 import { answerStream, chatTurns, type ToolOutcome } from "./paused-answer";
 import { energyHistory } from "./snap-allowance";
 import type { ChatTurn } from "./snap-household";
 import { homeKey } from "./snap-members";
 import { MONTHS_EARNINGS, STANDARD_MEDICAL } from "./snap-needs";
+import { creditsLine } from "./withheld-results";
 
 const program = "us-co-snap";
 const home = (...ages: number[]) => ({ program, facts: { household_size: ages.length }, members: ages.map((member_age) => ({ facts: { member_age } })) });
@@ -41,6 +43,22 @@ describe("the app writes the entire answer", () => {
     for (const calls of [[other, table, amount(parent, 60), refusal], [refusal, other, table, table]]) expect(await show(calls)).toBe(expected.join("\n\n"));
     const tax = compute({ ...son, program: "us-oasdi-wage-tax" }, { outputs: [{ name: "oasdi_wage_tax", value: 3360 }] });
     expect(await show([refusal, tax])).toBe(`${STANDARD_MEDICAL}\n\nUnited States, 1 person, age 40 — OASDI wage tax is $3,360 a year.`);
+  });
+
+  it("keeps the tax year, basis and credits line in either call order, without the draft", async () => {
+    const tax = compute({ program: "us-fiit" }, {
+      calculated_year: 2026, period: "2026", outputs: [{ name: "regular_tax_before_credits", value: 5020 }],
+      applied: { facts_applied: { taxable_income: 43900 } },
+      extra_outputs_errors: [{ kind: "result_withheld", reason: "credits" }],
+    });
+    const expected = [
+      yearSentence(2026), STANDARD_MEDICAL,
+      "United States, size unknown, ages unknown (2026) — Federal income tax before credits is $5,020 a year.",
+      "This is for a taxable income of $43,900, filing as single.", creditsLine([tax]),
+    ].join("\n\n");
+    for (const calls of [[tax, refusal], [refusal, tax]]) {
+      expect(await show(calls, [{ role: "user", text: "My federal income tax and SNAP?" }])).toBe(expected);
+    }
   });
 
   it("uses the output's units and preserves distinct household sizes and ages", () => {

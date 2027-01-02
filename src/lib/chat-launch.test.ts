@@ -142,8 +142,10 @@ describe("energy answer buttons", () => {
     chat.messages[0].content = form.question;
     const html = renderToStaticMarkup(render());
     expect(html.indexOf("role=\"group\"")).toBeGreaterThan(html.indexOf(form.question.slice(0, 20)));
-    expect(html.match(/<button type="button"/g)).toHaveLength(2);
-    expect(html).not.toMatch(/<button [^>]*(disabled|tabindex="-1")/);
+    // The separate submit button is disabled while the composer is empty.
+    const choices = html.match(/<button type="button"[^>]*>/g) ?? [];
+    expect(choices).toHaveLength(2);
+    for (const choice of choices) expect(choice).not.toMatch(/\s(disabled[\s=>]|tabindex="-\d+")/i);
     for (const sentence of [form.yes, form.no]) {
       expect(html).toContain(sentence);
       buttons.get(sentence)!();
