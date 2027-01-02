@@ -132,7 +132,8 @@ describe("an answer with a SNAP result for California", () => {
     for (const parts of [without, no, [...without, ...no], [...heated, ...without, ...ny]]) {
       const answer = await shown([...parts, text("**Done.**"), ...END], ["CalFresh?"]);
       expect(count(answer)).toBe(1);
-      expect(answer.endsWith(`tell me.\n\n${SMALLER_ALLOWANCE}`), answer).toBe(true);
+      // New York's amount has its own sentence before it.
+      expect(answer.endsWith(`${parts.includes(ny[0]) ? fullMonthNotice("us-ny-snap") : "tell me."}\n\n${SMALLER_ALLOWANCE}`), answer).toBe(true);
     }
     // What the assistant wrote stays as it is, also the sentence itself.
     expect((await shown([...without, text(`**Done.** ${SMALLER_ALLOWANCE}`), ...END], ["CalFresh?"])).startsWith(`**Done.** ${SMALLER_ALLOWANCE}\n\nThis takes as given: `)).toBe(true);
@@ -368,9 +369,9 @@ ${line(plain)}`);
       "SNAP is approx. $298 a month.", "The program gives you $1,183 a month.", "Your monthly benefit: $298.50", "Estimated amount: $298", "Between $200 and $298 a month.",
     ])("says nothing of the assistant's where it names an amount of SNAP that no calculation gave: %s", async (words) => {
       expect(await shown([text(words), ...END], shownOnce("How do I apply?"))).toBe(AGAIN);
-      // A gross income that was looked up in the same answer gives no amount of SNAP.
+      // A gross income that was looked up in the same answer gives no amount of SNAP. Without that result nothing stands on what it took as given.
       const looked = result("us-co-snap", { name: "snap_gross_monthly_income", value: 1100, taken_as_given: { result: "$1,100", facts: plain } }, "lookup_value", { ...args, output: "snap_gross_monthly_income" });
-      expect(await shown([...looked, text(words), ...END], shownOnce("And that?"))).toBe(`${AGAIN}\n\n${line(plain)}`);
+      expect(await shown([...looked, text(words), ...END], shownOnce("And that?"))).toBe(AGAIN);
     });
 
     it.each([
@@ -742,7 +743,7 @@ describe("the routes", () => {
     const amount = "**Estimated SNAP: $298/month.**";
     for (const reply of ["None, no.", "Just estimate"]) {
       const text = await answer([madeUp, say(amount)], question, QUESTION, reply);
-      expect(text).toMatch(/^\*\*Estimated SNAP: \$298\/month\.\*\*\n\nThis takes as given: you live in Colorado, 1 person, .*no earnings, .*savings.*\. If one of these is wrong, tell me\.$/);
+      expect(text).toMatch(/^\*\*Estimated SNAP: \$298\/month\.\*\*\n\nThis takes as given: you live in Colorado, 1 person, .*no earnings, .*savings.*\. If one of these is wrong, tell me\.\n\nRent for a home .*\n\nThis is the amount for a full month\. .*$/);
     }
     // Colorado's "not eligible" isn't shown, whatever the model makes of it.
     vi.mocked(runCompiled).mockImplementation(mockRun((rule) => (rule === "snap_eligible" ? "not_holds" : passing(rule))));

@@ -7,7 +7,7 @@ import { EngineError, runCompiled } from "./engine";
 import { buildSystemPrompt } from "./prompts";
 import { computeProgram, type Facts, type ShapedResult } from "./request-builder";
 import { MEMBER_FACTS } from "./snap-member-facts";
-import { AT_THE_LIMIT_CA } from "./snap-needs";
+import { NOT_CHECKED } from "./snap-members";
 import { UNDETERMINED } from "./snap-undetermined";
 import { createTools } from "./tools";
 
@@ -33,14 +33,14 @@ const lookup = async (output: string, ...args: Parameters<typeof call>) => (awai
 
 const COLORADO = "us-co-snap";
 const refusal = { error: UNDETERMINED[COLORADO], kind: "snap_not_determined", program: COLORADO, hint: expect.any(String) };
-async function withheld(facts: Facts, members?: Facts[]) {
+async function withheld(facts: Facts, members?: Facts[], error = refusal.error) {
   onProvenance.mockClear();
   for (const { _ms, ...result } of [
     await compute(COLORADO, facts, members),
     await lookup("snap_eligible", COLORADO, facts, members),
     await lookup("snap_benefit", COLORADO, facts, members),
     await lookup("snap_net_income", COLORADO, facts, members),
-  ]) expect(result, JSON.stringify([facts, members])).toEqual(refusal);
+  ]) expect(result, JSON.stringify([facts, members])).toEqual({ ...refusal, error });
   expect(onProvenance).not.toHaveBeenCalled();
 }
 const MONTHS = "snap_abawd_countable_months_in_three_year_period";
@@ -98,9 +98,9 @@ describe("Colorado SNAP without a $0 or \"not eligible\"", () => {
       if (request.queries.some((q) => q.outputs.some((o) => o.endsWith("#snap_eligible")))) throw new EngineError("axiom-engine 500");
       return mockRun()(slug, request);
     });
-    expect(await lookup("snap_net_income", COLORADO, {})).toMatchObject({ kind: "snap_not_determined" });
+    expect(await lookup("snap_net_income", COLORADO, {})).toMatchObject({ kind: "snap_not_determined", error: NOT_CHECKED });
     vi.mocked(runCompiled).mockImplementation(mockRun((rule) => (rule === "snap_eligible" ? undefined : passing(rule))));
-    await withheld({});
+    await withheld({}, undefined, NOT_CHECKED);
   }, 60_000);
 
   it("gives everything else as before", async () => {
@@ -153,8 +153,8 @@ describe("Colorado SNAP without a $0 or \"not eligible\"", () => {
     const engineCalls = async (person: Facts, facts: Facts = {}) => {
       vi.mocked(runCompiled).mockReset();
       vi.mocked(runCompiled).mockImplementation(mockRun());
-      // This engine gives no amounts, so beside an income the limits can't be compared and nothing is given.
-      expect(await compute("us-ca-snap", facts, [person])).toMatchObject(Object.keys(facts).length > 0 ? { error: AT_THE_LIMIT_CA } : { primary_output: "snap_benefit" });
+      // This engine gives no income, so beside one that is stated the limits can't be compared, and nothing is given.
+      expect(await compute("us-ca-snap", facts, [person])).toMatchObject(Object.keys(facts).length > 0 ? { error: NOT_CHECKED } : { primary_output: "snap_benefit" });
       return vi.mocked(runCompiled).mock.calls.length;
     };
     // A refusal doesn't wait for the runs that it doesn't need: the last one's end with the first call here.

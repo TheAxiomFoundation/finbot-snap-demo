@@ -80,10 +80,10 @@ describe("a comparison that fails", () => {
       return [[id, typeof value === "number" ? { kind: "scalar", name, id, dtype: "decimal", value: { kind: "decimal", value: String(value) } } : { kind: "judgment", name, id, outcome: value }]];
     })) })),
   }) as unknown as ExecutionResponse;
-  const answer = async (slug: string, facts: Facts, size: number) => {
+  const answer = async (slug: string, facts: Facts, size: number, names = ["snap_benefit", "snap_eligible"]) => {
     const program = getProgram(slug)!;
     const given = answers(slug);
-    return (await openNeeds({ program, facts: { ...given.facts, household_size: size, ...facts } }, ["snap_benefit", "snap_eligible"], program.certified_outputs))?.answer.error;
+    return (await openNeeds({ program, facts: { ...given.facts, household_size: size, ...facts }, outputsOverride: names }, names, program.certified_outputs))?.answer.error;
   };
   // Three people with $500: far under every limit, as USDA and New York round them.
   const NEW_YORK = {
@@ -104,10 +104,12 @@ describe("a comparison that fails", () => {
       expect(await york(), name).toBe(NOT_CHECKED);
     }
     // Colorado's medical deduction, where only the second calculation fails.
-    const colorado = () => answer("us-co-snap", { total_medical_expenses: 50 }, 1);
+    const colorado = (names?: string[]) => answer("us-co-snap", { total_medical_expenses: 50 }, 1, names);
     const second = ({ dataset }: ExecutionRequest) => dataset.inputs.some((one) => one.name.endsWith("#input.total_medical_expenses") && Number(one.value.value) === 200);
     vi.mocked(runCompiled).mockImplementation(async (slug, request) => giving({ snap_eligible: "holds", snap_benefit: second(request) ? 90 : 80 })(slug, request));
     expect(await colorado()).toBe(STANDARD_MEDICAL);
+    // A figure that is held with the benefit has its reason, also where both calculations agree on the figure.
+    expect(await colorado(["snap_net_income"])).toBe(STANDARD_MEDICAL);
     vi.mocked(runCompiled).mockImplementation(giving({ snap_eligible: "holds" }, (name, request) => name === "snap_benefit" && second(request)));
     expect(await colorado()).toBe(NOT_CHECKED);
     // And its limit on savings.

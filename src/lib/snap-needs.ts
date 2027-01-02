@@ -237,7 +237,7 @@ export async function openNeeds(given: BuildOptions, names: readonly string[], m
   };
   // What each one changes by itself, and beside all the others: one can matter only once another is known.
   const byItself = new Map<Need, (name: string) => boolean>();
-  // And what it's known to change: a comparison that failed shows no reason.
+  // And what it's known to change, the benefit included, with which others are held: a comparison that failed shows no reason.
   const shown = new Map<Need, (name: string) => boolean>();
   const differ = await Promise.all(open.map(async (need) => {
     if (need.turns) {
@@ -264,7 +264,7 @@ export async function openNeeds(given: BuildOptions, names: readonly string[], m
   const [first, ...more] = turning(on).sort((one, two) => rank(one) - rank(two));
   if (!first) return null;
   const same = (first.answer === "ask" ? [first] : [first, ...more.filter((need) => need.answer === first.answer)])
-    .map((need): Need => (need.answer === "ask" || on.some(shown.get(need)!) ? need : { ...need, says: NOT_CHECKED, figure: NOT_CHECKED }));
+    .map((need): Need => (need.answer === "ask" || [...on, ...main].some(shown.get(need)!) ? need : { ...need, says: NOT_CHECKED, figure: NOT_CHECKED }));
   return {
     differ: new Set(differ.flat()),
     figure: [...new Set(same.map(({ says, figure }) => figure ?? says))].join(" "),
