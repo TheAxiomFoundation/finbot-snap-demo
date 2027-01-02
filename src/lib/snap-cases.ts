@@ -96,6 +96,10 @@ const HOMELESS = "all_household_members_experiencing_homelessness";
  *  those nor the fixed deduction, which isn't for a household with free shelter all month. */
 const homelessWithCosts = (one: Household, stated: string) =>
   one.yes(HOMELESS) && (one.yes(stated) || (one.number("household_shelter_costs_incurred") > 0 && !one.yes("homeless_household_free_shelter_all_month"))) && belowMaximum(one);
+/** Colorado's rules count the fixed deduction for a homeless household that pays for a place to stay, unless it has verified higher costs. */
+const fixedCounts = (one: Household) =>
+  one.yes(HOMELESS) && one.yes("homeless_household_has_shelter_costs") && !one.yes("homeless_household_free_shelter_all_month") && !one.yes("verified_higher_homeless_shelter_costs");
+const COMPARE_FIXED = "Ask your county to compare the fixed deduction for homeless households with your actual shelter costs.";
 const SUPPORT = ["average_monthly_child_support_paid", "estimated_monthly_child_support_paid"];
 /** Medical costs over $35 a month that the calculation doesn't count (7 U.S.C. 2014(e)(5)(A); 7 CFR 273.9(d)(3)). */
 const uncounted = (one: Household) => !one.medical_counted && one.medical > 35 && belowMaximum(one);
@@ -135,10 +139,11 @@ const LINES: Record<string, readonly Line[]> = {
   "us-co-snap": [
     {
       // The fixed deduction or the actual costs: 7 CFR 273.9(d)(6)(i); 10 CCR 2506-1, 4.407.3(C).
-      when: (one) => homelessWithCosts(one, "verified_higher_homeless_shelter_costs"),
+      when: (one) => homelessWithCosts(one, "verified_higher_homeless_shelter_costs") && !fixedCounts(one),
       about: [HOMELESS],
-      under: "Ask your county to compare the fixed deduction for homeless households with your actual shelter costs. This calculation may leave out both.",
+      under: `${COMPARE_FIXED} This calculation may leave out both.`,
     },
+    { when: (one) => fixedCounts(one) && belowMaximum(one), about: [HOMELESS], under: `${COMPARE_FIXED} This calculation counts the fixed one.` },
     { when: uncounted, under: medicalCosts("county office"), about: ["total_medical_expenses"] },
     {
       // Costs count in the month in which they're billed or due: 7 CFR 273.10(d)(2); 10 CCR 2506-1, 4.407.4.

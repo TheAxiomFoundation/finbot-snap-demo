@@ -21,6 +21,8 @@ export const CITY_QUESTION = "Do you live in New York City?";
 export interface ChatTurn {
   role: "user" | "assistant";
   text: string;
+  /** The SNAP calls of an assistant's turn, with what the tools answered. */
+  calls?: ReadonlyArray<{ args: unknown; result: unknown }>;
 }
 
 export interface Household {
@@ -139,6 +141,11 @@ export const SNAP_TABLE_VALUES: ReadonlySet<string> = new Set([
   "ny_snap_categorical_gross_income_limit_150_percent_fpl",
   "ny_snap_categorical_gross_income_limit_130_percent_fpl",
 ]);
+
+/** Whether a result of this program is one of them. An allowance with a condition of its own is a household's: it's $0
+ *  for one that doesn't meet it. */
+export const isTableValue = (program: CatalogProgram, name: string): boolean =>
+  SNAP_TABLE_VALUES.has(name) && !program.outputs.some((output) => output.name === name && (output.zero_unless?.length ?? 0) > 0);
 
 /** Each member's facts as the rules read them: the top-level facts, with the
  *  member's own on top. A household given only by its size is one entry. */

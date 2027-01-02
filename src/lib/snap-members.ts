@@ -14,11 +14,13 @@
  * (snap-undetermined.ts) or a fact leaves open whether this person can get
  * SNAP: the rules read few of these facts, so only a $0 of theirs goes out.
  */
-import type { CatalogOutput, CatalogProgram } from "./catalog";
-import { EngineError, readOutput, runCompiled, type ExecutionRequest } from "./engine";
-import { buildRequest, FEDERAL_WAGE, federalWage, GENERAL_WAGE, isMemberCountSlot, queryKey, type BuildOptions, type Facts, type MemberSpec } from "./request-builder";
+import { STATE_NAMES } from "./state-names";
+import { getProgram, type CatalogOutput, type CatalogProgram } from "./catalog";
+import { EngineError, readOutput, type ExecutionRequest } from "./engine";
+import { quickRun } from "./quick-runs";
+import { buildRequest, evaluationMonth, FEDERAL_WAGE, federalWage, GENERAL_WAGE, isMemberCountSlot, queryKey, type BuildOptions, type Facts, type MemberSpec } from "./request-builder";
 import { RENT_MANAGING, statedInstead } from "./snap-added-facts";
-import { memberFacts, statedAge } from "./snap-household";
+import { memberFacts, statedAge, type Household } from "./snap-household";
 import { hasUnlistedFact, isOtherResult, keepsZero, liftedBy, meets, readName, statedFacts, states, stoppedBy, zeroCauses, type Says } from "./snap-member-facts";
 
 const HIGHER_LIMIT = "calfresh_mce_member_household_exclusion_applies";
@@ -81,6 +83,39 @@ export function householdSize({ facts, members }: Pick<BuildOptions, "facts" | "
     .map(([, value]) => Math.floor(Number(value)));
   const stated = [...counts, members?.length ?? 0].filter((count) => count >= 1);
   return stated.length > 0 ? Math.max(...stated) : null;
+}
+
+/** Household identity is independent of income, order and the names of the age slots. */
+type Home = Household & { program: string | CatalogProgram };
+export function homeOf(call: Home) {
+  const program = typeof call.program === "string" ? call.program : call.program.slug;
+  const all = memberFacts(call).map(statedAge).sort((a, b) => (a ?? -1) - (b ?? -1));
+  // People without an age are no more than none: a call can leave out the ages in either way.
+  const ages = all.some((age) => age !== null) ? all : [];
+  const size = householdSize(call) ?? (ages.length > 0 ? 1 : null);
+  return { program, size, ages };
+}
+export const homeKey = (call: Home) => JSON.stringify(homeOf(call));
+/** The household and the month: what is refused for January says nothing of February. */
+export function monthKey(call: Home & { period?: string }): string {
+  return homeKey(call) + evaluationMonth(typeof call.program === "string" ? getProgram(call.program) : call.program, call.period);
+}
+/** Whether a later call is about the same household. It can leave out the size, or somebody's age. */
+export function sameHome(first: Home, later: Home): boolean {
+  if (homeKey(first) === homeKey(later)) return true;
+  const [one, two] = [homeOf(first), homeOf(later)];
+  const ages = [...one.ages];
+  return one.program === two.program && (two.size ?? one.size) === one.size
+    && two.ages.every((age) => age === null || (ages.includes(age) && ages.splice(ages.indexOf(age), 1).length > 0));
+}
+
+export function homeLabel(call: Home): string {
+  const { program, size, ages } = homeOf(call);
+  const state = STATE_NAMES[program.split("-")[1]]?.[0].replace(/\b\w/g, (c) => c.toUpperCase()) ?? "United States";
+  const people = size ? `${size} ${size === 1 ? "person" : "people"}` : "size unknown";
+  const known = ages.filter((age) => age !== null).map(String);
+  if (!known.length || known.length < (size ?? 0)) known.push("unknown");
+  return `${state}, ${people}, ${size === 1 ? "age" : "ages"} ${known.join(", ")}`;
 }
 
 const COLLEGE = "enrolled_in_college_or_university_degree_program";
@@ -277,7 +312,7 @@ export async function everybodyPasses(options: BuildOptions, size: number | null
   }));
   const built = buildRequest({ ...options, members, extraOutputs: undefined, outputsOverride: [], memberChecks: rules.map((r) => r.name), mode: "fast" });
   try {
-    const { results } = await runCompiled(program.slug, built.request);
+    const { results } = await quickRun({ ...options, members }, built.request);
     let all = rules.length > 0;
     for (const id of members.map((_, i) => built.memberCheckIds[i])) {
       for (const rule of rules) {
@@ -305,12 +340,16 @@ function stoppedByFacts({ program, facts, members }: BuildOptions, alone: boolea
   return SENTENCES[says.includes("cannot_tell") ? "cannot_tell" : says[0]];
 }
 
+/** What a check gives that couldn't read what it compares: all that it decides on. No reason of its own is known to hold then. */
+export class Unchecked extends Set<string> {}
+export const NOT_CHECKED = "I couldn't check this result just now, so it isn't given. Please ask again in a few minutes, or ask your State's SNAP office.";
+
 /** Results of the rules on the facts as sent, by name, those about a person for
  *  the first one: a judgment's outcome or a number. Null when the engine gives none. */
 export async function readResults(options: BuildOptions, names: string[]): Promise<{ values: Record<string, string | number | undefined>; request: ExecutionRequest } | null> {
   const { request, queried } = buildRequest({ ...options, extraOutputs: undefined, outputsOverride: names, memberChecks: [], mode: "fast" });
   try {
-    const { results } = await runCompiled(options.program.slug, request);
+    const { results } = await quickRun(options, request);
     const read = (name: string) => {
       const key = queryKey(queried.find((output) => output.name === name)!);
       const value = results.find((result) => result.outputs?.[key])?.outputs[key];

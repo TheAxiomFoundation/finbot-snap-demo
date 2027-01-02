@@ -6,6 +6,7 @@
  * sent. So a fact the visitor never stated is in sight under the amount that
  * rests on it.
  */
+import type { CatalogProgram } from "./catalog";
 import type { InputRecord } from "./engine";
 import { buildRequest, isMemberCountSlot, labelFor, PAYS_FOR_CARE, type BuildOptions } from "./request-builder";
 import { LINE_SENTENCES, medicalCounts } from "./snap-cases";
@@ -229,10 +230,9 @@ export interface Given {
   printed_notes?: string[];
   /** What nobody was asked, in a sentence of its own: once, after all others. */
   closing?: string;
+  /** The sentence on an amount for a full month (missing-number.ts). */
+  full_month?: string;
 }
-
-/** The result of a first month whose amount is withheld. */
-export const FIRST_MONTH = "The first month";
 
 /** The line under an answer: one for each calculation whose facts differ, and
  *  for each of two students if the rules refuse one of them. Of
@@ -249,11 +249,9 @@ export function givenLines(given: readonly Given[], said: (words: string) => boo
   const groups = together(together(given.map((one) => [one]), ([{ facts, student = "" }]) => `${facts}\n${student}`), all);
   const notesOn = (group: Given[]) => [...new Set(group.flatMap((one) => one.printed_notes ?? []))].join(" ");
   const fits = (group: Given[], words: string) => group.some((one) => one.sentences?.includes(words));
-  // A first month without an amount isn't one that a sentence could fit.
-  const amounts = groups.filter((group) => group.some(({ result }) => result !== FIRST_MONTH));
   const notes = new Set(given.flatMap((one) => one.printed_notes ?? []));
-  const sentences = LINE_SENTENCES.filter((words) => amounts.some((group) => fits(group, words))).slice(0, Math.max(0, 2 - notes.size));
-  const everywhere = sentences.filter((words) => amounts.every((group) => fits(group, words)));
+  const sentences = LINE_SENTENCES.filter((words) => groups.some((group) => fits(group, words))).slice(0, Math.max(0, 2 - notes.size));
+  const everywhere = sentences.filter((words) => groups.every((group) => fits(group, words)));
   const beside = (group: Given[]) => [notesOn(group), ...sentences.filter((words) => !everywhere.includes(words) && fits(group, words))].filter(Boolean).join(" ");
   const lines = groups.length === 1
     ? [`This takes as given: ${all(groups[0])}.`]
@@ -264,7 +262,18 @@ export function givenLines(given: readonly Given[], said: (words: string) => boo
   return lines.length > 0 ? `${lines.join("\n\n")} If one of these is wrong, tell me.${last && `\n\n${last}`}` : "";
 }
 
-export const resultOf = (name: string, value: unknown): string => {
-  const shown = typeof value === "number" ? dollars(Math.round(value)) : value === "holds" ? "yes" : value === "not_holds" ? "no" : "no result";
+/** The rule's evaluation month isn't necessarily the unit of the amount. */
+export function resultValue(program: CatalogProgram, name: string, value: unknown, frequency = true): string {
+  if (typeof value !== "number") return value === "holds" || value === true ? "yes" : value === "not_holds" || value === false ? "no" : "no result";
+  const meta = program.outputs.find((one) => one.name === name);
+  if (meta?.unit !== "USD") return value.toLocaleString("en-US", { maximumFractionDigits: 12 });
+  const period = !frequency || /asset|resource|equity|value|funds|lump_sum/.test(name) ? ""
+    : /hourly/.test(name) ? " an hour" : /weekly/.test(name) ? " a week"
+    : meta.period === "Month" ? " a month" : meta.period === "Year" ? " a year" : "";
+  return dollars(value) + period;
+}
+
+export const resultOf = (program: CatalogProgram, name: string, value: unknown): string => {
+  const shown = resultValue(program, name, value, false);
   return name === "snap_benefit" ? shown : `${labelFor(name)} (${shown})`;
 };

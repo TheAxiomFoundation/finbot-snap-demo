@@ -1,3 +1,4 @@
+import * as copy from "./copy";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { runInNewContext } from "node:vm";
@@ -86,6 +87,7 @@ function chatHarness(search: string, savedLaunch?: ReturnType<typeof parseChatLa
     append: vi.fn().mockResolvedValue("new-turn"),
   };
   chat.setInput.mockImplementation((value: string) => { chat.input = value; });
+  const buttons = new Map<string, () => void>();
   const exports: { Chat?: () => React.ReactElement } = {};
   const modules: Record<string, unknown> = {
     "@ai-sdk/react": { useChat: () => chat },
@@ -105,10 +107,16 @@ function chatHarness(search: string, savedLaunch?: ReturnType<typeof parseChatLa
       },
       useEffect(effect: () => void) { effects.push(effect); },
     },
-    "react/jsx-runtime": jsxRuntime,
-    "@/lib/copy": {}, "@/lib/starters": { STARTERS: [] },
+    "react/jsx-runtime": {
+      ...jsxRuntime,
+      jsx(type: React.ElementType, props: { type?: string; children: string; onClick: () => void }, key?: string) {
+        if (type === "button" && props.type === "button") buttons.set(props.children, props.onClick);
+        return jsxRuntime.jsx(type, props, key);
+      },
+    },
+    "@/lib/copy": copy, "@/lib/starters": { STARTERS: [] },
     "@/lib/chat-launch": { isFramed, parseChatLaunch },
-    "./AssistantTurn": { AssistantTurn: () => null },
+    "./AssistantTurn": { AssistantTurn: ({ text }: { text: string }) => text },
     "./MarkdownText": { MarkdownText: () => null }, "./RunningPill": { RunningPill: () => null },
   };
   const browser = { location: { search }, __finbotChatLaunch: savedLaunch };
@@ -125,8 +133,32 @@ function chatHarness(search: string, savedLaunch?: ReturnType<typeof parseChatLa
     for (const effect of effects.splice(0)) effect();
     return element;
   };
-  return { chat, compareUpdates, render, browser };
+  return { chat, compareUpdates, render, browser, buttons };
 }
+
+describe("ready answer buttons", () => {
+  it.each([copy.HELP, copy.BILL, copy.PLACE_TO_STAY])("shows native keyboard buttons only under the latest open question", (form) => {
+    const { chat, render, buttons } = chatHarness("");
+    chat.messages[0].content = form.question;
+    const html = renderToStaticMarkup(render());
+    expect(html.indexOf("role=\"group\"")).toBeGreaterThan(html.indexOf(form.question.slice(0, 20)));
+    // The separate submit button is disabled while the composer is empty.
+    const choices = html.match(/<button type="button"[^>]*>/g) ?? [];
+    const sentences = copy.readyAnswers(form);
+    expect(choices).toHaveLength(sentences.length);
+    for (const choice of choices) expect(choice).not.toMatch(/\s(disabled[\s=>]|tabindex="-\d+")/i);
+    for (const sentence of sentences) {
+      expect(html).toContain(sentence.replaceAll("'", "&#x27;"));
+      buttons.get(sentence)!();
+      expect(chat.append).toHaveBeenLastCalledWith({ role: "user", content: sentence });
+    }
+    expect(chat.setMessages).not.toHaveBeenCalled();
+    chat.messages.push({ role: "user", id: "reply", content: sentences[0] });
+    expect(renderToStaticMarkup(render())).not.toContain('role="group"');
+    chat.messages.push({ role: "assistant", id: "answer", content: "Done." });
+    expect(renderToStaticMarkup(render())).not.toContain('role="group"');
+  });
+});
 
 describe("Chat startup from links", () => {
   it("enables comparison and prefills a question without clearing existing messages", () => {

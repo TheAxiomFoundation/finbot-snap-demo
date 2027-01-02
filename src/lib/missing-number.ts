@@ -1,8 +1,9 @@
 /**
- * Two numbers that the rules take as an input, and that stand at 0 when nobody
- * states them:
- * - the share of SNAP's first month in California and New York, when a household
- *   may get only a part. The pinned release doesn't have it.
+ * Numbers that the rules here don't have, or that stand at 0 when nobody states
+ * them:
+ * - the share of SNAP's first month, when a household may get only a part. An
+ *   amount of SNAP is always the one for a full month, and says so. In
+ *   California and New York the share is an input, and isn't used.
  * - the taxable income of the federal and New York's income tax. The rules don't
  *   work it out from other incomes, so the app asks for it. A stated $0 counts.
  *
@@ -12,14 +13,16 @@
  * also says how a number comes off the list.
  */
 import lists from "./missing-number-outputs.json";
-import { computeProgram as calculate, type BuildOptions, type Facts, type ShapedOutput, type ShapedResult } from "./request-builder";
-import { withheldFor } from "./withheld-results";
+import { computeProgram as calculate, type BuildOptions, type Facts, type ShapedResult } from "./request-builder";
+import { withheldFor, withoutFigures } from "./withheld-results";
 
 const OUTPUTS: Record<string, Record<string, string[]>> = lists;
 const FIRST_MONTH = {
   programs: ["us-ca-snap", "us-ny-snap"],
   flag: "household_initial_month",
   share: "snap_initial_month_prorated_allotment",
+  /** California's day of the application. */
+  day: "application_date_day_of_month",
   /** The rule that reads the share. Only an eligible household's benefit does. */
   issued: "snap_initial_month_issued_allotment",
   /** What New York's own figure rests on. That figure needs more facts that
@@ -27,10 +30,36 @@ const FIRST_MONTH = {
   own: "first_full_month_benefit_level",
 };
 
+/** Colorado's first month starts with the day of the application (10 CCR 2506-1, 4.207.2(C)). */
+const COLORADO = {
+  flag: "initial_application_month",
+  days: ["application_date", "application_for_initial_month_benefits_day_of_month"],
+  /** Whether it's that month. Asked for by themselves they go by what the call says, and without a word on it they have no value. */
+  rules: ["household_initial_month", "snap_initial_month_proration_applies"],
+  /** What is about the first month by its name. */
+  share: ["snap_initial_month_prorated_allotment", "snap_initial_month_allotment_after_minimum_issuance", "snap_initial_month_proration_days", "snap_initial_month_proration_factor"],
+};
+
+/** A call about SNAP as one for a full month, and whether it named the first one, its day or its share. What the amount reads
+ *  of them is left out. A flag that is neither yes nor no stays: that's a mistake. */
+export function forFullMonth(options: BuildOptions): { options: BuildOptions; named: boolean } {
+  const { program: { slug }, facts = {}, outputsOverride } = options;
+  const colorado = slug === "us-co-snap";
+  if (!colorado && !FIRST_MONTH.programs.includes(slug)) return { options, named: false };
+  if (colorado && outputsOverride?.every((name) => COLORADO.rules.includes(name))) return { options, named: false };
+  const flag = colorado ? COLORADO.flag : FIRST_MONTH.flag, days = colorado ? COLORADO.days : [FIRST_MONTH.day, FIRST_MONTH.share];
+  if (facts[flag] !== true && !days.some((name) => facts[name] != null)) return { options, named: false };
+  const out = [...(typeof facts[flag] === "boolean" ? [flag] : []), ...(colorado ? days : [FIRST_MONTH.share])];
+  return { options: { ...options, facts: Object.fromEntries(Object.entries(facts).filter(([name]) => !out.includes(name))) }, named: true };
+}
+
 /** What the app says about the first month in the answer (paused-answer.ts). */
 export const FIRST_MONTH_REASON = "Axiom can't calculate the part of the first month yet.";
 export const FIRST_MONTH_OFFICE = "Your State's SNAP office can tell you what you get for the first month.";
-export const FULL_MONTH_ONLY = "The SNAP calculated here is for a full month.";
+const OFFICES: Record<string, string> = { "us-ca-snap": "county CalFresh office", "us-co-snap": "county SNAP office", "us-ny-snap": "local SNAP office" };
+/** And under every amount of SNAP, once in an answer. `named`: the call named the first month, or its day. */
+export const fullMonthNotice = (slug: string, named = false) =>
+  `This is the amount for a full month. Your first payment can be smaller, or $0. Ask your ${OFFICES[slug] ?? "SNAP office"} what you get for the month you apply.${named ? " Axiom can't work out the part for that month yet." : ""}`;
 
 /** The income taxes, and the taxable income that each is calculated on. */
 const TAXABLE_INCOME: Record<string, { input: string; name: string; means: string; stated: string }> = {
@@ -50,32 +79,42 @@ interface Gap { outputs: string[]; inputs: string[]; reason?: string; question?:
 const amount = (value: unknown): number | null =>
   (typeof value === "number" || (typeof value === "string" && value.trim() !== "")) && Number.isFinite(Number(value)) ? Number(value) : null;
 
-/** The $0 of an amount for the first month that rests on a number nobody stated.
+const missingShare = (facts: Facts = {}) => (amount(facts[FIRST_MONTH.share]) ?? -1) < 0;
+
+/** The $0 of a result about the first month that rests on a number nobody stated.
  *  A household that isn't eligible keeps its $0, which holds for any month. */
-function firstMonthGap(slug: string, facts: Facts, { outputs, provenance }: ShapedResult): Gap | null {
-  const { programs, flag, share, issued, own } = FIRST_MONTH;
-  if (!programs.includes(slug) || (amount(facts[share]) ?? -1) >= 0) return null;
+function firstMonthGap(slug: string, facts: Facts, { outputs }: ShapedResult): Gap | null {
+  const { programs, share, own } = FIRST_MONTH;
   const eligible = outputs.find((o) => o.name === "snap_eligible");
   if (eligible && eligible.value !== "holds") return null;
-  // A lookup has no snap_eligible. For the benefit the engine's trace says it.
-  const first = facts[flag] === true && (eligible !== undefined || provenance.snap_benefit?.rule_path.some((id) => id.endsWith(`#${issued}`)));
-  const open = Object.entries(OUTPUTS[slug]).flatMap(([input, names]) => (input === own || (amount(facts[input]) ?? -1) < 0 ? names : []));
-  const names = outputs.filter((o) => o.value === 0 && open.includes(o.name) && (o.name !== "snap_benefit" || first)).map((o) => o.name);
+  const open = slug === "us-co-snap" ? [...COLORADO.share, ...([COLORADO.flag, ...COLORADO.days].every((name) => facts[name] == null) ? COLORADO.rules : [])]
+    : programs.includes(slug) && missingShare(facts) ? Object.entries(OUTPUTS[slug]).flatMap(([input, names]) => (input === own || (amount(facts[input]) ?? -1) < 0 ? names : [])) : [];
+  const names = outputs.filter((o) => o.name !== "snap_benefit" && open.includes(o.name) && (o.value === 0 || slug === "us-co-snap")).map((o) => o.name);
   if (names.length === 0) return null;
   return {
     outputs: names,
     inputs: [share],
     reason: FIRST_MONTH_REASON,
     hint:
-      `${names.join(" and ")} ${names.length > 1 ? "have" : "has"} no value for the first month. Give no amount for it. The app writes under your answer that it can't be calculated yet, and whom to ask: don't write that yourself. Only when another call gave an amount for a first month does it write nothing: if this one is still open then, say so yourself. ` +
-      `Send ${share} only with an amount that the user stated, and calculate snap_benefit with it. ` +
-      `For a full month's amount, calculate snap_benefit without ${flag}, and say that it is a full month's.`,
+      `${names.join(" and ")} ${names.length > 1 ? "have" : "has"} no value for the first month. Give no amount for it. The app writes under your answer that it can't be calculated yet, and whom to ask: don't write that yourself. ` +
+      "`snap_benefit` is the amount for a full month.",
   };
 }
 
 /** Whether a result rests on the taxable income of an income tax. */
 export const restsOnTaxableIncome = (slug: string, name: string) =>
   Object.hasOwn(TAXABLE_INCOME, slug) && OUTPUTS[slug][TAXABLE_INCOME[slug].input].includes(name);
+
+/** The amounts of SNAP that a household gets in a full month. What the rules work out on the way to them isn't one. */
+const MONTHLY = ["snap_benefit", "snap_allotment", "snap_monthly_allotment", "snap_regular_month_allotment"];
+/** Whether the sentence on a full month goes under a result. */
+export const isFullMonth = ({ program }: BuildOptions, name: string, value: unknown): boolean =>
+  program.program_id === "snap" && typeof value === "number" && value > 0 && MONTHLY.includes(name);
+/** The amounts of SNAP for a household that a tool's result gives, $0 too. */
+export function benefitsIn(result: unknown): number[] {
+  const { error, outputs, name, value } = (result ?? {}) as Partial<ShapedResult> & { error?: string; name?: string; value?: unknown };
+  return error ? [] : [...(outputs ?? []), { name, value }].flatMap((one) => (MONTHLY.includes(one.name ?? "") && typeof one.value === "number" ? [one.value] : []));
+}
 
 /** An income tax, and what else rests on a taxable income that nobody stated. */
 function taxableIncomeGap(slug: string, facts: Facts, { outputs, period }: ShapedResult): Gap | null {

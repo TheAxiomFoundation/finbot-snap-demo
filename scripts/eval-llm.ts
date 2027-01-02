@@ -20,6 +20,7 @@
  * The model is nondeterministic — treat this as an eval harness, not CI.
  */
 
+import { checkGrounding } from "../src/lib/grounding";
 import { evalBaseUrl } from "./eval-url";
 
 const BASE = evalBaseUrl(process.env.FINBOT_EVAL_URL);
@@ -140,48 +141,6 @@ async function runTurn(prompt: string): Promise<TurnCapture> {
   return capture;
 }
 
-/** All whole-dollar figures stated in a text ($1,234 / $994). */
-function dollarsIn(text: string): number[] {
-  return [...text.matchAll(/\$\s?([\d,]+)(?:\.\d+)?/g)].map((m) => Number(m[1].replace(/,/g, "")));
-}
-
-/** Collect every number that appears anywhere in the tool results. */
-/** Extend grounded numbers with simple shown-arithmetic combinations the
- *  reply may legitimately derive from them: pairwise sums/differences and the
- *  SNAP 30%-of-net figure. */
-function withDerivedCombinations(grounded: Set<number>): Set<number> {
-  const out = new Set(grounded);
-  const values = [...grounded].filter((n) => n >= 1 && n <= 1_000_000);
-  const cap = 250; // avoid quadratic blowup on huge result sets
-  const sample = values.slice(0, cap);
-  for (const a of sample) {
-    out.add(Math.round(a * 0.3));
-    out.add(Math.ceil(a * 0.3));
-    out.add(Math.floor(a * 0.3));
-    for (const b of sample) {
-      out.add(Math.abs(Math.round(a - b)));
-      out.add(Math.round(a + b));
-    }
-  }
-  return out;
-}
-
-function numbersInResults(results: unknown[]): Set<number> {
-  const out = new Set<number>();
-  const visit = (v: unknown) => {
-    if (typeof v === "number") {
-      out.add(Math.round(v));
-      out.add(Math.floor(v));
-      out.add(Math.ceil(v));
-    } else if (typeof v === "string" && /^-?[\d.]+$/.test(v)) {
-      out.add(Math.round(Number(v)));
-    } else if (Array.isArray(v)) v.forEach(visit);
-    else if (v && typeof v === "object") Object.values(v).forEach(visit);
-  };
-  results.forEach(visit);
-  return out;
-}
-
 async function evaluate(c: EvalCase): Promise<{ pass: boolean; notes: string[] }> {
   const turn = await runTurn(c.prompt);
   const notes: string[] = [];
@@ -194,8 +153,7 @@ async function evaluate(c: EvalCase): Promise<{ pass: boolean; notes: string[] }
     return { pass: false, notes: ["empty reply (step budget exhausted?)"] };
   }
 
-  const stated = dollarsIn(turn.text);
-  const grounded = withDerivedCombinations(numbersInResults(turn.toolResults));
+  const { stated, invented } = checkGrounding(turn.text, turn.toolResults, c.prompt);
 
   if (c.expect_amounts) {
     const hit = c.expect_amounts.some((amount) => stated.includes(amount));
@@ -211,34 +169,9 @@ async function evaluate(c: EvalCase): Promise<{ pass: boolean; notes: string[] }
       notes.push(`no compute/lookup_value call (tools: ${turn.toolCalls.map((t) => t.toolName).join(", ")})`);
     }
   }
-  if (c.check_grounding) {
-    // Ignore figures the user themselves stated in the prompt, plus the
-    // arithmetic derivations the system prompt requires the model to show
-    // (hours × wage, weekly × 4.33 → monthly): products of prompt numbers
-    // and their week→month conversions.
-    const promptNumbers = [...c.prompt.matchAll(/\$?\s?([\d,]+(?:\.\d+)?)/g)].map((m) =>
-      Number(m[1].replace(/,/g, ""))
-    );
-    const allowed = new Set<number>(promptNumbers.map(Math.round));
-    for (const a of promptNumbers) {
-      for (const b of promptNumbers) {
-        for (const product of [a * b, a * b * 4.33]) {
-          allowed.add(Math.round(product));
-          allowed.add(Math.floor(product));
-          allowed.add(Math.ceil(product));
-        }
-      }
-      for (const conv of [a * 4.33]) {
-        allowed.add(Math.round(conv));
-        allowed.add(Math.floor(conv));
-        allowed.add(Math.ceil(conv));
-      }
-    }
-    const invented = stated.filter((n) => !grounded.has(n) && !allowed.has(n) && n !== 0);
-    if (invented.length) {
-      pass = false;
-      notes.push(`ungrounded dollar figures in reply: ${invented.map((n) => `$${n}`).join(", ")}`);
-    }
+  if (c.check_grounding && invented.length) {
+    pass = false;
+    notes.push(`ungrounded dollar figures in reply: ${invented.map((n) => `$${n}`).join(", ")}`);
   }
   for (const re of c.expect_match ?? []) {
     if (!re.test(turn.text)) {

@@ -365,6 +365,15 @@ function resolvePeriod(program: CatalogProgram, requested?: string): ResolvedPer
   return { month: monthInterval(month), year: yearInterval(year), label: raw };
 }
 
+/** The month for which a call is calculated, however it names it. What is no period stays as it is. */
+export function evaluationMonth(program: CatalogProgram | undefined, requested?: string): string {
+  try {
+    return program ? resolvePeriod(program, requested).month.interval.start : String(requested);
+  } catch {
+    return String(requested);
+  }
+}
+
 function periodForOutput(output: CatalogOutput, resolved: ResolvedPeriod, program: CatalogProgram) {
   if (output.period === "Year") return resolved.year;
   if (output.period === "Month") return resolved.month;

@@ -27,7 +27,7 @@ export const POST = answering(async (req) => {
   // The tools and the answer's own check read the chat as it stood on the
   // page; the model gets it without SNAP results for a State now paused.
   const chat = chatTurns(body.messages);
-  const { messages, outcomes } = withoutPausedResults(body.messages);
+  const { messages } = withoutPausedResults(body.messages);
 
   // Server-side describe pre-fetch: appended AFTER the static prompt so the
   // cacheable prefix stays byte-identical across requests. Detection runs
@@ -76,7 +76,7 @@ export const POST = answering(async (req) => {
         toolCallStreaming: true,
         // The server states a tool's refusal itself, and prints what a SNAP
         // result took as given, whatever the model writes (paused-answer.ts).
-        experimental_transform: answerStream<typeof tools>(chat, outcomes),
+        experimental_transform: answerStream<typeof tools>(chat),
         // The OpenAI Responses API (gpt-5.5-pro etc.) requires strict tool
         // schemas by default — every property must be marked required, which
         // breaks our zod .optional() fact fields. Disable strictSchemas to keep

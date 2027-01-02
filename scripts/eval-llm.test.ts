@@ -5,6 +5,7 @@ import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 import nextConfig from "../next.config";
+import * as grounding from "../src/lib/grounding";
 import * as evalUrl from "./eval-url";
 
 // Run the real entry point against synthetic AI SDK stream data. Every
@@ -30,8 +31,9 @@ async function runEval(reply: string, env: Record<string, string> = {}) {
     AbortSignal,
     exports: {},
     require(name: string) {
-      if (name !== "./eval-url") throw new Error(`Unmocked dependency: ${name}`);
-      return evalUrl;
+      const found = { "./eval-url": evalUrl, "../src/lib/grounding": grounding }[name];
+      if (!found) throw new Error(`Unmocked dependency: ${name}`);
+      return found;
     },
     console: { log: (...args: unknown[]) => output.push(args.join(" ")) },
     fetch: async (url: string) => {

@@ -9,13 +9,15 @@
  * for members who bar the household, so the assistant can't set it). A result
  * that somebody qualifies holds either way; one that nobody does may be wrong.
  */
-import { EngineError, readOutput, runCompiled } from "./engine";
+import { EngineError, readOutput } from "./engine";
+import { PAY_TO_MONTH } from "./grounding";
+import { quickRun } from "./quick-runs";
 import { buildRequest, FEDERAL_WAGE, queryKey, resolveOutput, type BuildOptions, type Facts } from "./request-builder";
 import { memberFacts, statedAge, type HouseholdQuestion } from "./snap-household";
 import { settlesTimeLimit } from "./snap-member-facts";
 import type { Need } from "./snap-needs";
 import {
-  ABAWD_HOURS, ageOf, CERTIFIED_UNFIT, everybodyPasses, householdSize, illAndAble, inCollege, isNumber, letIn, monthsUsed, MONTHS_USED, OWN_PAY, ownPayOpen, readResults, STUDENT_UNFIT, tooIll, UNDER_18, underStudentRule, WEEKLY_PAY, WORK_HOURS,
+  ABAWD_HOURS, ageOf, CERTIFIED_UNFIT, everybodyPasses, householdSize, illAndAble, inCollege, isNumber, letIn, monthsUsed, MONTHS_USED, NOT_CHECKED, OWN_PAY, ownPayOpen, readResults, STUDENT_UNFIT, tooIll, UNDER_18, underStudentRule, WEEKLY_PAY, WORK_HOURS,
 } from "./snap-members";
 
 /** What the visitor reads in place of the result, by program. */
@@ -99,6 +101,8 @@ export const WEEKS_PAY_HINT = "After the user's next message call again with it 
 const HOURS = "How many hours a week does this person work, and is that in a job or in a business of their own? If it varies, say how many hours it is in the whole month.";
 const HOURS_HINT = `After the user's next message call again with all of them as \`${WORK_HOURS[0]}\`, and for a student those in a job as \`${WORK_HOURS[1]}\` and those in the business as \`${WORK_HOURS[2]}\`. If the user gives the hours of a whole month, send them as \`${ABAWD_HOURS[1]}\`, and the average week under the other names.`;
 
+/** In a hint: the State's number of weeks in a month. */
+const WEEKS = "{weeks}";
 type Addition = Facts | ((facts: Facts) => Facts);
 /** What a person's facts can say, and the facts that the rules would need beside
  *  them. If those change the answer, the answer is open. `work` marks the cases
@@ -191,7 +195,7 @@ const OPEN_CASES: ReadonlyArray<{ about: string; work?: true; against?: true; st
     // Nothing, and 20 times the federal minimum wage: each decides by itself, whatever the hours in a job are.
     ends: [{ ...studentPay, [OWN_PAY]: 0 }, (facts) => facts[GAVE_UP_WORK] === true ? exempt(facts, studentPay) : studentPay],
     asks: "How much does this person really earn in a week from the business, after its costs? If that varies, say how much it is in the whole month.",
-    hint: `After the user's next message call again with it as \`${OWN_PAY}\` for this person. If the user gives a whole month, send that divided by 4.3.`,
+    hint: `After the user's next message call again with it as \`${OWN_PAY}\` for this person. If the user gives a whole month, send that divided by ${WEEKS}.`,
   },
   {
     // Whom the student rule lets in is exempt from the work rules, also after giving up a job (7 CFR 273.7(b)(1)(viii)).
@@ -252,7 +256,7 @@ export function personNeeds(options: BuildOptions): Need[] {
   const cases = casesOf(options);
   const [person] = memberFacts(options);
   if (businessExempts(person) || cases.some(({ asks, student }) => !asks || (student && person[GAVE_UP_WORK] === true))) return [];
-  return cases.map((one) => ({ programs: [options.program.slug], open: () => true, other: (call) => withCases(call, [one]), answer: "ask", says: one.asks!, hint: one.hint }));
+  return cases.map((one) => ({ programs: [options.program.slug], open: () => true, other: (call) => withCases(call, [one]), answer: "ask", says: one.asks!, hint: one.hint?.replace(WEEKS, PAY_TO_MONTH[options.program.slug]?.[0] ?? "4.3") }));
 }
 
 const questionsOf = (needs: readonly Need[]) => [...new Set(needs.map(({ says }) => says))];
@@ -268,19 +272,19 @@ export const askFor = (program: string, needs: readonly Need[]): HouseholdQuesti
 
 export type UndeterminedSnap = { error: string; kind: "snap_not_determined"; program: string; hint: string };
 
-/** Whether the rules find the household eligible, and for more than $0; or, for
+/** Whether the rules find the household eligible, and the amount; or, for
  *  a rule about one person, whether it's met. Null when they gave no answer. */
-async function outcome(options: BuildOptions, personal?: string): Promise<{ eligible: boolean; benefit: boolean } | null> {
+async function outcome(options: BuildOptions, personal?: string): Promise<{ eligible: boolean; benefit?: number } | null> {
   const { program } = options;
   const outputs = (personal ? [personal] : ["snap_eligible", "snap_benefit"]).map((name) => resolveOutput(program, name));
   const built = buildRequest({ ...options, extraOutputs: undefined, outputsOverride: outputs.map((o) => o.name), mode: "fast" });
   try {
-    const { results } = await runCompiled(program.slug, built.request);
+    const { results } = await quickRun(options, built.request);
     const [eligible, benefit] = outputs.map((o) => {
       const value = results.find((r) => r.outputs?.[queryKey(o)] !== undefined)?.outputs[queryKey(o)];
       return value && readOutput(value);
     });
-    return eligible?.outcome ? { eligible: eligible.outcome === "holds", benefit: benefit?.numeric !== 0 } : null;
+    return eligible?.outcome ? { eligible: eligible.outcome === "holds", benefit: benefit?.numeric } : null;
   } catch (err) {
     if (!(err instanceof EngineError)) throw err;
     return null;
@@ -305,9 +309,10 @@ async function openPerson(options: BuildOptions): Promise<UndeterminedSnap | Hou
   // Two calculations without an answer don't agree on one.
   if (now && then.every((one) => one?.eligible === now.eligible)) return null;
   const questions = personNeeds(options);
-  if (questions.length > 0) return askFor(program.slug, questions);
+  if (questions.length > 0) return askFor(program.slug, [questions[0]]);
+  const known = now && then.some((one) => one && one.eligible !== now.eligible);
   return {
-    error: openCase(cases),
+    error: known ? openCase(cases) : NOT_CHECKED,
     kind: "snap_not_determined",
     program: program.slug,
     hint: "Reply with the sentences in `error`, word for word. Don't say that the person gets an amount or $0, or is or isn't eligible, and don't call again without a fact that the user stated.",
@@ -334,7 +339,10 @@ export async function undeterminedSnap(given: BuildOptions, personal = false): P
   // Somebody whose week's pay is asked for (snap-needs.ts): the income decides here, not the job that was given up.
   const options = weeksPayOpen(memberFacts(given)) ? withWeeksPay(given) : given;
   const found = await outcome(options);
-  if (found?.eligible && found.benefit) return null;
+  if (!found || (found.eligible && !Number.isFinite(found.benefit))) {
+    return { error: NOT_CHECKED, kind: "snap_not_determined", program: program.slug, hint: "Reply with the sentences in `error`, word for word, and give no amount and no verdict." };
+  }
+  if (found.eligible && found.benefit !== 0) return null;
   // Over Colorado's own limit too there's no amount, whatever else could let somebody in whom the stated facts leave out.
   if (householdSize(given) === 1 && (await overHigherLimit(given)) && (await everybodyPasses(letIn(given), 1, false)) === false) return null;
   // A rule about the person that an open case or a stated fact could lift doesn't settle the answer.
