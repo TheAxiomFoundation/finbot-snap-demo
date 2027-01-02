@@ -8,6 +8,7 @@ import type { Facts } from "./request-builder";
 import {
   CITY_QUESTION, memberFacts, questionBefore, SNAP_QUESTION, SNAP_TABLE_VALUES, STATE_QUESTION, statedAge, type ChatTurn,
 } from "./snap-household";
+import { missingAges, readyHistory, stillHomeless } from "./snap-questions";
 import { STARTERS } from "./starters";
 import { createTools } from "./tools";
 
@@ -111,6 +112,24 @@ describe("the question before the first SNAP calculation", () => {
     const prompt = buildSystemPrompt();
     expect(prompt).toContain("the app asks first, and prints what a result took as given");
     expect(prompt).toContain("Don't write these lines yourself");
+  });
+
+  it("the model is told to wait for the user only where a result doesn't say to call again at once", () => {
+    const user = (text: string): ChatTurn => ({ role: "user", text }), AT_ONCE = "call again at once", program = getProgram("us-co-snap")!;
+    const homeless = { program: "us-co-snap", facts: { household_size: 1, all_household_members_experiencing_homelessness: true }, members: [{ facts: { member_age: 40 } }] };
+    const before: ChatTurn[] = [user("I'm 40. SNAP?"), { role: "assistant", text: "$298", calls: [{ args: homeless, result: {} }] }, user("And with a room for $300?")];
+    const waits = questionBefore(program, [user("SNAP?")])!, ages = missingAges({ program, facts: { household_size: 1 } }, readyHistory(before))!;
+    const home = stillHomeless({ program, facts: { household_size: 1, household_shelter_costs_incurred: 300 }, members: homeless.members }, readyHistory(before))!;
+    // All three have one kind, which the prompt says to wait on.
+    expect([waits, ages, home].map(({ kind }) => kind)).toEqual(Array(3).fill("household_facts_missing"));
+    expect([waits, ages, home].map(({ hint }) => hint.includes(AT_ONCE))).toEqual([false, true, true]);
+    const rule = buildSystemPrompt().split("\n").find((line) => line.includes("household_facts_missing"))!;
+    const [wait, exception] = [rule.indexOf("After the user's next message call again."), rule.indexOf(`if its \`hint\` names a case in which to ${AT_ONCE}`)];
+    expect(wait).toBeGreaterThan(-1);
+    expect(exception).toBeGreaterThan(wait);
+    expect(rule.slice(exception)).toContain("make that call first, and write nothing before it");
+    // And to send the ages before it has to be told.
+    expect(buildSystemPrompt()).toContain("Name everybody's age as `member_age` in every SNAP call");
   });
 });
 
