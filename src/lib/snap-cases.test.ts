@@ -228,8 +228,9 @@ describe.skipIf(!engineAvailable())("what goes with a benefit in California and 
     const FIRST = { household_initial_month: true };
     const SHARE = "snap_initial_month_prorated_allotment";
     for (const [facts, benefit, not_asked, notes] of [
-      [{ ...FIRST, [SHARE]: 100 }, 100, NOT_ASKED[CA], []],
-      [{ ...FIRST, ...RENT, [SHARE]: 40 }, 40, NOT_ASKED[CA], [LINES.bills]],
+      // A share that somebody states isn't used.
+      [{ ...FIRST, [SHARE]: 100 }, 298, NOT_ASKED[CA], []],
+      [{ ...FIRST, ...RENT, [SHARE]: 40 }, 88, NOT_ASKED[CA], [LINES.bills]],
       [{ ...FIRST, ...RENT }, 88, NOT_ASKED[CA], [LINES.bills]],
     ] as Array<[Facts, number | null, string, string[]]>) {
       const result = await compute(one(CA, facts));
