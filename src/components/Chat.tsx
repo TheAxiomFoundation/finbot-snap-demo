@@ -2,7 +2,7 @@
 import { useChat } from "@ai-sdk/react";
 import { useEffect, useRef, useState } from "react";
 
-import { INPUT_PLACEHOLDER } from "@/lib/copy";
+import { energyQuestion, INPUT_PLACEHOLDER } from "@/lib/copy";
 import { isFramed, parseChatLaunch } from "@/lib/chat-launch";
 import type { ProgramCoverageStatuses } from "@/lib/coverage";
 import { STARTERS } from "@/lib/starters";
@@ -161,13 +161,17 @@ export function Chat({ programCoverage = {} }: { programCoverage?: ProgramCovera
             const rawForTurn = precedingUser?.role === "user" ? rawResponses[precedingUser.id] : undefined;
 
             const axiomTurn = (
-              <AssistantTurn
-                toolInvocations={m.toolInvocations}
-                text={m.content}
-                indentTools
-                isStreaming={isStreaming}
-                programCoverage={programCoverage}
-              />
+              <>
+                <AssistantTurn
+                  toolInvocations={m.toolInvocations}
+                  text={m.content}
+                  indentTools
+                  isStreaming={isStreaming}
+                  programCoverage={programCoverage}
+                />
+                {m.role === "assistant" && idx === messages.length - 1 && !isLoading &&
+                  <EnergyAnswers text={m.content} send={submitMessage} />}
+              </>
             );
 
             if (rawForTurn === undefined) return <div key={m.id}>{axiomTurn}</div>;
@@ -338,6 +342,20 @@ function RawBubble({ text }: { text: string }) {
   return (
     <div className="bubble bubble-assistant" style={{ maxWidth: "none" }}>
       <MarkdownText source={text} />
+    </div>
+  );
+}
+
+export function EnergyAnswers({ text, send }: { text: string; send: (sentence: string) => void }) {
+  const form = energyQuestion(text);
+  if (!form) return null;
+  return (
+    <div role="group" aria-label={form.question} className="mt-2 flex flex-col gap-2">
+      {[form.yes, form.no].map((sentence) => (
+        <button key={sentence} type="button" className="starter-card text-left focus-visible:outline-2" onClick={() => send(sentence)}>
+          {sentence}
+        </button>
+      ))}
     </div>
   );
 }

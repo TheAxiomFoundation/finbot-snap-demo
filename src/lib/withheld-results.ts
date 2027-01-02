@@ -83,21 +83,15 @@ function without(names: readonly string[]): (name: string) => boolean {
 const withheldIn = ({ reasons }: Entry) => Object.values(reasons).flatMap((reason) => reason.outputs);
 const shownIn = (entry: Entry) => without(withheldIn(entry));
 
-/** A calculation without the withheld results. */
-export function withoutWithheld(program: CatalogProgram, result: ShapedResult): ShapedResult {
-  const entry = WITHHELD_RESULTS[program.slug];
-  if (!entry) return result;
-  const kept = shownIn(entry);
-  const input = without(entry.inputs);
+/** A calculation with these results only, and with their sources. */
+function keepResults(result: ShapedResult, kept: (name: string) => boolean): ShapedResult {
   const outputs = result.outputs.filter((o) => kept(o.name));
   const checks = (result.member_checks ?? []).map((m) => (m.checks ? { ...m, checks: m.checks.filter((c) => kept(c.name)) } : m));
   const member_checks = checks.filter((m) => ((m.same_as ? checks[m.same_as - 1] : m)?.checks ?? []).length > 0);
-  const { assumed_facts, unstated_ages, defaulted_income_slots, overlay_defaults_in_effect, ...applied } = result.applied;
-  const assumed = assumed_facts?.filter((fact) => input(fact.slot));
+  const { unstated_ages, ...applied } = result.applied;
   const ages = unstated_ages
     ?.map((age) => ({ ...age, results: age.results.map((r) => ({ ...r, outputs: Object.fromEntries(Object.entries(r.outputs).filter(([name]) => kept(name))) })) }))
     .filter(({ results }) => new Set(results.map((r) => JSON.stringify(r.outputs))).size > 1);
-  const income = defaulted_income_slots?.filter(input);
   const incomplete = outputs.filter((o) => o.acknowledged_incomplete).map((o) => o.name);
   const base = (id: string | null | undefined) => id?.split("#")[0];
   const sources = new Set(outputs.map((o) => base(o.legal_id)));
@@ -106,17 +100,47 @@ export function withoutWithheld(program: CatalogProgram, result: ShapedResult): 
     ...result,
     outputs,
     member_checks: member_checks.length > 0 ? member_checks : undefined,
+    applied: { ...applied, ...(ages?.length && { unstated_ages: ages }) },
+    citations: result.citations.filter(({ id }) => sources.has(id) || !gone.has(id)),
+    incomplete_note: incomplete.length > 0 ? `Flagged in the program spec as not fully encoded: ${incomplete.join(", ")}.` : null,
+    provenance: Object.fromEntries(Object.entries(result.provenance).filter(([name]) => kept(name))),
+  };
+}
+
+/** A calculation without the figures that an answer leaves out (snap-needs.ts), and without an allowance among them that the
+ *  rules added to a cost. */
+export function withoutFigures(result: ShapedResult, left_out: ReadonlySet<string>): ShapedResult {
+  const { applied, ...rest } = keepResults(result, (name) => !left_out.has(name));
+  const { added_allowances, notes, ...others } = applied;
+  const added = added_allowances?.filter((slot) => !slot.added.some(({ rule }) => left_out.has(rule)));
+  return {
+    ...rest,
+    applied: {
+      ...others,
+      ...(added?.length && { added_allowances: added }),
+      notes: notes.filter((note) => !note.startsWith("WARNING: the rules added ") || ![...left_out].some((name) => note.includes(` ${name}=`))),
+    },
+  };
+}
+
+/** A calculation without the withheld results. */
+export function withoutWithheld(program: CatalogProgram, result: ShapedResult): ShapedResult {
+  const entry = WITHHELD_RESULTS[program.slug];
+  if (!entry) return result;
+  const input = without(entry.inputs);
+  const rest = keepResults(result, shownIn(entry));
+  const { assumed_facts, defaulted_income_slots, overlay_defaults_in_effect, ...applied } = rest.applied;
+  const assumed = assumed_facts?.filter((fact) => input(fact.slot));
+  const income = defaulted_income_slots?.filter(input);
+  return {
+    ...rest,
     applied: {
       ...applied,
       ...(assumed?.length && { assumed_facts: assumed }),
-      ...(ages?.length && { unstated_ages: ages }),
       ...(income?.length && { defaulted_income_slots: income }),
       ...(overlay_defaults_in_effect && { overlay_defaults_in_effect: Object.fromEntries(Object.entries(overlay_defaults_in_effect).filter(([name]) => input(name))) }),
       notes: applied.notes.flatMap((note) => shownNote(note, income ?? [], entry)),
     },
-    citations: result.citations.filter(({ id }) => sources.has(id) || !gone.has(id)),
-    incomplete_note: incomplete.length > 0 ? `Flagged in the program spec as not fully encoded: ${incomplete.join(", ")}.` : null,
-    provenance: Object.fromEntries(Object.entries(result.provenance).filter(([name]) => kept(name))),
   };
 }
 

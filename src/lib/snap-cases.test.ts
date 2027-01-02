@@ -52,8 +52,8 @@ describe.skipIf(!engineAvailable())("SNAP facts that the rules can't count yet, 
     ]],
     [CO, "both in one result", [[{ ...VALUES, ...LEFT }, {}, 60, [LAND, HOME], {}]]],
     [CO, "two values for land beside medical bills", [
-      [{ ...VALUES, ...INCOME, total_medical_expenses: 100 }, OLD, 80, [LAND], { snap_regular_month_allotment: [110, [LAND]] }],
-      [{ ...INCOME, total_medical_expenses: 100 }, OLD, 80, [], { snap_regular_month_allotment: [110] }],
+      [{ ...VALUES, ...INCOME, total_medical_expenses: 300 }, OLD, 140, [LAND], { snap_regular_month_allotment: [140, [LAND]] }],
+      [{ ...INCOME, total_medical_expenses: 300 }, OLD, 140, [], { snap_regular_month_allotment: [140] }],
     ]],
   ];
   const call = (program: string, facts: Facts, person: Facts) => ({ program, period: SNAP_TEST_PERIOD, facts: { ...answers(program).facts, ...facts }, members: [{ facts: { member_age: 40, ...person } }] });

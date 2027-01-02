@@ -13,7 +13,7 @@
  */
 import lists from "./missing-number-outputs.json";
 import { computeProgram as calculate, type BuildOptions, type Facts, type ShapedOutput, type ShapedResult } from "./request-builder";
-import { withheldFor } from "./withheld-results";
+import { withheldFor, withoutFigures } from "./withheld-results";
 
 const OUTPUTS: Record<string, Record<string, string[]>> = lists;
 const FIRST_MONTH = {
@@ -57,7 +57,7 @@ function firstMonthGap(slug: string, facts: Facts, { outputs, provenance }: Shap
   if (!programs.includes(slug) || (amount(facts[share]) ?? -1) >= 0) return null;
   const eligible = outputs.find((o) => o.name === "snap_eligible");
   if (eligible && eligible.value !== "holds") return null;
-  // A lookup has no snap_eligible. For the benefit the engine's trace says it.
+  // A trace through the issued allotment also shows eligibility.
   const first = facts[flag] === true && (eligible !== undefined || provenance.snap_benefit?.rule_path.some((id) => id.endsWith(`#${issued}`)));
   const open = Object.entries(OUTPUTS[slug]).flatMap(([input, names]) => (input === own || (amount(facts[input]) ?? -1) < 0 ? names : []));
   const names = outputs.filter((o) => o.value === 0 && open.includes(o.name) && (o.name !== "snap_benefit" || first)).map((o) => o.name);
@@ -117,8 +117,21 @@ function withoutAmounts({ unstated_ages, notes }: ShapedResult["applied"], names
   };
 }
 
+/** The missing share can be identified even on a retry barred before calculation. */
+export function missingFirstMonthShare({ program, facts }: BuildOptions): string | undefined {
+  const { flag, programs, share } = FIRST_MONTH;
+  return programs.includes(program.slug) && facts?.[flag] === true && (amount(facts[share]) ?? -1) < 0 ? share : undefined;
+}
+
 /** The request builder's calculation, for the tools. */
 export async function computeProgram(options: BuildOptions): Promise<ShapedResult> {
+  // A benefit lookup can lack a trace. Ask for eligibility in the same run
+  // to distinguish an ineligible household's $0 from an unstated share.
+  const lookup = options.outputsOverride?.length === 1 && options.outputsOverride[0] === "snap_benefit" && !options.extraOutputs?.length;
+  if (lookup && missingFirstMonthShare(options)) {
+    const result = await calculate({ ...options, extraOutputs: ["snap_eligible"] });
+    return withoutFigures(withholdMissing(options, result), new Set(["snap_eligible"]));
+  }
   return withholdMissing(options, await calculate(options));
 }
 

@@ -14,11 +14,12 @@
  * (snap-undetermined.ts) or a fact leaves open whether this person can get
  * SNAP: the rules read few of these facts, so only a $0 of theirs goes out.
  */
+import { STATE_NAMES } from "./state-names";
 import type { CatalogOutput, CatalogProgram } from "./catalog";
 import { EngineError, readOutput, runCompiled, type ExecutionRequest } from "./engine";
 import { buildRequest, FEDERAL_WAGE, federalWage, GENERAL_WAGE, isMemberCountSlot, queryKey, type BuildOptions, type Facts, type MemberSpec } from "./request-builder";
 import { RENT_MANAGING, statedInstead } from "./snap-added-facts";
-import { memberFacts, statedAge } from "./snap-household";
+import { memberFacts, statedAge, type Household } from "./snap-household";
 import { hasUnlistedFact, isOtherResult, keepsZero, liftedBy, meets, readName, statedFacts, states, stoppedBy, zeroCauses, type Says } from "./snap-member-facts";
 
 const HIGHER_LIMIT = "calfresh_mce_member_household_exclusion_applies";
@@ -81,6 +82,25 @@ export function householdSize({ facts, members }: Pick<BuildOptions, "facts" | "
     .map(([, value]) => Math.floor(Number(value)));
   const stated = [...counts, members?.length ?? 0].filter((count) => count >= 1);
   return stated.length > 0 ? Math.max(...stated) : null;
+}
+
+/** Household identity is independent of income, order and the names of the age slots. */
+type Home = Household & { program: string | CatalogProgram };
+export function homeOf(call: Home) {
+  const program = typeof call.program === "string" ? call.program : call.program.slug;
+  const ages = memberFacts(call).map(statedAge).sort((a, b) => (a ?? -1) - (b ?? -1));
+  const size = householdSize(call) ?? (ages[0] !== null ? 1 : null);
+  return { program, size, ages };
+}
+export const homeKey = (call: Home) => JSON.stringify(homeOf(call));
+
+export function homeLabel(call: Home): string {
+  const { program, size, ages } = homeOf(call);
+  const state = STATE_NAMES[program.split("-")[1]]?.[0].replace(/\b\w/g, (c) => c.toUpperCase()) ?? "United States";
+  const people = size ? `${size} ${size === 1 ? "person" : "people"}` : "size unknown";
+  const known = ages.filter((age) => age !== null).map(String);
+  if (!known.length || known.length < (size ?? 0)) known.push("unknown");
+  return `${state}, ${people}, ${size === 1 ? "age" : "ages"} ${known.join(", ")}`;
 }
 
 const COLLEGE = "enrolled_in_college_or_university_degree_program";
