@@ -277,8 +277,8 @@ describe.skipIf(!engineAvailable())("results that turn on a heating allowance, o
           expect(await compute(args, createTools(undefined, chat))).toMatchObject({ kind: ASK, error: BILL.question });
           chat.push(...reply(args, BILL, BILL.no));
         }
-        // The first calculation is one of the question's household, also where the call leaves out its rent and income.
-        expect(benefit(await compute(call(CO, {}, who), createTools(undefined, chat)))).toBe(value ? 73 : 251);
+        // Without the rent and the income the call counts as it stands.
+        expect(benefit(await compute(call(CO, {}, who), createTools(undefined, chat)))).toBe(298);
         for (const facts of [{ [HEAT_NY]: value, [AID_CO]: value }, {}] as Facts[]) {
           const sent = call(CO, { ...RENT_CO, ...facts }, who);
           const tools = createTools(undefined, chat);

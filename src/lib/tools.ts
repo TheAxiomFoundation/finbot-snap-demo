@@ -631,7 +631,8 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           }
           const { period: at, year } = periodFor(program, period);
           period = at;
-          const { call: sent, options, ready, named } = settle({ program, period, facts, members, ...(reason ? { outputsOverride: validExtras } : { extraOutputs: validExtras }) }, readyChat);
+          const sent: BuildOptions = { program, period, facts, members, ...(reason ? { outputsOverride: validExtras } : { extraOutputs: validExtras }) };
+          const { options, ready, named } = settle(sent, readyChat);
           // What was asked besides on how the office handles a case stands beside
           // an amount that is withheld for a fact that the calculation doesn't use.
           const others = (validExtras ?? []).map((name) => resolveOutput(program, name).name).filter((name) => isOtherResult(program, name));
@@ -717,7 +718,8 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           const { period: at, year } = periodFor(program, period, meta);
           period = at;
           const tableValue = isTableValue(program, meta.name);
-          const { call: sent, options, ready, named } = settle({ program, period, facts, members, outputsOverride: [meta.name] }, readyChat);
+          const sent: BuildOptions = { program, period, facts, members, outputsOverride: [meta.name] };
+          const { options, ready, named } = settle(sent, readyChat);
           const other = isOtherResult(program, meta.name);
           const question = await askedFirst(options, { tableValue, other });
           if (question) return question;

@@ -33,20 +33,26 @@ const DOLLARS = /\$\s?\d|\b\d[\d,.]*\s?(dollars|usd|bucks)\b/i;
 
 /** Any number, or an amount in words. */
 const NUMBER = /\d|\b(?:dollars?|bucks)\b/i;
-const NO_MONEY = String.raw`(?![\d%]|[.,]\d|\s*(?:dollars?|bucks|usd|monthly|\/\s*mo|(?:a|per|each|every|\/)\s*(?:month|week|year)|(?:in|of) (?:snap|calfresh|food|benefits?)))`;
-/** A number to call or text for help: 988, 911, 2-1-1, a telephone number, also with letters in it, and the short number of "Text HOME to 741741". */
+/** An amount of money, also in Spanish. */
+const MONEY = /\$\s?\d|\b(?:dollars?|bucks|usd|d[oó]lares)\b|\d\s*(?:(?:a|per) month|\/\s*mo(?:nth)?\b|monthly|al mes|por mes)\b/i;
+/** A text as it's checked: with plain hyphens and spaces, and without bold type and web addresses. */
+const plain = (text: string) => text.replace(/[\u2010-\u2015]/g, "-").replace(/[^\S\n]/g, " ").replace(/[*_`]/g, "")
+  .replace(/(?:https?:\/\/|\bwww\.)\S+|\b[\w-]+(?:\.[\w-]+)*\.(?:com|edu|gov|net|org|us)\b\S*/gi, " ");
+/** A number to call or text for help: a telephone number, also with letters in it, the short number of "Text HOME to 741741", and 988, 911 or 2-1-1. */
 const HELP_NUMBER = new RegExp([
-  String.raw`(?<![$\d.,-]|\$\s)(?:\+?1[-. ])?\(?\d{3}\)?[-. ]\d{3}[-. ]\d{4}${NO_MONEY}`,
-  String.raw`(?<![$\d.,-]|\$\s)1[-. ]?\(?8\d\d\)?[-. ](?=[a-z\d-]*[a-z])[a-z\d-]{5,12}(?: ?\(\d{4}\))?`,
-  String.raw`(?<=\btext\b[^.!?\n]{0,30}\bto )\d{5,6}${NO_MONEY}`,
-  String.raw`(?<![$\d.,-]|\$\s|\b(?:gets?|receives?|roughly|approximately)(?: about| around| roughly)? )(?:988|[9723]11|9-8-8|[9723]-1-1)${NO_MONEY}`,
+  String.raw`(?<![$\d.,-]|\$ )(?:\+?1[-. ]?)?\(?\d{3}\)?[-. ]?\d{3}[-. ]?\d{4}(?!\d)`,
+  String.raw`(?<![$\d.,-]|\$ )(?:1[-. ]\(?8\d\d\)?[-. ]|\(8\d\d\) ?|8\d\d-)(?=[a-z\d-]*[a-z])[a-z\d-]{4,12}(?: ?\(\d{4}\))?`,
+  String.raw`(?<=\b(?:text|env[ií]a|sms)[^.!?\n]{0,40})(?<![$\d.,-])(?:\d{5,6}|\d{3}-\d{3})(?![\d%]|[.,-]\d)`,
+  String.raw`(?<![$\d.,-]|\$ |\b(?:gets?|receives?)(?: about| around| roughly)? )(?:988|[9723]11|9-8-8|[9723]-1-1)(?![\d%]|[.,-]\d|\s*(?:in|of) (?:snap|calfresh|food|benefits?))`,
 ].join("|"), "gi");
 /** What often stands beside one, and is no amount either. */
-const BESIDE_HELP = /(?<!\$\s?)(?:\b24\/7\b|\b24[- ]hours?\b|\b7 days a week\b|\b365 days a year\b|\b(?:press(?:ing)?|option) \d\b)/gi;
-const hasNumber = (text: string) => NUMBER.test(text.replace(HELP_NUMBER, " ").replace(BESIDE_HELP, " "));
-/** The sentences of a text with such a number and no other one: they always go out. */
-const helpIn = (text: string) => text.split(/\n+|(?<=[.!?]["')*_]*)\s+/).map((sentence) => sentence.replace(/^\s*\d+[.)]\s+/, "").trim())
-  .filter((sentence) => sentence.replace(HELP_NUMBER, "") !== sentence && !hasNumber(sentence) && !readyQuestion(sentence)).join("\n\n");
+const BESIDE_HELP = /\b24\/7\b|\b24[- ]hours?\b|\b7 days a week\b|\b365 days a year\b|\b(?:press(?:ing)?|option) \d\b/gi;
+const hasNumber = (text: string) => MONEY.test(plain(text)) || NUMBER.test(plain(text).replace(HELP_NUMBER, " ").replace(BESIDE_HELP, " "));
+/** The sentences of a text with such a number that name no money: they always go out. A sentence ends before a capital letter, not after "7 a.m.". */
+const helpIn = (text: string) => text.split(/\n+|(?<=[.!?]["')*_]*)\s+(?=["'(*_¿¡]*\p{Lu})/u).map((sentence) => sentence.trim())
+  .filter((sentence) => plain(sentence).search(HELP_NUMBER) >= 0 && !MONEY.test(plain(sentence)) && !readyQuestion(sentence)).join("\n\n");
+/** Somebody can be in danger. */
+const urgent = (text: string) => /(?<![\d-])(?:988|911|9-8-8|9-1-1)(?!-?\d)/.test(plain(text));
 /** In place of a text with a number in it, where nothing was calculated with the newest answer yet. */
 export const NOT_YET = "I haven't calculated the amount of SNAP yet. Please ask me for it again.";
 /** In place of a third time the same question. */
@@ -453,7 +459,7 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[]): 
       const { result: amount = "", facts = "", full_month } = (taken_as_given ?? {}) as Partial<Given>;
       if (!full_month && amount.startsWith("$") && FIRST_MONTH_FACT.test(facts)) month.first = true;
     };
-    /** What the assistant wrote itself. Where that has a number in it or the question, a part of it could mislead, and only its sentences with a number to call for help stay. */
+    /** What the assistant wrote itself. Where that has a number in it or the question, a part of it could mislead, and only its sentences with a number for help stay. */
     const words = () => (hasNumber(own) || readyQuestion(own) ? helpIn(own) : own.trim());
     const fixedAnswer = () => {
       const refused = [...questions, ...barred.values()];
@@ -463,8 +469,12 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[]): 
       /** The assistant's words and the app's, which it doesn't say twice. */
       const together = (text: string, parts: ReadonlyArray<string | null>) => [...new Set([text, ...parts.filter((one) => one && !(text && holds(text, one)))])].filter(Boolean).join("\n\n");
       if (refused.length || figures.size || missing.length || paused) {
+        // The assistant calculated again while the question is open. What it says on something else stays.
+        const again = pending && !figures.size && !missing.length && !paused && refused.every((one) => readyQuestion(String(fields(one.result).error)) === pending.form);
+        const text = again ? words() : helpIn(own);
         const fixed: string[] = [];
-        let asked = false;
+        // No question stands under a number for an emergency. The next calculation asks again.
+        let asked = urgent(text);
         for (const one of [...refused, ...figures.values()]) {
           const words = String(fields(one.result).error);
           if (words.includes("?")) {
@@ -474,15 +484,13 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[]): 
           fixed.push(readyQuestion(words) ? `${homeLabel(callOf(one))} — ${words}` : words);
         }
         if (missing.length) fixed.push(`${FIRST_MONTH_REASON} ${FIRST_MONTH_OFFICE}`);
-        // The assistant calculated again while the question is open. What it says on something else stays.
-        const again = pending && !figures.size && !missing.length && !paused && refused.every((one) => readyQuestion(String(fields(one.result).error)) === pending.form);
-        return together(again ? words() : helpIn(own), [year, ...fixed, ...replies, ...(!asked ? taxQuestions : []), ...results()]);
+        return together(text, [year, ...fixed, ...replies, ...(!asked ? taxQuestions : []), ...results()]);
       }
       // An open question, or an answer to it that nothing was calculated with, holds back the amount, never the conversation.
       // The question stands under two other answers at most. The next calculation asks again.
       if ((pending || unused) && !outcomes.some(({ result }) => benefitsIn(result).length > 0)) {
         const text = words();
-        const question = !pending ? "" : pending.shown < 2 ? pending.text : text ? "" : UNANSWERED;
+        const question = !pending || urgent(text) ? "" : pending.shown < 2 ? pending.text : text ? "" : UNANSWERED;
         return together(text, [year, ...replies, ...taxQuestions, ...results(), question]) || NOT_YET;
       }
       return null;

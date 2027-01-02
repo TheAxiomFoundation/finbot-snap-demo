@@ -334,38 +334,73 @@ ${line(plain)}`);
 
     describe("never cuts a number to call for help", () => {
       const HELP = [
-        "I'm so sorry that you feel this way. Please call or text 988 now. It's free and open 24/7.", "Call 911 if you're in danger.", "Please dial 9-1-1 right away.", "You can call 2-1-1 for food today.", "Call 211 or 311.",
-        "The number is 988, and you can press 1 for the Veterans Crisis Line.", "The National Hunger Hotline is 1-866-348-6479.", "Call the National Domestic Violence Hotline at 1-800-799-SAFE (7233).", "Call (800) 273-8255, 24 hours a day, 7 days a week.",
-        "Text HOME to 741741.", "LEAP has a line of its own: 1 866 432 8435.", "- **988 Suicide & Crisis Lifeline**: call or text 9-8-8", "Call 1.800.985.5990. People who listen are there.",
+        "You can call 2-1-1 for food today.", "Call 211 or 311.", "The National Hunger Hotline is 1-866-348-6479.", "Call the National Domestic Violence Hotline at 1-800-799-SAFE (7233).", "Call (800) 273-8255, 24 hours a day, 7 days a week.",
+        "Text HOME to 741741.", "LEAP has a line of its own: 1 866 432 8435.", "Call 1.800.985.5990. People who listen are there.", "Text **HOME** to **741741**.", "Text the word HOME to the number 741741.", "Text HOME to 741-741.", "Text HOPENY (467369).",
+        "Call 1-877-846-7369 or text 467369.", "Call the domestic violence hotline at 1\u2011800\u2011799\u20117233.", "Call (800)799-7233.", "[Call the hotline](tel:18007997233).", "Call 211 or visit www.211colorado.org.", "Call 211 or visit [211colorado.org](https://www.211colorado.org).",
+        "Colorado Crisis Services: 1-844-493-8255, or text TALK to 38255.", "Call 1-800-RUNAWAY.", "Call (800) 799-SAFE.",
+      ];
+      /** With these no question stands. */
+      const URGENT = [
+        "I'm so sorry that you feel this way. Please call or text 988 now. It's free and open 24/7.", "Call 911 if you're in danger.", "Please dial 9-1-1 right away.", "The number is 988, and you can press 1 for the Veterans Crisis Line.", "- **988 Suicide & Crisis Lifeline**: call or text 9-8-8",
+        "I'm so sorry. Please call or text **988** right now. You're not alone.", "Call 9\u20118\u20118 now.", "If you're in danger, call 911 (24/7).", "988 is open 24\u202fhours a day.", "Call 988 (press **1** for veterans).", "Call 988. In the next 24 hours, stay with somebody.",
+      ];
+      /** With other numbers in them, which aren't money. */
+      const HOURS = [
+        "Call the National Hunger Hotline at 1-866-3-HUNGRY (1-866-348-6479), Monday through Friday, 7 a.m. to 10 p.m.", "If you're under 18, call 1-800-422-4453.", "Call 211, they speak more than 180 languages.", "The county can help at 303-866-4451 ext. 2, 8 to 5.",
+        "Por favor, llama o env\u00eda un mensaje de texto al 988, disponible las 24 horas.", "Llama al 988. Est\u00e1 abierto las 24 horas, los 7 d\u00edas de la semana.",
       ];
       const refused = result("us-co-snap", { error: copy.PLACE_TO_STAY.question, kind: "fact_missing", program: "us-co-snap" }, "compute", args);
 
       it("in a text without another number, which goes out whole", async () => {
-        for (const words of HELP) {
-          for (const count of [0, 1]) expect(await shown([text(words), ...END], after(count, "I don't want to live anymore")), words).toBe(`${words}\n\n${AGAIN}`);
+        for (const words of [...HELP, ...URGENT]) {
+          const whole = URGENT.includes(words) ? words : `${words}\n\n${AGAIN}`;
+          for (const count of [0, 1]) expect(await shown([text(words), ...END], after(count, "I don't want to live anymore")), words).toBe(whole);
           expect(await shown([text(words), ...END], shownOnce(copy.PLACE_TO_STAY.yes)), words).toBe(words);
           // As the assistant writes it, in pieces.
-          expect(await shown([...words.split(/(?<= )/).map(text), ...END], after(0, "I have nothing to eat today")), words).toBe(`${words}\n\n${AGAIN}`);
+          expect(await shown([...words.split(/(?<= )/).map(text), ...END], after(0, "I have nothing to eat today")), words).toBe(whole);
         }
+      });
+
+      it("beside hours, ages and other numbers that aren't money", async () => {
+        for (const words of HOURS) {
+          const sentence = words.startsWith("Llama") ? words.slice(0, words.indexOf(".") + 1) : words;
+          expect(await shown([text(words), ...END], after(0, "I have nothing to eat today")), words).toBe(words.includes("988") ? sentence : `${sentence}\n\n${AGAIN}`);
+          expect(await shown([...refused, text(words), ...END], ["SNAP in Colorado? I have nothing to eat today."]), words).toContain(sentence);
+        }
+      });
+
+      it("without a question under 988 or 911, until the next calculation asks", async () => {
+        const words = "Please call 988 now.", asked = ["SNAP in Colorado? I don't want to live anymore."];
+        expect(await shown([...refused, text(words), ...END], asked)).toBe(words);
+        expect(await shown([...refused, text(words), ...END], after(0, "I don't want to live anymore"))).toBe(words);
+        // The question is still open: an amount without a calculation waits, and the next one asks.
+        const later: ChatTurn[] = [...after(0, "I don't want to live anymore"), { role: "assistant", text: words }, { role: "user", text: "Thanks. And SNAP?" }];
+        expect(await shown([text("You'd get $298."), ...END], later)).toBe(AGAIN);
+        expect(await shown([...refused, ...END], later)).toBe(`${HOME} \u2014 ${copy.PLACE_TO_STAY.question}`);
+        // Another reason stays, and a telephone number is no emergency.
+        expect(await shown([...result("us-co-snap", { error: CANNOT_TELL, kind: "member_cannot_get_snap", program: "us-co-snap" }), text(words), ...END], asked)).toBe(`${words}\n\n${CANNOT_TELL}`);
+        expect(await shown([text("Call 303-988-4451."), ...END], after(0, "Who can help?"))).toBe(`Call 303-988-4451.\n\n${AGAIN}`);
       });
 
       it("in a text with an amount, a list or the question, of which the sentences for help stay", async () => {
         const first = `${HOME} \u2014 ${copy.PLACE_TO_STAY.question}`;
         for (const [words, left] of [
           ["Please call or text 988 now. You'd get $298 a month.", "Please call or text 988 now."], ["SNAP would be about $298. If you have nothing to eat, call 2-1-1 today! Offices open at 8.", "If you have nothing to eat, call 2-1-1 today!"],
-          ["1. Call 911 if you're in danger.\n2. Call 988 to talk to somebody.\n3. Apply for SNAP.", "Call 911 if you're in danger.\n\nCall 988 to talk to somebody."], ["1) Call 988.\n2) It's $211.", "Call 988."],
+          ["- **Food today:** 211\n- **Shelter tonight:** 2-1-1\n- **SNAP:** about $298", "- **Food today:** 211\n\n- **Shelter tonight:** 2-1-1"], ["Call 1-866-348-6479, 7 a.m. to 10 p.m. You'd get 298.", "Call 1-866-348-6479, 7 a.m. to 10 p.m."],
+          ["1. Call 911 if you're in danger.\n2. Call 988 to talk to somebody.\n3. Apply for SNAP.", "Call 911 if you're in danger.\n\nCall 988 to talk to somebody."], ["1) Call 988.\n2) It's $211.", "1) Call 988."],
           [`You can call 211. ${copy.PLACE_TO_STAY.question}`, "You can call 211."],
         ]) {
-          expect(await shown([text(words), ...END], after(0, "I have nothing to eat today")), words).toBe(`${left}\n\n${AGAIN}`);
+          const question = (words: string) => (/988|911/.test(left) ? left : `${left}\n\n${words}`);
+          expect(await shown([text(words), ...END], after(0, "I have nothing to eat today")), words).toBe(question(AGAIN));
           expect(await shown([text(words), ...END], shownOnce(copy.PLACE_TO_STAY.yes)), words).toBe(left);
           // Beside the question where it comes the first time, and beside another reason.
-          expect(await shown([...refused, text(words), ...END], ["SNAP in Colorado? I have nothing to eat today."]), words).toBe(`${left}\n\n${first}`);
+          expect(await shown([...refused, text(words), ...END], ["SNAP in Colorado? I have nothing to eat today."]), words).toBe(question(first));
           expect(await shown([...result("us-co-snap", { error: CANNOT_TELL, kind: "member_cannot_get_snap", program: "us-co-snap" }), text(words), ...END], ["SNAP in Colorado? I have nothing to eat today."]), words).toBe(`${left}\n\n${CANNOT_TELL}`);
         }
       });
 
       it("and lets no amount through", async () => {
-        for (const words of ["You'd get $211.", "You'd get $ 988 now.", "It's 211 a month.", "It comes to 911 dollars.", "You'd get 211.", "You'd receive about 311.", "It's 988/month.", "That's 211 in SNAP.", "Call 988 or you'd get 298.", "About 2110.", "It's 211.50.", "24 a month.", "You get $24 hours from now."]) {
+        for (const words of ["You'd get $211.", "You'd get $ 988 now.", "It's 211 a month.", "It comes to 911 dollars.", "You'd get 211.", "You'd receive about 311.", "It's 988/month.", "That's 211 in SNAP.", "Your SNAP would be 311 dollars.", "Call 988, and you'd get $298.", "Call 211, you get 298 a month.", "Llama al 211, recibes 298 al mes.", "Son 211 d\u00f3lares.", "1800 monthly.", "The limit is 1800 total.", "About 2110.", "It's 211.50.", "24 a month.", "You get $24 hours from now."]) {
           expect(await shown([text(words), ...END], after(0, "And now?")), words).toBe(AGAIN);
         }
       });
