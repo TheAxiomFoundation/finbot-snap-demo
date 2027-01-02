@@ -477,7 +477,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
     if (!found) return null;
     const { answer: original, figure, differ } = found;
     const { questions, ...answer } = { questions: [] as string[], ...original };
-    const asked = questions.filter((q) => ready.some(({ says }) => says === q) ? readyChat?.pending?.form.question === q && sameHome(readyChat.pending.call, options) : chat?.some(({ role, text }) => role === "assistant" && text.includes(q)));
+    const asked = questions.filter((q) => ready.some(({ says }) => says === q) ? readyChat?.pending?.form.question === q && sameHome(readyChat.pending.home, options) : chat?.some(({ role, text }) => role === "assistant" && text.includes(q)));
     const OFFICE = " If you don't know, your State's SNAP office can work it out.";
     const again = (what: string) => questions.map((q) => !asked.includes(q) ? q : ready.some(({ says }) => says === q) ? `${CHOOSE} ${q}` : `Axiom can't give ${what} without this: ${q}`).join(" ") + OFFICE;
     if (asked.length) answer.error = again("an amount");

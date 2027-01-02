@@ -15,7 +15,7 @@ import { runCompiled } from "./engine";
 import * as grounding from "./grounding";
 import { fullMonthNotice } from "./missing-number";
 import * as pausedAnswers from "./paused-answer";
-import { answerStream, chatTurns, pausedComparison, UNANSWERED, withoutPausedResults, type ToolOutcome } from "./paused-answer";
+import { answerStream, chatTurns, pausedComparison, NOT_YET, UNANSWERED, withoutPausedResults, type ToolOutcome } from "./paused-answer";
 import { isSnapSlug, PAUSED_PROGRAMS, pausedReply } from "./paused-programs";
 import * as prefetch from "./prefetch";
 import * as prompts from "./prompts";
@@ -326,6 +326,17 @@ ${line(plain)}`);
       }
     });
 
+    it("holds the amount back after an answer too, until a calculation gives it", async () => {
+      const clicked = shownOnce(copy.PLACE_TO_STAY.yes);
+      const later: ChatTurn[] = [...clicked, { role: "assistant", text: "Thanks." }, { role: "user", text: "And how long does it take?" }];
+      const given = result("us-co-snap", { outputs: [{ name: "snap_benefit", value: 270 }] }, "compute", args);
+      for (const chat of [clicked, later]) {
+        expect(await shown([text("You'd get $298."), ...END], chat)).toBe(NOT_YET);
+        expect(await shown([text("Thanks. The office usually has a month."), ...END], chat)).toBe("Thanks. The office usually has a month.");
+        expect(await shown([...given, text("You'd get $270."), ...END], chat)).toBe("You'd get $270.");
+      }
+    });
+
     it("leaves what the assistant says on something else where it calculates again, unless that has a number in it or puts the question", async () => {
       const again = result("us-co-snap", { error: `${copy.CHOOSE} ${copy.PLACE_TO_STAY.question}`, kind: "fact_missing", program: "us-co-snap" }, "compute", args);
       const words = "You can apply online, by mail or at your county office.";
@@ -411,6 +422,7 @@ ${line(plain)}`);
         { role: "user", text: "How do I apply for the $298?" },
       ];
       expect(await shown([text("You can apply for the $298 online."), ...END], chat)).toBe("You can apply for the $298 online.");
+      expect(await shown([text("It stays at $298."), ...END], [chat[0], chat[1], { role: "user", text: copy.PLACE_TO_STAY.yes }])).toBe("It stays at $298.");
       // A figure that was asked for by itself has no amount beside it.
       const alone: ChatTurn[] = [chat[0], { role: "assistant", text: `${HOME} \u2014 ${waits}`, calls: [{ args, result: { error: waits, figure_only: true } }] }, chat[2]];
       expect(await shown([text("You'd get $250."), ...END], alone)).toBe(AGAIN);

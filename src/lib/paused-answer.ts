@@ -34,6 +34,8 @@ const DOLLARS = /\$\s?\d|\b\d[\d,.]*\s?(dollars|usd|bucks)\b/i;
 /** Any number, or an amount in words. */
 const NUMBER = /\d|\b(?:dollars?|bucks)\b/i;
 /** In place of a third time the same question. */
+/** In place of a text with a number in it, where nothing was calculated with the newest answer yet. */
+export const NOT_YET = "I haven't calculated the amount of SNAP yet. Please ask me for it again.";
 export const UNANSWERED = "I can't give an amount of SNAP for this household yet. The question above still needs one of its answers.";
 
 /** What California's rules here leave out: the limited and the telephone utility
@@ -384,7 +386,8 @@ function ordinaryAnswer<TOOLS extends ToolSet>() {
  * even after a successful calculation for another household. */
 export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[]): StreamTextTransform<TOOLS> {
   const aboutSnap = !chat.some((turn) => turn.role === "user") || chat.some((turn) => !!turn.calls?.length || (turn.role === "user" && SNAP.test(turn.text)));
-  const { pending: open } = readyHistory(chat);
+  const { pending: open, answers } = readyHistory(chat);
+  const unused = answers.some(({ waits, figure }) => waits && !figure);
   const pending = open?.figure ? undefined : open;
   return () => {
     type Part = TextStreamPart<TOOLS>;
@@ -459,10 +462,12 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[]): 
         const again = pending && !figures.size && !missing.length && !paused && refused.every((one) => readyQuestion(String(fields(one.result).error)) === pending.form);
         return together(again ? words() : "", [year, ...fixed, ...replies, ...(!asked ? taxQuestions : []), ...results()]);
       }
-      // An open question holds back the amount, never the conversation. It stands under two other answers at most. The next calculation asks again.
-      if (pending && !outcomes.some(({ result }) => benefitsIn(result).length > 0)) {
+      // An open question, or an answer to it that nothing was calculated with, holds back the amount, never the conversation.
+      // The question stands under two other answers at most. The next calculation asks again.
+      if ((pending || unused) && !outcomes.some(({ result }) => benefitsIn(result).length > 0)) {
         const text = words();
-        return together(text, [year, ...replies, ...taxQuestions, ...results(), pending.shown < 2 ? pending.text : text ? "" : UNANSWERED]);
+        const question = !pending ? "" : pending.shown < 2 ? pending.text : text ? "" : UNANSWERED;
+        return together(text, [year, ...replies, ...taxQuestions, ...results(), question]) || NOT_YET;
       }
       return null;
     };

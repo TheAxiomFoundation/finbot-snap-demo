@@ -177,6 +177,34 @@ describe("questions with ready answers", () => {
     expect(settle({ program: getProgram(CO)!, facts: {} }, then).ready.map(({ says }) => says)).toEqual([PLACE]);
   });
 
+  it("keeps the whole household for the next question, also where the call that raised it left something out", () => {
+    const old = { member_age: 70, snap_member_is_elderly_or_disabled: true };
+    const args = people(CO, { [LEAP]: true, [RENT]: 700, other_gain_or_benefit_payments: 900 }, old);
+    const short = { program: CO, facts: { [LEAP]: true } };
+    const chat: ChatTurn[] = [...reply(args, HELP, HELP.no), { role: "assistant", text: `${homeLabel(short)} — ${BILL.question}`, calls: [{ args: short, result: { kind: "energy_aid_missing", error: BILL.question } }] }, { role: "user", text: BILL.no }];
+    const { options, ready } = settle({ ...short, program: getProgram(CO)! }, readyHistory(chat));
+    expect([options.facts![RENT], options.facts!.other_gain_or_benefit_payments, options.members![0].facts!.member_age, ready]).toEqual([700, 900, 70, []]);
+  });
+
+  it("counts with a later answer, unless a message in between said the opposite", () => {
+    const args = people(CO, { [HOMELESS]: true, [LEAP]: false }, { member_age: 40 });
+    const amount: ChatTurn = { role: "assistant", text: "$210", calls: [{ args, result: { outputs: [{ name: "snap_benefit", value: 210 }] } }] };
+    for (const words of [[], ["There's a motel to pay now."]]) {
+      const between = words.flatMap((text): ChatTurn[] => [{ role: "user", text }, { role: "assistant", text: `${homeLabel(args)} \u2014 ${CHOOSE} ${BILL.question}` }]);
+      const [asked, clicked] = reply(args, BILL, BILL.yes);
+      const history = readyHistory([...reply(args, PLACE_TO_STAY, PLACE_TO_STAY.no), amount, { role: "user", text: "And with the heat?" }, asked, ...between, clicked]);
+      const asks = (more: Facts) => settle({ ...people(CO, { [HOMELESS]: true, ...more }, { member_age: 40 }), program: getProgram(CO)! }, history).ready.map(({ says }) => says);
+      expect([asks({}).includes(PLACE), asks({ [COSTS]: true }).includes(PLACE)]).toEqual([false, true]);
+    }
+    // The one that's over has no say in the other's household: with a home now, the answer on the heat stands.
+    const [asked, clicked] = reply(args, BILL, BILL.yes), flat = { [HOMELESS]: false, [RENT]: 500, [LEAP]: false };
+    const moved = { ...people(CO, flat, { member_age: 40 }), program: getProgram(CO)! };
+    const after = afterCall(readyHistory([...reply(args, PLACE_TO_STAY, PLACE_TO_STAY.no), amount, { role: "user", text: "I have a flat now." }, asked, clicked]), moved);
+    expect(said(after)).toEqual([[BILL, BILL.yes]]);
+    const next = { ...moved, facts: { ...moved.facts, [HEATING]: true } };
+    expect(settle(next, { ...after, answers: after.answers.map((one) => ({ ...one, first: undefined })) }).ready).toEqual([]);
+  });
+
   it("counts for the first calculation of its household, and another one in the same reply can say something else", () => {
     const own = { member_age: 40 }, home = (more: Facts) => ({ ...people(CO, { [HOMELESS]: true, ...more }, own), program: getProgram(CO)! });
     const asks = (past: ReadyHistory, more: Facts) => settle(home(more), past).ready.map(({ says }) => says);
@@ -194,12 +222,16 @@ describe("questions with ready answers", () => {
     }
     // What the first one says goes by the answer, and so does a second one with the same facts.
     for (const first of [{ [COSTS]: false }, { [RENT]: 300 }, { [FREE]: true }] as Facts[]) expect([asks(past, first), asks(afterCall(past, home(first)), first)], JSON.stringify(first)).toEqual([[], []]);
-    // It waits for that calculation, also over an answer without one.
+    // It waits for that calculation, also over an answer without one. But then somebody can have said the opposite.
     const waits = readyHistory([...clicked, { role: "assistant", text: "Thanks." }, { role: "user", text: "And how much do I get?" }]);
-    expect([asks(waits, {}), asks(waits, { [COSTS]: false })]).toEqual([[], []]);
+    expect([asks(waits, {}), asks(waits, { [COSTS]: true, [RENT]: 300 }), asks(waits, { [COSTS]: false }), asks(afterCall(waits, home({ [COSTS]: false })), {})]).toEqual([[], [], [PLACE], [PLACE]]);
+    // The question's household stays also where that ends the answer.
+    const ill = readyHistory([...reply(people(CO, { [HOMELESS]: true, total_medical_expenses: 80 }, own), PLACE_TO_STAY, PLACE_TO_STAY.yes), { role: "assistant", text: "Thanks." }, { role: "user", text: "We pay nothing now." }]);
+    const { options, ready } = settle(home({ [COSTS]: false }), ill);
+    expect([options.facts!.total_medical_expenses, ready.length]).toEqual([80, 1]);
     // A table value is no calculation of the household.
     const looked = readyHistory([...clicked, { role: "assistant", text: "$298", calls: [{ args: { ...people(CO, {}, own), output: "snap_maximum_allotment" }, result: {} }] }, { role: "user", text: "And mine?" }]);
-    expect(asks(looked, { [COSTS]: false })).toEqual([]);
+    expect(asks(looked, {})).toEqual([]);
   });
 
   it("belongs to the household and the States that it's asked in", () => {
