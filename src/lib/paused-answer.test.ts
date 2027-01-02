@@ -13,6 +13,7 @@ import { getProgram } from "./catalog";
 import * as copy from "./copy";
 import { runCompiled } from "./engine";
 import * as grounding from "./grounding";
+import * as payPeriods from "./pay-periods";
 import * as pausedAnswers from "./paused-answer";
 import { answerStream, chatTurns, pausedComparison, withoutPausedResults, type ToolOutcome } from "./paused-answer";
 import { isSnapSlug, PAUSED_PROGRAMS, pausedReply } from "./paused-programs";
@@ -551,7 +552,7 @@ describe("the routes", () => {
   function route(file: string, model: MockLanguageModelV1) {
     const filename = path.resolve(__dirname, "../app/api", file);
     const modules: Record<string, unknown> = {
-      ai, "@/lib/copy": copy, "@/lib/grounding": grounding, "@/lib/paused-answer": pausedAnswers,
+      ai, "@/lib/copy": copy, "@/lib/grounding": grounding, "@/lib/pay-periods": payPeriods, "@/lib/paused-answer": pausedAnswers,
       "@/lib/prefetch": prefetch, "@/lib/prompts": prompts, "@/lib/tools": { createTools },
       "@/lib/rate-limit": { enforceRateLimit: () => null }, "@/lib/answering": answeringRoutes,
       "@/lib/model": { FINBOT_MODEL_NAME: "offline-test", REASONING_EFFORT: "low", finbotModel: () => model },

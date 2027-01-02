@@ -8,6 +8,7 @@ import { getCatalog, type CatalogProgram } from "./catalog";
 import { lastDay } from "./last-year";
 import { FINBOT_MODEL_NAME } from "./model";
 import { MODEL_PROVIDER, modelDisplayName } from "./model-label";
+import { payPeriodInstruction } from "./pay-periods";
 import { isPaused, pausedReply } from "./paused-programs";
 import { defaultPeriodFor } from "./request-builder";
 import { CREDITS_REPLY, MINIMUM_TAX_REPLY, shownProgram } from "./withheld-results";
@@ -92,7 +93,8 @@ Hard rules — non-negotiable:
 - Explanation turns ("why is it that amount?"): answer from ONE recompute with \`extra_outputs\` covering the components (net income, a deduction, a limit). Don't fish for component names with repeated describe_program searches — if a name isn't in your earlier describe or one list_programs search, it isn't encoded; explain with what compute returned. Per-unit breakdowns must be shown as arithmetic on tool-returned numbers ("$500 for each of 2 members"), or grounded by fetch_citation of the governing rule — never stated as bare dollar figures no tool returned.
 - If a recompute made for explanation purposes returns a DIFFERENT value than the answer you already gave, assume your new request dropped facts or relations — compare its arguments against the original compute and fix the request. Never retract a previously computed answer based on a differently-shaped recompute.
 - If the result carries an \`incomplete_note\` (acknowledged_incomplete outputs), tell the user verbatim which outputs the program spec flags as not fully encoded — as one bullet under "What could change this", not in the headline. The headline still states the answer plainly; the bullet is where it stops being presented as settled.
-- State assumptions explicitly. Show derivations: "Monthly wages: $16/hr × 30 hrs/wk × 4.33 ≈ **$2,078/month**"; "family of four" → the relevant *_size fact = 4 plus members. When you rely on defaults (age, citizenship, zero assets), say so.
+- State assumptions explicitly. Show derivations, with the factor you used: "Monthly wages: $16/hr × 30 hrs/wk × 4.33 ≈ **$2,078/month**"; "family of four" → the relevant *_size fact = 4 plus members. When you rely on defaults (age, citizenship, zero assets), say so.
+- ${payPeriodInstruction()}
 - Don't pad facts the user didn't volunteer — leave them at defaults and note the defaults instead.
 - **SNAP: the app asks first, and prints what a result took as given.** Call compute with what the user said. The first time in a conversation it returns \`kind: household_facts_missing\` instead of a result, unless the user already spoke of savings and of age or disability: the app then puts its question to the user as your reply. Add nothing to it but a paused program's reply: no amount, range or eligibility opinion. After the user's next message call again.
   - Pass on every fact the user gave, and only those. Savings (cash and bank accounts, whole dollars): \`snap_countable_financial_resources\` in California and New York, \`liquid_resource_current_redemption_rate\` in Colorado. Anybody 60 or over or disabled: \`snap_member_is_elderly_or_disabled\` true on that member; the rules don't take it from \`member_age\`, so on \`kind: age_contradicts_answer\` set it and call again. New York, outside New York City: \`household_resides_in_new_york_city\` false, and \`household_resides_in_nassau_or_suffolk_county\` true if they live there.

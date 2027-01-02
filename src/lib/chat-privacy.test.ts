@@ -13,6 +13,7 @@ import { answers } from "../../scripts/snap-scenarios";
 import * as answeringRoutes from "./answering";
 import { EngineError, runCompiled } from "./engine";
 import * as grounding from "./grounding";
+import * as payPeriods from "./pay-periods";
 import * as pausedAnswer from "./paused-answer";
 import * as prefetch from "./prefetch";
 import * as prompts from "./prompts";
@@ -52,7 +53,8 @@ const loadRoute = (route: "chat" | "raw", model: MockLanguageModelV1) =>
     ai, "@/lib/model": { FINBOT_MODEL_NAME: "offline-test", finbotModel: () => model }, "@/lib/copy": {},
     "@/lib/prefetch": prefetch, "@/lib/prompts": prompts, "@/lib/tools": { createTools },
     "@/lib/rate-limit": { enforceRateLimit: () => null },
-    "@/lib/grounding": grounding, "@/lib/paused-answer": pausedAnswer, "@/lib/answering": answeringRoutes,
+    "@/lib/grounding": grounding,
+    "@/lib/pay-periods": payPeriods, "@/lib/paused-answer": pausedAnswer, "@/lib/answering": answeringRoutes,
   }, console).POST;
 
 const METHODS = [
@@ -144,6 +146,7 @@ describe("conversation privacy", () => {
       "@/lib/rate-limit": { enforceRateLimit: () => null },
       "@/lib/tools": { tools, createTools: () => tools },
       "@/lib/grounding": grounding,
+      "@/lib/pay-periods": payPeriods,
       "@/lib/paused-answer": pausedAnswer,
       "@/lib/answering": answeringRoutes,
     }, console);

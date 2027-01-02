@@ -5,6 +5,7 @@ import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 import nextConfig from "../next.config";
+import * as payPeriods from "../src/lib/pay-periods";
 import * as evalUrl from "./eval-url";
 
 // Run the real entry point against synthetic AI SDK stream data. Every
@@ -30,6 +31,7 @@ async function runEval(reply: string, env: Record<string, string> = {}) {
     AbortSignal,
     exports: {},
     require(name: string) {
+      if (name === "../src/lib/pay-periods") return payPeriods;
       if (name !== "./eval-url") throw new Error(`Unmocked dependency: ${name}`);
       return evalUrl;
     },

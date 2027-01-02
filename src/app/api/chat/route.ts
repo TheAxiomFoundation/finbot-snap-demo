@@ -2,6 +2,7 @@ import { NoSuchToolError, createDataStreamResponse, generateObject, jsonSchema, 
 
 import { answering } from "@/lib/answering";
 import { checkGrounding } from "@/lib/grounding";
+import { payPeriodFactors, programsCalled } from "@/lib/pay-periods";
 import { FINBOT_MODEL_NAME, finbotModel, REASONING_EFFORT } from "@/lib/model";
 import { answerStream, chatTurns, withoutPausedResults } from "@/lib/paused-answer";
 import { prefetchSection } from "@/lib/prefetch";
@@ -127,7 +128,11 @@ export const POST = answering(async (req) => {
         // (open question §9.2 in docs/answer-architecture.md), not this one.
         onFinish({ text, steps }) {
           const toolResults = steps.flatMap((step) => step.toolResults.map((r) => r.result));
-          const { invented, grounded } = checkGrounding(text, toolResults, userText);
+          // A later reply can repeat an earlier state's figure, so a longer
+          // conversation allows every factor.
+          const firstTurn = messages.filter((m) => m.role === "user").length <= 1;
+          const payFactors = payPeriodFactors(firstTurn ? programsCalled(steps.flatMap((step) => step.toolCalls)) : []);
+          const { invented, grounded } = checkGrounding(text, toolResults, userText, payFactors);
           dataStream.writeMessageAnnotation({
             type: "grounding",
             grounded,
