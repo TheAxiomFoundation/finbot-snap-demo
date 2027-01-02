@@ -42,12 +42,12 @@ import {
   type Stamps,
 } from "./request-builder";
 import { FIRST_MONTH, resultOf, takenAsGiven, type Given } from "./snap-given";
-import { withoutIdleAid, withoutUnaskedNo } from "./snap-allowance";
+import { coloradoEnergy, energyHistory, withoutUnaskedNo } from "./snap-allowance";
 import { linesFor, sentencesUnder, withLines, type Line } from "./snap-cases";
-import { ageContradiction, careContradiction, isTableValue, questionBefore, SNAP_TABLE_VALUES, type ChatTurn, type HouseholdQuestion } from "./snap-household";
-import { openNeeds } from "./snap-needs";
+import { ageContradiction, careContradiction, isTableValue, questionBefore, type ChatTurn, type HouseholdQuestion } from "./snap-household";
+import { openNeeds, type Need } from "./snap-needs";
 import { isNamed, isOtherResult, misnamedFacts, states, underReadNames, type Misnamed } from "./snap-member-facts";
-import { besideNothing, CANNOT_TELL, householdSize, leftOpen, memberRefusal, memberRules, saysAll, withSettledFacts, type MemberRefusal } from "./snap-members";
+import { besideNothing, CANNOT_TELL, homeKey, householdSize, leftOpen, memberRefusal, memberRules, saysAll, withSettledFacts, type MemberRefusal } from "./snap-members";
 import { undeterminedSnap } from "./snap-undetermined";
 import { shownProgram, withheldFor, withheldReply, withoutFigures, withoutWithheld } from "./withheld-results";
 
@@ -329,7 +329,9 @@ export interface ProvenanceAnnotation {
  *  calculated before the app has put its question (snap-household.ts). The
  *  route always gives it; scripts and tests of the calculation don't. */
 export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void, chat?: readonly ChatTurn[]) {
-  /** Programs this answer was refused for because a member can't get SNAP. In a
+  const energyChat = energyHistory(chat ?? []);
+  const prepare = (options: BuildOptions) => coloradoEnergy(withSettledFacts(options), chat ? energyChat : energyHistory([]));
+  /** Households this answer was refused for because a member can't get SNAP. In a
    *  chat that holds for the rest of the answer: leaving the member out of the
    *  next call would bring the amount back. One for a fact on no list isn't
    *  kept from a call that fails on its inputs: the next call may name that fact
@@ -337,17 +339,17 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
    *  that every refused one said, and more, is looked at by itself. */
   const barredHere = new Map<string, { refusal: MemberRefusal; calls: BuildOptions[] }>();
   const barredFor = (options: BuildOptions): MemberRefusal | undefined => {
-    const barred = barredHere.get(options.program.slug);
+    const barred = barredHere.get(homeKey(options));
     return barred && (barred.calls.includes(options) || barred.refusal.error !== CANNOT_TELL || !barred.calls.every((call) => saysAll(options, call))) ? barred.refusal : undefined;
   };
   /** The refusal that stands for a call. What this one said counts from now on, too. */
   const stillBarred = (options: BuildOptions): MemberRefusal | undefined => {
     const refusal = barredFor(options);
-    if (refusal) barredHere.get(options.program.slug)!.calls.push(options);
+    if (refusal) barredHere.get(homeKey(options))!.calls.push(options);
     return refusal;
   };
   const noteBarred = (refusal: MemberRefusal, options: BuildOptions) => {
-    if (chat && refusal.kind === "member_cannot_get_snap" && (!refusal.other_results_stand || isBuilt(options)) && !stillBarred(options)) barredHere.set(refusal.program, { refusal, calls: [options] });
+    if (chat && refusal.kind === "member_cannot_get_snap" && (!refusal.other_results_stand || isBuilt(options)) && !stillBarred(options)) barredHere.set(homeKey(options), { refusal, calls: [options] });
   };
   const refusalFor = async (options: BuildOptions, sent: BuildOptions) => {
     const barred = await memberRefusal(options, sent);
@@ -366,14 +368,14 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
     const { program } = options;
     const found = misnamedFacts(program, options, householdSize(options)).filter((one) => !isNamed(one, options));
     if (chat && found.length > 0) {
-      const asked = misnamedHere.get(program.slug) ?? [];
+      const asked = misnamedHere.get(homeKey(options)) ?? [];
       for (const { reads, member, value } of found) {
         const isIt = (one: { reads: string; member: number | null }) => one.reads === reads && one.member === member;
         // Each value of one call has to be stated; one from a later call may stand in for it.
         if (!asked.some(isIt) || new Set(found.filter(isIt).map((one) => String(one.value))).size > 1) asked.push({ reads, member, values: [value], stated: false });
         else for (const one of asked.filter(isIt)) Object.assign(one, { values: [...one.values, value], stated: false });
       }
-      misnamedHere.set(program.slug, asked);
+      misnamedHere.set(homeKey(options), asked);
       // What else in the call stops SNAP does so as beside the right name: its sentence goes out at once.
       const named = underReadNames(options, householdSize(options));
       const barred = await memberRefusal(withSettledFacts(named), named).catch(() => null);
@@ -391,7 +393,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
   /** What stands in place of SNAP as long as a call hasn't made it, or null. */
   const notCorrected = (options: BuildOptions): MemberRefusal | null => {
     const { program } = options;
-    const asked = misnamedHere.get(program.slug) ?? [];
+    const asked = misnamedHere.get(homeKey(options)) ?? [];
     const names = [
       ...asked.filter(({ reads, member, values, stated }) => !states(options, reads, member, stated ? undefined : values)),
       ...misnamedFacts(program, options, householdSize(options)).filter((one) => !isNamed(one, options)),
@@ -406,46 +408,46 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
       hint: `Nothing was calculated. An earlier call holds a value for ${[...new Set(names)].map((name) => `\`${name}\``).join(" and ")}: send it under that name unchanged, for the same person, and call again. Otherwise reply with the sentences in \`error\`, word for word, and give no amount.`,
     };
   };
-  /** The question who pays for the care, or for a fact that another one needs, once this
-   *  answer has brought it up, by program. No later call of the answer takes it
-   *  back: the visitor answers it. */
-  const waiting = new Map<string, HouseholdQuestion>();
-  /** What is asked for before anything is calculated, or null. */
-  const askedFirst = async (options: BuildOptions, { tableValue = false, other = false, conditional = false } = {}) => {
-    const { program } = options;
-    const waits = waiting.get(program.slug);
-    if (waits && (!tableValue || conditional)) return waits;
+  // A later lookup can ask for a different result. Compare that result on
+  // the original facts too, even if the new call omitted the deciding fact.
+  const waiting = new Map<string, { answer: HouseholdQuestion | MemberRefusal; options: BuildOptions; energy?: Need }>();
+  const askedFirst = async (options: BuildOptions, { tableValue = false, other = false } = {}) => {
     const renamed = tableValue || other ? null : await otherName(options);
     if (renamed) return renamed;
     const question = beforeSnap(options, tableValue, chat);
-    if (chat && question?.kind === "care_costs_contradict_answer") waiting.set(program.slug, question);
-    return question;
+    const key = homeKey(options);
+    if (chat && question?.kind === "care_costs_contradict_answer") waiting.set(key, { answer: question, options });
+    const prior = waiting.get(key);
+    if (question || tableValue || !prior) return question;
+    const name = options.outputsOverride?.[0];
+    if (!name || prior.answer.kind === "care_costs_contradict_answer") return prior.answer;
+    const { program } = options;
+    const checked = await openNeeds({ ...prior.options, outputsOverride: [name] }, [name], program.certified_outputs, chat, prior.energy);
+    return checked?.differ.has(name) ? prior.answer : null;
   };
   /** The results of a call that turn on a fact nobody stated, or that the rules
    *  can't settle, and what stands in their place (snap-needs.ts), or null. */
-  const allowanceFor = async (options: BuildOptions, { outputs, applied }: ShapedResult, question: HouseholdQuestion | null) => {
+  const allowanceFor = async (options: BuildOptions, { outputs, applied }: ShapedResult, question: HouseholdQuestion | null, energy?: Need) => {
     const { program } = options;
     const names = outputs.map(({ name }) => name);
     const benefit = [program.primary_output, ...program.certified_outputs];
     // An allowance that the rules added to a cost is told beside the results, so it's looked at with them.
     const added = (applied.added_allowances ?? []).flatMap((slot) => slot.added.map(({ rule }) => rule));
-    const open = await openNeeds(options, [...names, ...added], benefit, chat);
-    // A question about the person leaves every result open. It's put together with what else is missing.
+    const open = await openNeeds(options, [...names, ...added], benefit, chat, energy);
+    // A question about the person leaves every result open.
     const found = question ? { figure: question.error, answer: open && benefit.some((name) => open.differ.has(name)) ? open.answer : question, differ: new Set([...names, ...benefit]) } : open;
     if (!found) return null;
     const { answer: original, figure, differ } = found;
     const { questions, ...answer } = { questions: [] as string[], ...original };
-    const asked = questions.filter((q) => chat?.some(({ role, text }) => role === "assistant" && text.includes(q)));
+    const asked = questions.filter((q) => q === energy?.says ? energyChat.pending?.key === homeKey(options) && energyChat.pending.form.question === q : chat?.some(({ role, text }) => role === "assistant" && text.includes(q)));
     const OFFICE = " If you don't know, your State's SNAP office can work it out.";
     const again = (what: string) => questions.map((q) => asked.includes(q) ? `Axiom can't give ${what} without this: ${q}` : q).join(" ") + OFFICE;
     if (asked.length) answer.error = again("an amount");
     // A figure behind a benefit that is the same either way is left out by itself.
-    if (!benefit.some((name) => differ.has(name))) return { differ, instead: { error: !asked.length ? figure : figure === questions.join(" ") ? again("that figure") : figure + OFFICE, hint: "This figure turns on it, so it isn't given. Say so with the sentences in `error`, word for word. What else was calculated stands." } };
-    if (names.some((name) => differ.has(name))) {
-      if (answer.kind === "member_cannot_get_snap") noteBarred(answer as MemberRefusal, options);
-      else if (chat) waiting.set(program.slug, answer as HouseholdQuestion);
-    }
-    return { differ, instead: answer };
+    if (!benefit.some((name) => differ.has(name))) return { differ, instead: { figure_only: true, error: !asked.length ? figure : figure === questions.join(" ") ? again("that figure") : figure + OFFICE, hint: "This figure turns on it, so it isn't given. Say so with the sentences in `error`, word for word. What else was calculated stands." } };
+    const instead = chat ? { ...answer, withheld_outputs: [...differ] } : answer;
+    if (chat && names.some((name) => differ.has(name))) waiting.set(homeKey(options), { answer: instead, options, energy });
+    return { differ, instead };
   };
   /** What a SNAP result took as given, for the line under the answer. */
   const given = (options: BuildOptions, name: string, value: unknown, firstMonth = false, lines: readonly Line[] = []): { taken_as_given?: Given; after_refusal?: true } => {
@@ -454,9 +456,9 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
     const printed_notes = firstMonth ? [] : sentencesUnder(options, name, value);
     return {
       // Two calls of one step don't know of each other when they start.
-      ...(barredHere.has(options.program.slug) && !barredFor(options) && { after_refusal: true }),
+      ...(barredHere.has(homeKey(options)) && !barredFor(options) && { after_refusal: true }),
       taken_as_given: {
-        result: firstMonth ? FIRST_MONTH : resultOf(name, value), facts: takenAsGiven(options),
+        result: firstMonth ? FIRST_MONTH : resultOf(options.program, name, value), facts: takenAsGiven(options),
         ...(not_asked && { not_asked }), ...(student && { student }), ...(sentences.length > 0 && { sentences }), ...(printed_notes.length > 0 && { printed_notes }), ...(closing && { closing }),
       },
     };
@@ -583,7 +585,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           const { period: at, year } = periodFor(program, period);
           period = at;
           const sent = { program, period, facts, members };
-          const options = withoutIdleAid(withSettledFacts({ ...sent, extraOutputs: validExtras }), chat);
+          const { options, energy } = prepare({ ...sent, extraOutputs: validExtras });
           // What was asked besides on how the office handles a case stands beside
           // an amount that is withheld for a fact that the calculation doesn't use.
           const others = (validExtras ?? []).map((name) => resolveOutput(program, name).name).filter((name) => isOtherResult(program, name));
@@ -604,9 +606,13 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           const undetermined = await open;
           if (undetermined?.kind === "snap_not_determined") return undetermined;
           const whole = withoutWithheld(program, full);
-          const allowance = await allowanceFor(options, whole, undetermined);
+          const allowance = await allowanceFor(options, whole, undetermined, energy);
           const differs = ({ name }: { name: string }) => allowance?.differ.has(name) ?? false;
-          if (allowance && "kind" in allowance.instead) return allowance.instead;
+          if (allowance && "kind" in allowance.instead) {
+            const requested = validExtras?.map((name) => resolveOutput(program, name).name);
+            const kept = whole.outputs.filter((one) => requested?.includes(one.name) && !differs(one) && !besideNothing(options, one.name, one.value));
+            return kept.length ? { ...allowance.instead, other_results: kept } : allowance.instead;
+          }
           const { provenance, stamps, ...shaped } = allowance ? withoutFigures(whole, allowance.differ) : whole;
           const lines = await linesFor(withoutUnaskedNo(options, chat));
           const above = (one: { name: string; value: unknown }) => besideNothing(options, one.name, one.value);
@@ -658,12 +664,10 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           const { period: at, year } = periodFor(program, period, meta);
           period = at;
           const sent = { program, period, facts, members };
-          const options = withoutIdleAid(withSettledFacts({ ...sent, outputsOverride: [meta.name] }), chat);
-          const tableValue = SNAP_TABLE_VALUES.has(meta.name);
-          // An allowance with a condition of its own goes through the questions for it, as in a calculation.
-          const conditional = tableValue && !isTableValue(program, meta.name);
+          const { options, energy } = prepare({ ...sent, outputsOverride: [meta.name] });
+          const tableValue = isTableValue(program, meta.name);
           const other = isOtherResult(program, meta.name);
-          const question = await askedFirst(options, { tableValue, other, conditional });
+          const question = await askedFirst(options, { tableValue, other });
           if (question) return question;
           const before = tableValue ? undefined : stillBarred(options) ?? (other ? undefined : notCorrected(options));
           if (before && !(before.other_results_stand && other)) return before;
@@ -675,7 +679,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           const undetermined = await open;
           if (undetermined?.kind === "snap_not_determined") return undetermined;
           const whole = withoutWithheld(program, full);
-          const allowance = tableValue && !conditional ? null : await allowanceFor(options, whole, undetermined);
+          const allowance = tableValue ? null : await allowanceFor(options, whole, undetermined, energy);
           if (allowance?.differ.has(meta.name)) return allowance.instead;
           const lines = tableValue ? [] : await linesFor(withoutUnaskedNo(options, chat));
           const shaped = allowance ? withoutFigures(whole, allowance.differ) : whole;
@@ -699,6 +703,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
             program: program.slug,
             ...year,
             name: meta.name,
+            ...(energy && { compared_energy: true }),
             label: labelFor(meta.name),
             legal_id: meta.id,
             entity: meta.entity,

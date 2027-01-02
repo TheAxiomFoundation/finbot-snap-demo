@@ -128,11 +128,11 @@ const NEEDS: readonly Need[] = [...HEATING, ...[CA, CO, NY].map(weeklyPay), rent
  *  names; null where none of these does. A rule about one person is compared for
  *  somebody who lives alone. `main` are the program's own results: what decides on them
  *  goes first. */
-export async function openNeeds(given: BuildOptions, names: readonly string[], main: readonly string[], chat?: readonly ChatTurn[]): Promise<{ answer: HouseholdQuestion | MemberRefusal; figure: string; differ: ReadonlySet<string> } | null> {
+export async function openNeeds(given: BuildOptions, names: readonly string[], main: readonly string[], chat?: readonly ChatTurn[], energy?: Need): Promise<{ answer: HouseholdQuestion | MemberRefusal; figure: string; differ: ReadonlySet<string> } | null> {
   const { program } = given;
   // In a chat that hasn't come to energy assistance yet, a "no" on it isn't the visitor's, so the app asks all the same.
   const options = withoutUnaskedNo(given, chat);
-  const open = [...NEEDS.filter((need) => need.programs.includes(program.slug) && need.open(memberFacts(options), chat, options)), ...personNeeds(options)];
+  const open = [...(energy ? [energy] : []), ...NEEDS.filter((need) => need.programs.includes(program.slug) && need.open(memberFacts(options), chat, options)), ...personNeeds(options)];
   const personal = (name: string) => program.outputs.find((output) => output.name === name)?.entity === program.member_entity;
   const results = [...new Set([...names, ...main])].filter((name) => program.outputs.some((output) => output.name === name) && (!personal(name) || memberFacts(options).length === 1));
   if (open.length === 0 || results.length === 0) return null;
@@ -158,12 +158,13 @@ export async function openNeeds(given: BuildOptions, names: readonly string[], m
     return results.filter((name) => !need.keeps?.includes(name) && (turns(name) || (need.besides?.includes(name) && main.some((one) => results.includes(one) && turns(one)))));
   }));
   const turning = (on: readonly string[]) => open.filter((_, i) => differ[i].some((name) => on.includes(name)));
-  const on = turning(main).length > 0 ? main : results;
+  const requested = given.outputsOverride ?? main;
+  const on = turning(requested).length > 0 ? requested : results;
   // What no answer can settle goes first, unless it matters only under an answer that the visitor hasn't given.
   const rank = (need: Need) => (need.answer === "ask" ? 1 : on.some((name) => results.includes(name) && byItself.get(need)!(name)) ? 0 : 2);
   const [first, ...more] = turning(on).sort((one, two) => rank(one) - rank(two));
   if (!first) return null;
-  const same = [first, ...more.filter(({ answer }) => answer === first.answer)];
+  const same = first.kind === "energy_aid_missing" ? [first] : [first, ...more.filter(({ answer, kind }) => answer === first.answer && kind !== "energy_aid_missing")];
   return {
     differ: new Set(differ.flat()),
     figure: [...new Set(same.map(({ says, figure }) => figure ?? says))].join(" "),

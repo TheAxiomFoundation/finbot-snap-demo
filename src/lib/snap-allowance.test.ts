@@ -4,13 +4,14 @@ import { describe, expect, it } from "vitest";
 import { answers, engineAvailable, SNAP_TEST_PERIOD } from "../../scripts/snap-scenarios";
 import { getProgram } from "./catalog";
 import { checkGrounding } from "./grounding";
-import { answerStream, chatTurns } from "./paused-answer";
+import { answerStream } from "./paused-answer";
 import { computeProgram, type Facts } from "./request-builder";
 import { ENERGY_AID } from "./snap-added-facts";
 import { ENERGY_AID_QUESTION, EXCESS_HEAT, WITH_ENERGY_AID } from "./snap-allowance";
 import type { Given } from "./snap-given";
 import { SNAP_QUESTION, STATE_QUESTION, type ChatTurn } from "./snap-household";
-import { COOLING_QUESTION, HEATING_QUESTION, LEAP_QUESTION, OWN_BILL_QUESTION } from "./snap-own-words";
+import { BILL, HELP } from "./copy";
+import { coloradoEnergy, energyHistory, mentionsAid, readyAnswer } from "./snap-allowance";
 import { createTools } from "./tools";
 
 const [CA, CO, NY] = ["us-ca-snap", "us-co-snap", "us-ny-snap"];
@@ -23,12 +24,7 @@ const FIGURE_ASKS = `I leave out the figures that rest on one more answer, such 
 const FIGURE_YES = "With that help California counts its full utility allowance, even if heat is in your rent. I can't calculate that yet, so I leave out the figures that rest on it, such as the shelter deduction. The amount of CalFresh is the same either way.";
 const FIGURE_EXCESS =
   "This calculation counts no heating allowance for a household that pays only for excess heating or cooling. In public housing the allowance counts, so the figures that rest on it, such as the shelter deduction, are left out here. The amount of SNAP is the same either way.";
-const OWN_BILL =
-  "Do you pay, or expect to pay, for heating or cooling apart from your rent or mortgage? I ask because an energy assistance payment of more than $20 a year, such as LEAP, brings Colorado's heating allowance by itself only if somebody in your household is 60 or over or disabled.";
-const COOLING =
-  "Do you pay, or expect to pay, for cooling apart from your rent or mortgage, such as electricity for an air conditioner? A bill for cooling alone brings Colorado's heating allowance too.";
-const HEATING_TOO = "Do you pay, or expect to pay, for heating apart from your rent or mortgage? A bill for heating alone brings Colorado's heating allowance too.";
-const LEAP = "In the last 12 months, did LEAP, Energy EBT or a similar program pay more than $20 toward your household's heating or cooling?";
+const OWN_BILL = BILL.question;
 const FIGURE_OWN_BILL = `I leave out the figures that change with one more answer. The amount of SNAP is the same either way. ${OWN_BILL}`;
 const NO_AID = "no help with heating or cooling costs of more than $20 from a program such as LIHEAP this month or in the 12 months before";
 const HEAT_CA = "household_has_heating_and_cooling_costs_separate_from_rent_or_mortgage";
@@ -45,8 +41,123 @@ const RENT_NY = { snap_total_monthly_unearned_income: 1100, household_shelter_co
 const SAID: ChatTurn[] = [{ role: "user", text: "CalFresh? I'm older than 60 and have no savings." }];
 const ASKED: ChatTurn[] = [...SAID, { role: "assistant", text: QUESTION }, { role: "user", text: "No." }];
 
-describe("the sentences on heating allowances", () => {
-  it("are these, word for word", () => expect([ENERGY_AID_QUESTION, WITH_ENERGY_AID, EXCESS_HEAT, OWN_BILL_QUESTION, COOLING_QUESTION, HEATING_QUESTION, LEAP_QUESTION]).toEqual([QUESTION, YES, EXCESS, OWN_BILL, COOLING, HEATING_TOO, LEAP]));
+const people = (...ages: number[]) => ({ program: CO, facts: { household_size: ages.length }, members: ages.map((member_age) => ({ facts: { member_age } })) });
+const reply = (args: object, form: typeof BILL, text: string): ChatTurn[] => [
+  { role: "assistant", text: form.question, calls: [{ args, result: { error: form.question } }] }, { role: "user", text },
+];
+
+describe("Colorado's two questions", () => {
+  // All three tables from the reading, including duplicates, followed by the conversations.
+  const free = [
+    "No", "Nope", "Nah", "Neither", "I don't",
+    "Not separately", "No bills", "No separate bills", "I don't pay for either", "Both are included",
+    "All utilities are included", "Heating and cooling are in my rent", "My landlord handles both heating and cooling", "Heat and air are included", "Heat/AC included",
+    "I don't pay for heating or cooling",
+    "Heat is in my rent", "I never pay for heat", "No heat bill", "My landlord pays the heating bill", "The heat comes with the apartment",
+    "I have no AC", "Cooling is in my rent", "AC is included",
+    "Yes", "I do", "I pay for both", "I pay for the AC", "I pay my own heat",
+    "Only cooling", "I pay extra for AC", "I pay for heat but not AC", "Heat is in my rent but I pay for cooling", "No, but I pay for the AC",
+    "I don't know", "Not sure", "Maybe", "I have to ask my landlord", "No idea",
+    "My prescriptions are covered", "No, nobody is disabled", "I pay the electric bill",
+    "My rent includes heat and AC costs extra", "I pay gas for heat and AC is included", "I pay for heat and my cooling is included", "Heating and cooling are included in a separate utility bill",
+    "$0", "No, I pay $0", "I pay gas for cooking only", "I pay Xcel for lights", "Just my $50 phone bill",
+    "None, I pay $80 for cable",
+    "I pay for neither", "We pay neither", "I pay heat in winter", "I pay for AC in summer", "I only pay rent",
+    "I pay for heating and have no AC",
+    "Heat included but AC is extra", "Heat is in my rent and AC is on me",
+    "Yes", "Yep", "Yeah", "They did", "They paid $100",
+    "$21", "$20.01", "$100 total", "About $400", "LEAP gave us $100",
+    "I got $100 in Energy EBT", "At least $21",
+    "No", "Nope", "They didn't", "It didn't", "I did not",
+    "No, never", "I never got LEAP", "LEAP turned me down", "No Energy EBT", "Only $15",
+    "Just $19", "It was $20", "LEAP paid $20", "It was under $20", "No, I only get food stamps",
+    "I didn't get any help",
+    "I don't know", "Not sure", "I have to check", "I can't remember", "No idea",
+    "Maybe", "I have an EBT card", "My EBT was for food",
+    "Over $20", "Yes, more than $20", "It was a little more than $20", "A lot more than $20", "$10 a month all year",
+    "I got $15 twice", "Two payments of $15",
+    "They paid nothing", "They paid zero", "I got nothing", "I got denied", "I got 15",
+    "No, I applied for LEAP", "No, my bill was $100", "No, I got $75 in food stamps", "They paid $100 two years ago", "I got LEAP two years ago",
+    "I applied for LEAP", "Maybe $50", "I'm not sure, maybe $100", "Less than $25",
+    "I was denied", "Never", "Not a penny",
+    "$930", "I make $930", "I earn $930 a month", "About $930 before taxes", "Around $930 gross",
+    "My paycheck is $930", "I get paid $930", "Not much, about $430 a month", "I get $930, no business", "$930, no other pay",
+    "I'm paid $930 before taxes", "Closer to $930 gross", "$930, that's it", "I make $930. No other income", "$930 at work. None from my business.",
+    "I work 20 hours", "I work part-time", "I don't know my earnings", "I don't know what I'll earn", "Not sure, $930 maybe",
+    "About $930 a month take home", "That's $930 after tax", "About $930 if I get enough hours",
+    "I don't work", "We have no income", "No income", "I have no earnings", "I earn nothing",
+    "No", "No, I don't know what I'll earn", "No, I don't know what I'll make",
+    "No. About $930 a month.", "No, about $930 a month", "No, I make $930", "No heating or cooling. $930", "$930, I don't pay for heat or AC",
+    "Both are included. I make $930",
+    "Yes, and about $930 a month", "Yes. $930", "I pay $50 for heat. I earn $930.", "I pay heating but have no AC. I make $930.",
+    "Heat is included. I make $930", "Yes, heat's included. $930",
+    "My pay is $930. I have no AC.",
+    "I make $930. No, I don't run a business", "I get $930. No, it doesn't vary.", "I make $930. No, I don't own a farm", "$930 from work. No, I have no other income.", "None, I'm out of work",
+    "None, the job ended",
+    "I do about $930 a month", "I do earn $930", "I do make $930 a month", "I do deliveries for $930", "I do gig work for $930",
+    "We do cleaning, around $930 a month",
+    "$930, no", "About $930, yes", "Heat and AC included, $930 gross",
+    "$930 a month. I don't know about utilities.",
+    "I pay gas for heat and AC is included,", "I pay for heat and my cooling is included,", "Heating and cooling are included in a separate utility bill.", "I get $930. No, it doesn't vary", "Yes.",
+    "Over $20,", "A lot more than $20,", "I only got $15 from LEAP,", "I applied for LEAP but haven't heard,", "I got LEAP three years ago.",
+    "I got $100 for heating on my EBT card,", "My EBT card got $100 for heat,", "I got a $100 heating credit on EBT.", "Correction: AC is extra,", "Actually, I pay for the window unit,",
+    "Sorry, I was wrong. I have to check", "Your son gets $180 a week.", "Your son gets $180 compared with $100 for you.", "For you, SNAP is 80 a month.", "Your son's SNAP is $180. Yours is $209.",
+    "Food assistance is $80", "You: $80 per month.", "I pay heat in winter,", "I pay for neither,", "We pay neither,",
+    "SNAP maximum allotment for household size.", "The deduction is $209 a year", "I never pay for heat,", "No,", "Nope,",
+    "How many utilities?", "How many days?", "What's the proration factor?", "What's the asset limit?", "You'd get $100,",
+    "You'd get $1,000", "You'd get $209", "Energy EBT,", "e-EBT,", "EEBT,",
+    "E EBT,", "energy-ebt", "Energy E-EBT", "What's my standard allowance?", "What's my limited allowance?",
+    "What if I pay only electricity?", "What's the utility allowance with LEAP?", "My rent includes heat and AC costs extra.", "I make $930. No, I don't run a business.", "I'm 70. I got LEAP.",
+    "Yes, more than $20.", "I'm 70. I received $20 in Energy EBT. Heating and cooling are in my rent.", "I'm 70. They put $100 for heat on my EBT.", "I'm 40. I got LEAP.", "I'm 70. I never got LEAP.",
+    "What about my daughter, who's 22? She got LEAP.", "No.", "Back to my case.", "Sorry, AC is extra.", "I'm 70. I got $100 from LEAP. Heating and cooling are in my rent. What's my heating allowance?",
+    "I'm 80, get $1,000 a month and have $100 medical expenses. My son gets $600.", "What are my SNAP benefits and payroll tax?", "How many utilities do I pay for? And how much SNAP could my son get?", "I'm 70, get $1,000 and pay $100 in medical costs. What's my SNAP, what's the amount above $35, and what would my 40-year-old son get on $600?", "I pay for AC in summer.",
+    "While you can't calculate my benefit, what's the maximum for one person and for five?",
+    "I don't know.", "No.", "Yes.", BILL.yes + " But only sometimes.", HELP.no + ".", BILL.no.replace(",", ""),
+  ];
+  it.each([BILL, HELP])("keeps $question open after every free reply", (form) => {
+    expect(free.length).toBeGreaterThanOrEqual(180);
+    for (const text of free) {
+      expect(readyAnswer(form, text), text).toBeUndefined();
+      expect(energyHistory(reply(people(40), form, text)).answers.size, text).toBe(0);
+    }
+    for (const [sentence, value] of [[form.no, false], [form.yes, true]] as const) {
+      expect(readyAnswer(form, sentence)).toBe(value);
+      expect(readyAnswer(form, "  " + sentence.slice(0, -1).toUpperCase().replaceAll(" ", " \n  "))).toBe(value);
+      expect(readyAnswer(form === BILL ? HELP : BILL, sentence)).toBeUndefined();
+      expect(energyHistory([{ role: "user", text: sentence }]).answers.size).toBe(0);
+    }
+  });
+
+  it("raises a question without deciding it, even for denials and EBT in either order", () => {
+    for (const words of [
+      "I applied for LEAP", "No LEAP", "L.E.A.P.", "LI-HEAP", "liheap", "No heating assistance", "help with my fuel bill",
+      "Energy EBT", "e-EBT", "EEBT", "E EBT", "energy-ebt", "Energy E-EBT", "They put $100 for heat on my EBT.",
+      "I got $100 for heating on my EBT card", "My EBT card got $100 for heat", "I got a $100 heating credit on EBT",
+      "I only got $15 from LEAP", "I got LEAP three years ago", "I received $20 in Energy EBT",
+    ]) expect(mentionsAid(words), words).toBe(true);
+    for (const words of ["It's a leap year.", "I get food on EBT", "I pay for heat.", "I pay $40 for electricity", "SNAP benefits? I pay heating separately."]) expect(mentionsAid(words)).toBe(false);
+  });
+
+  it("binds only the displayed call, with exact size and ages including repeats and gaps", () => {
+    const args = people(40, 5, 5);
+    const chat = reply(args, BILL, BILL.no);
+    chat[0].calls = [{ args: people(22), result: { outputs: [] } }, ...chat[0].calls!];
+    const history = energyHistory(chat);
+    const open = (call: ReturnType<typeof people>) => coloradoEnergy({ ...call, program: getProgram(CO)! }, history).energy?.says;
+    expect(open(people(5, 40, 5))).toBeUndefined();
+    for (const call of [people(22), people(40, 5), people(40, 40, 5), { ...args, members: [] }]) expect(open(call)).toBe(BILL.question);
+    expect(energyHistory(reply({ ...args, program: NY }, BILL, BILL.no)).answers.size).toBe(0);
+  });
+
+  it("can reopen a settled answer after a retraction but never infers the replacement", () => {
+    const args = people(40);
+    for (const text of ["Sorry, AC is extra.", "Correction: AC is extra", "Actually, I pay for the window unit", "Sorry, I was wrong. I have to check"]) {
+      const history = energyHistory([...reply(args, BILL, BILL.no), { role: "assistant", text: "$73", calls: [{ args, result: { outputs: [] } }] }, { role: "user", text }]);
+      expect(coloradoEnergy({ ...args, program: getProgram(CO)! }, history).energy?.says).toBe(BILL.question);
+    }
+  });
+
+  it("preserves the reasons", () => expect([ENERGY_AID_QUESTION, WITH_ENERGY_AID, EXCESS_HEAT]).toEqual([QUESTION, YES, EXCESS]));
 });
 
 describe.skipIf(!engineAvailable())("results that turn on a heating allowance, on the compiled rules", () => {
@@ -118,149 +229,59 @@ describe.skipIf(!engineAvailable())("results that turn on a heating allowance, o
   const RENT_CO = { other_gain_or_benefit_payments: 1009, household_shelter_costs_incurred: 450 };
   const ASKED_CO: ChatTurn[] = [{ role: "user", text: "SNAP? I have no savings and I'm not disabled. I got LEAP." }, { role: "assistant", text: `${SNAP_QUESTION} ${STATE_QUESTION}` }, { role: "user", text: "Colorado, nobody." }];
   const PLAIN_CO: ChatTurn[] = [{ role: "user", text: "SNAP? I have no savings and I'm not disabled." }, ...ASKED_CO.slice(1)];
-  const answered = (reply: string): ChatTurn[] => [...ASKED_CO, { role: "assistant", text: OWN_BILL }, { role: "user", text: reply }];
-  const ANSWERED_CO = answered("No.");
-
-  /** The benefit without the help, and the benefit or the kind of what stands in its place with it. */
-  const CASES_CO: Array<[string, Facts, Facts[], unknown[]]> = [
-    ["nobody older or disabled, heat in the rent", RENT_CO, [adult], [73, ASK]],
-    ["two people", { ...RENT_CO, other_gain_or_benefit_payments: 1500 }, [adult, adult], [158, ASK]],
-    ["a phone bill", { ...RENT_CO, household_pays_telephone_service_cost: true }, [adult], [102, ASK]],
-    ["70", RENT_CO, [old], [73, 251]],
-    ["40 with a disability", RENT_CO, [ill], [73, 251]],
-    ["70 and 40", { ...RENT_CO, other_gain_or_benefit_payments: 1500 }, [adult, old], [158, 278]],
-    ["a bill of their own", { ...RENT_CO, [HEAT_NY]: true }, [adult], [251, 251]],
-    ["the most either way", {}, [adult], [298, 298]],
-  ];
-  it.each(CASES_CO)("Colorado, %s: help with energy costs", async (_case, facts, people, wanted) => {
-    const found = [await compute(call(CO, facts, ...people), createTools(undefined, PLAIN_CO)), await compute(call(CO, { ...facts, [AID_CO]: true }, ...people), createTools(undefined, ASKED_CO))];
-    if (found[1].kind) expect(found[1].error).toBe(OWN_BILL);
-    expect(found.map((result) => result.kind ?? benefit(result))).toEqual(wanted);
-  }, 60_000);
-
   const aid = (more: Facts = {}, own: Facts = adult) => call(CO, { ...RENT_CO, [AID_CO]: true, ...more }, own);
-  /** The ways in which a call can put what the visitor has said: the help stated, left out or denied, and a "no" to a bill or nothing on it. */
-  const CALLS = ([{ [AID_CO]: true }, {}, { [AID_CO]: false }] as Facts[]).flatMap((help): Facts[] => [{ ...help, [HEAT_NY]: false }, help]).map((more) => call(CO, { ...RENT_CO, ...more }, adult));
+  const answered = (text: string): ChatTurn[] => [...ASKED_CO, ...reply(aid(), BILL, text)];
+  const ANSWERED_CO = answered(BILL.no);
 
-  it("Colorado: calculates once the visitor has answered", async () => {
-    const waiting = createTools(undefined, ASKED_CO);
-    // Before the question a "no" to a bill isn't the visitor's. Within one answer it stands, whatever the next call says.
-    for (const args of [aid({ [HEAT_NY]: false }), aid(), call(CO, RENT_CO, adult), aid({ [HEAT_NY]: true })]) expect(await compute(args, waiting)).toMatchObject({ kind: ASK, error: OWN_BILL });
-    for (const output of ["snap_benefit", "snap_excess_shelter_deduction", "snap_standard_utility_allowance"]) expect(await lookup(output, aid(), createTools(undefined, ASKED_CO)), output).toMatchObject({ kind: ASK, error: OWN_BILL });
-    for (const [args, amount] of [...CALLS.map((one) => [one, 73] as const), [aid({}, ill), 251], [aid({ [HEAT_NY]: false }, ill), 251]] as const) {
-      expect(benefit(await compute(args, createTools(undefined, ANSWERED_CO))), JSON.stringify(args)).toBe(amount);
-      expect((await lookup("snap_benefit", args, createTools(undefined, ANSWERED_CO))).value).toBe(amount);
+  it.each([
+    [CA, RENT, HEAT_CA, 92, 291], [CO, RENT_CO, HEAT_NY, 73, 251], [NY, RENT_NY, HEAT_NY, 47, 253],
+  ] as Array<[string, Facts, string, number, number]>)("%s without assistance keeps the service call and answer", async (slug, rent, slot, no, yes) => {
+    for (const pays of [false, true]) {
+      const args = call(slug, { ...rent, ...(pays && { [slot]: true }) }, adult);
+      const direct = await computeProgram({ ...args, program: getProgram(slug)! });
+      const result = await compute(args, createTools(undefined, PLAIN_CO));
+      expect(result.outputs).toEqual(direct.outputs);
+      expect(result.applied.facts_applied).toEqual(direct.applied.facts_applied);
+      expect(benefit(result)).toBe(pays ? yes : no);
     }
-    // Without a chat the call's own word counts.
-    expect((await compute(aid())).error).toBe(OWN_BILL);
-    expect(benefit(await compute(aid({ [HEAT_NY]: false })))).toBe(73);
   }, 60_000);
 
-  const AGAIN = (question: string) => `Axiom can't give an amount without this: ${question} If you don't know, your State's SNAP office can work it out.`;
-  const PAYS = aid({ [HEAT_NY]: true });
-
-  it("Colorado: only the visitor's own no settles the bill, however a call puts it", async () => {
-    for (const reply of ["I don't know.", "I don\u2019t know", "Not sure.", "No idea.", "I have to ask my landlord.", "What about Medicaid?", "How much would it be if I earned $200 more?", "My prescriptions are covered.", "It's included.", "Just rent and a phone."]) {
-      // A "yes" in the call isn't the visitor's either.
-      for (const args of [...CALLS, PAYS]) expect(await compute(args, createTools(undefined, answered(reply))), `${reply} ${JSON.stringify(args.facts)}`).toMatchObject({ kind: ASK, error: AGAIN(OWN_BILL) });
+  it("uses only the ready facts, including when the call omits or contradicts them", async () => {
+    for (const [who, form] of [[adult, BILL], [old, HELP], [ill, HELP]] as const) {
+      for (const value of [false, true]) {
+        const args = aid({ [AID_CO]: value, [HEAT_NY]: true }, who);
+        expect(await compute(args, createTools(undefined, PLAIN_CO))).toMatchObject({ kind: ASK, error: form.question });
+        expect(await compute(call(CO, RENT_CO, who), createTools(undefined, ASKED_CO))).toMatchObject({ kind: ASK, error: form.question });
+        const chat = [...PLAIN_CO, ...reply(args, form, value ? form.no : form.yes)];
+        if (form === HELP && value) {
+          expect(await compute(args, createTools(undefined, chat))).toMatchObject({ kind: ASK, error: BILL.question });
+          chat.push(...reply(args, BILL, BILL.no));
+        }
+        for (const facts of [{ [HEAT_NY]: value, [AID_CO]: value }, {}] as Facts[]) {
+          const sent = call(CO, { ...RENT_CO, ...facts }, who);
+          const tools = createTools(undefined, chat);
+          expect(benefit(await compute(sent, tools))).toBe(value ? 73 : 251);
+          expect((await lookup("snap_benefit", sent, tools)).value).toBe(value ? 73 : 251);
+        }
+      }
     }
-    for (const reply of ["No", "nope, all in the rent", "No, nobody.", "We don\u2019t pay for that separately, the bills go to the owner.", "My landlord handles both heating and cooling.", "I never pay for heat or cooling.", "Heat is in my rent and I have no AC."]) {
-      expect(benefit(await compute(CALLS[0], createTools(undefined, answered(reply)))), reply).toBe(73);
-      expect(await compute(PAYS, createTools(undefined, answered(reply))), reply).toMatchObject({ kind: ASK, error: AGAIN(OWN_BILL) });
-    }
-    // The question stands also where nobody but the call had spoken of the help, and a later call leaves it out.
-    const unnamed: ChatTurn[] = [...PLAIN_CO, { role: "assistant", text: OWN_BILL }, { role: "user", text: "I don't know." }];
-    expect(await compute(call(CO, RENT_CO, adult), createTools(undefined, unnamed))).toMatchObject({ kind: ASK, error: AGAIN(OWN_BILL) });
-    expect((await compute(PAYS, createTools(undefined, answered("Yes.")))).applied.facts_applied).toMatchObject({ [AID_CO]: true, [HEAT_NY]: true });
-    for (const reply of ["Yes", "Yes, I pay Xcel.", "Heat isn't included in my rent.", "No, but I pay for the AC.", "Yes, but I don't know how much."]) {
-      expect(benefit(await compute(PAYS, createTools(undefined, answered(reply)))), reply).toBe(251);
-      expect(await compute(aid(), createTools(undefined, answered(reply))), reply).toMatchObject({ kind: ASK });
-    }
-    const { hint } = await compute(aid(), createTools(undefined, ASKED_CO));
-    expect(hint).toContain(`with ${AID_CO} as the user said it`);
-    expect(hint).not.toContain(`leave ${AID_CO} out`);
+    expect(benefit(await compute(call(CO, {}, adult), createTools(undefined, ASKED_CO)))).toBe(298);
   }, 120_000);
 
-  it("Colorado: a no to one of heating and cooling leaves the other one to ask for", async () => {
-    for (const [reply, question] of [["Heat is in my rent.", COOLING], ["I never pay for heat.", COOLING], ["I have no AC.", HEATING_TOO]]) {
-      const chat = answered(reply);
-      for (const args of [...CALLS, PAYS]) expect(await compute(args, createTools(undefined, chat)), reply).toMatchObject({ kind: ASK, error: question });
-      const then = (text: string): ChatTurn[] => [...chat, { role: "assistant", text: question }, { role: "user", text }];
-      for (const args of CALLS) expect(benefit(await compute(args, createTools(undefined, then("No.")))), reply).toBe(73);
-      expect(benefit(await compute(PAYS, createTools(undefined, then("Yes."))))).toBe(251);
-      for (const args of [aid(), PAYS]) expect(await compute(args, createTools(undefined, then("I don't know."))), reply).toMatchObject({ kind: ASK, error: AGAIN(question) });
+  it("keeps opposite answers for both households, in either direction", async () => {
+    for (const form of [BILL, HELP]) {
+      const who = (member_age: number) => aid({}, { ...(form === HELP ? old : adult), member_age });
+      const [one, two] = form === HELP ? [who(70), who(80)] : [who(40), who(22)];
+      const chat = [...ASKED_CO, ...reply(one, form, form.no)];
+      if (form === HELP) chat.push(...reply(one, BILL, BILL.no));
+      expect(await compute(two, createTools(undefined, chat))).toMatchObject({ kind: ASK, error: form.question });
+      chat.push(...reply(two, form, form.yes));
+      for (const args of [one, two, one, two]) {
+        const result = await compute(args, createTools(undefined, chat));
+        expect(benefit(result)).toBe(args === one ? 73 : 251);
+        chat.push({ role: "assistant", text: "Done.", calls: [{ args, result }] }, { role: "user", text: "Back to the other household." });
+      }
     }
-  }, 120_000);
-
-  it("Colorado: the newest answer counts, and only for the household of its question", async () => {
-    const later = (...turns: string[]): ChatTurn[] => [...ANSWERED_CO, ...turns.map((text, i): ChatTurn => ({ role: i % 2 ? "user" : "assistant", text }))];
-    expect(await compute(aid(), createTools(undefined, later("$73", "Sorry, I do pay for the AC.")))).toMatchObject({ kind: ASK });
-    expect(benefit(await compute(PAYS, createTools(undefined, later("$73", "Sorry, I do pay for the AC."))))).toBe(251);
-    expect(benefit(await compute(aid(), createTools(undefined, later("$73", "Sorry, I do pay for the AC.", "$251", "I was wrong: heating and cooling are in my rent."))))).toBe(73);
-
-    // As the page sends it: each of the app's turns with its calls.
-    const said = (content: string) => ({ role: "user", content });
-    const app = (args: ReturnType<typeof call>, result: Result, content = result.error ?? "$73 a month.") => ({ role: "assistant", content, toolInvocations: [{ state: "result", toolCallId: "a", toolName: "compute", args, result }] });
-    const [first, second] = [said("SNAP in Colorado? No savings, nobody is disabled. I got LEAP."), said("No.")];
-    const question = await compute(aid(), createTools(undefined, chatTurns([first])));
-    expect(question).toMatchObject({ kind: ASK, error: OWN_BILL });
-    const mine = [first, app(aid(), question), second];
-    const answer = await compute(aid(), createTools(undefined, chatTurns(mine)));
-    expect(benefit(answer)).toBe(73);
-    const next = chatTurns([...mine, app(aid(), answer), said("And my daughter? She gets LEAP too.")]);
-    const daughters: Array<[string, ReturnType<typeof call>]> = [
-      ["another size", call(CO, { ...RENT_CO, other_gain_or_benefit_payments: 1500, [AID_CO]: true }, adult, adult)],
-      ["another age", aid({}, { member_age: 22 })],
-    ];
-    for (const [what, args] of daughters) {
-      expect(await compute(args, createTools(undefined, next)), what).toMatchObject({ kind: ASK, error: AGAIN(OWN_BILL) });
-      expect(await compute({ ...args, facts: { ...args.facts, ...({ [HEAT_NY]: false } as Facts) } }, createTools(undefined, next)), what).toMatchObject({ kind: ASK });
-    }
-    // The visitor's own household, also with other income, and after the answer for the other one.
-    expect(benefit(await compute(aid(), createTools(undefined, next)))).toBe(73);
-    expect(benefit(await compute(aid({ other_gain_or_benefit_payments: 1109 }), createTools(undefined, next)))).toBeLessThan(73);
-    const both = chatTurns([...mine, app(aid(), answer), said("And my daughter? She gets LEAP too."), app(daughters[1][1], await compute(daughters[1][1], createTools(undefined, next))), said("Yes, she pays Xcel.")]);
-    expect(benefit(await compute(aid({ [HEAT_NY]: true }, { member_age: 22 }), createTools(undefined, both)))).toBe(251);
-    expect(benefit(await compute(aid(), createTools(undefined, both)))).toBe(73);
-    // A no that came with a question for another State isn't one for Colorado.
-    const elsewhere = chatTurns([said("SNAP? No savings, nobody is disabled. Heating and cooling are in my rent."), app(call(NY, RENT_NY, adult), { applied: { notes: [] }, outputs: [] }, "$47 a month."), said("And in Colorado, with LEAP?")]);
-    expect(await compute(aid(), createTools(undefined, elsewhere))).toMatchObject({ kind: ASK, error: OWN_BILL });
-  }, 120_000);
-
-  it("Colorado: a no to both heating and cooling counts unasked, and a part of it doesn't", async () => {
-    const told = (text: string) => createTools(undefined, [{ role: "user", text: `SNAP in Colorado? I have no savings and nobody is disabled. ${text}` }]);
-    for (const text of ["I got LEAP. Heating and cooling are in my rent.", "I got LEAP and all heating and cooling are included in rent, how much would I get?", "I got LEAP. All utilities are included.", "LEAP paid, but I don't pay for heating or cooling."]) {
-      for (const args of CALLS) expect(benefit(await compute(args, told(text))), text).toBe(73);
-    }
-    for (const text of ["I got LEAP. Heat is in my rent.", "I got LEAP. Heating and cooling aren't included in my rent.", "I got LEAP. I'm not sure whether heating and cooling are included.", "I got LEAP. Utilities are $90."]) {
-      expect(await compute(aid({ [HEAT_NY]: false }), told(text)), text).toMatchObject({ kind: ASK, error: OWN_BILL });
-    }
-  }, 120_000);
-
-  it("Colorado: asks where the visitor has spoken of the help and the call leaves it out", async () => {
-    const told = (text: string) => createTools(undefined, [{ role: "user", text: `SNAP in Colorado? I have no savings. ${text}` }]);
-    for (const text of ["Nobody is disabled. I got LEAP.", "nobody is disabled, and leap paid some of it", "Nobody is disabled. I get energy assistance.", "Nobody is disabled. LIHEAP helped me."]) {
-      expect(await compute(call(CO, RENT_CO, adult), told(text)), text).toMatchObject({ kind: ASK, error: OWN_BILL });
-      // For somebody older the help decides by itself.
-      for (const more of [{}, { [HEAT_NY]: false }] as Facts[]) expect(await compute(call(CO, { ...RENT_CO, ...more }, old), told(text)), text).toMatchObject({ kind: ASK, error: LEAP });
-    }
-    // Energy EBT is such help too, by each of its names.
-    for (const text of ["I received $100 in Energy EBT for heating.", "I get e-EBT.", "EEBT paid some of it.", "energy-ebt helps me", "I got an Energy E-EBT payment."]) {
-      for (const [person, error] of [[adult, OWN_BILL], [old, LEAP]] as const) expect(await compute(call(CO, RENT_CO, person), told(`Nobody else is disabled. ${text}`)), text).toMatchObject({ kind: ASK, error });
-    }
-    expect(benefit(await compute(call(CO, RENT_CO, old), told("Nobody else is disabled. I have an EBT card.")))).toBe(73);
-    // A call that denies what the visitor has named doesn't settle it, and neither does one that states what they have denied.
-    const help = (value: boolean) => call(CO, { ...RENT_CO, [AID_CO]: value }, old);
-    expect(benefit(await compute(help(true), told("I'm 70 and disabled. I got LEAP.")))).toBe(251);
-    expect(await compute(help(false), told("I'm 70 and disabled. I got LEAP."))).toMatchObject({ kind: ASK, error: LEAP });
-    expect(benefit(await compute(help(false), told("I'm 70 and disabled. I never got LEAP.")))).toBe(73);
-    expect(await compute(help(true), told("I'm 70 and disabled. I never got LEAP."))).toMatchObject({ kind: ASK, error: LEAP });
-    expect(await compute(call(CO, { ...RENT_CO, [AID_CO]: false }, adult), told("Nobody is disabled. I got LEAP."))).toMatchObject({ kind: ASK, error: OWN_BILL });
-    const replied = (text: string) => createTools(undefined, [{ role: "user", text: "SNAP in Colorado? I'm 70 and disabled and have no savings. I got LEAP." }, { role: "assistant", text: LEAP }, { role: "user", text }]);
-    for (const [text, no, yes] of [["Yes", ASK, 251], ["No", 73, ASK], ["I don't know", ASK, ASK], ["About $15", 73, ASK]] as const) {
-      expect([await compute(help(false), replied(text)), await compute(help(true), replied(text))].map((result) => result.kind ?? benefit(result)), text).toEqual([no, yes]);
-    }
-    for (const [args, amount] of [[call(CO, RENT_CO, adult), 73], [call(CO, RENT_CO, old), 73], [call(CO, { ...RENT_CO, [HEAT_NY]: true }, old), 251]] as const) expect(benefit(await compute(args, told("Nobody else is disabled. It was a leap year.")))).toBe(amount);
   }, 60_000);
 
   it("Colorado: tells no allowance that hangs on the answer, and no source of a figure that is left out", async () => {
@@ -271,7 +292,7 @@ describe.skipIf(!engineAvailable())("results that turn on a heating allowance, o
       const args = call(CO, { household_shelter_costs_incurred: 300, ...facts }, adult);
       return Promise.all([compute({ ...args, extra_outputs: [ALLOWANCE, NAME, "snap_net_income"] }, tools), compute(args, tools), lookup("snap_benefit", args, tools), lookup("snap_net_income", args, tools)]);
     };
-    const paid = await run({ [HEAT_NY]: true, [AID_CO]: true });
+    const paid = await run({ [HEAT_NY]: true, [AID_CO]: true }, answered(BILL.yes));
     const amount = valueOf(ALLOWANCE, paid[0]) as number;
     expect(amount).toBeGreaterThan(300);
     for (const result of paid) expect(result.applied.added_allowances).toEqual([expect.objectContaining({ added: [{ rule: ALLOWANCE, amount }] })]);
@@ -295,50 +316,37 @@ describe.skipIf(!engineAvailable())("results that turn on a heating allowance, o
     expect(valueOf(ALLOWANCE, (await run({ [AID_CO]: true }, ANSWERED_CO))[0])).toBe(0);
   }, 60_000);
 
-  it("Colorado: an allowance with a condition waits for the answer too, and a table value doesn't", async () => {
-    const [STANDARD, LIMITED, ONE] = ["standard", "limited", "individual"].map((kind) => `snap_${kind}_utility_allowance_state_option`);
-    const [electricity, water] = [{ household_pays_electricity_utility_cost: true }, { household_pays_water_utility_cost: true }];
-    for (const [name, more] of [[STANDARD, {}], [LIMITED, { ...electricity, ...water }], [ONE, electricity]] as Array<[string, Facts]>) {
-      expect((await lookup(name, aid(more), createTools(undefined, ANSWERED_CO))).value === 0, name).toBe(name === STANDARD);
-      for (const args of [aid(more), aid({ ...more, [HEAT_NY]: false }), call(CO, { ...RENT_CO, ...more }, adult)]) expect(await lookup(name, args, createTools(undefined, ASKED_CO)), name).toMatchObject({ kind: ASK, error: OWN_BILL });
+  it("checks conditional allowances but leaves the table available", async () => {
+    for (const slug of [CO, CA, NY]) {
+      for (const kind of ["standard", "limited", "individual"]) {
+        const name = `snap_${kind}_utility_allowance_state_option`;
+        const conditional = getProgram(slug)!.outputs.find((o) => o.name === name)!.zero_unless?.length;
+        const args = call(slug, {}, { member_age: 70 });
+        const result = await lookup(name, args, createTools(undefined, ASKED_CO));
+        if (conditional) expect(result).toMatchObject({ kind: "age_contradicts_answer" });
+        else expect(result.value).toEqual(expect.any(Number));
+        if (slug !== CO) continue;
+        const costs = { household_pays_electricity_utility_cost: kind !== "standard", household_pays_water_utility_cost: kind === "limited" };
+        const tools = createTools(undefined, ASKED_CO);
+        expect(await lookup(name, aid(costs), tools)).toMatchObject({ kind: ASK, error: OWN_BILL });
+        expect((await lookup("snap_maximum_allotment", aid(), tools)).value).toBe(298);
+        const value = (await lookup(name, aid(costs), createTools(undefined, ANSWERED_CO))).value;
+        expect(value === 0).toBe(kind === "standard");
+      }
     }
-    const amount = (await lookup(STANDARD, PAYS, createTools(undefined, answered("Yes.")))).value as number;
-    expect(amount).toBeGreaterThan(300);
-    // Without such help nothing is asked, also of somebody who only wants to know the allowance.
-    const PLAIN: ChatTurn[] = [{ role: "user", text: "How much is Colorado's heating allowance in SNAP?" }];
-    for (const chat of [PLAIN, PLAIN_CO]) expect((await lookup(STANDARD, call(CO, { [HEAT_NY]: true }, adult), createTools(undefined, chat))).value).toBe(amount);
-    expect((await lookup(LIMITED, call(CO, {}, adult), createTools(undefined, PLAIN))).value).toBe(0);
-    // Once the question stands, none of them is given in the same answer, and a table value is.
-    const waiting = createTools(undefined, ASKED_CO);
-    const question = await compute(aid(), waiting);
-    for (const name of [STANDARD, LIMITED, ONE]) expect(await lookup(name, PAYS, waiting), name).toMatchObject({ kind: ASK, error: OWN_BILL });
-    const table = await lookup("snap_maximum_allotment", aid(), waiting);
-    expect(table.value).toBe(298);
-    // Nor does the app write one of them beside the question, from a call that ran at the same time.
-    const other = call(CO, { ...RENT_CO, [HEAT_NY]: true }, adult);
-    const calls: Array<{ toolName: string; args: object; result: object }> = [{ toolName: "compute", args: aid(), result: question }, { toolName: "lookup_value", args: { ...other, output: STANDARD }, result: await lookup(STANDARD, other, createTools(undefined, PLAIN_CO)) }, { toolName: "lookup_value", args: { ...aid(), output: "snap_maximum_allotment" }, result: table }];
-    expect(await shown(calls, `The allowance is $${amount}.`)).toBe(`${OWN_BILL}\n\nSNAP maximum allotment for 1 person: $298 a month.`);
   }, 120_000);
 
-  it("Colorado: a question on the bill and the month's earnings in one message needs both answers", async () => {
-    const WEEKLY = { ...adult, member_weekly_wages: 200 };
-    const costs = { household_shelter_costs_incurred: 450, [AID_CO]: true };
-    const both = await compute(call(CO, costs, WEEKLY), createTools(undefined, ASKED_CO));
-    expect(both.kind).toBe("fact_missing");
-    expect(both.error).toMatch(/^Do you pay, or expect to pay, for heating or cooling .* How much does your household earn in a month in all/);
-    const replied = (reply: string): ChatTurn[] => [...ASKED_CO, { role: "assistant", text: both.error! }, { role: "user", text: reply }];
-    const after = (reply: string, more: Facts) => compute(call(CO, { ...costs, ...more }, WEEKLY), createTools(undefined, replied(reply)));
-    const earned = { snap_countable_earned_income: 930 };
-    // Only the earnings: the bill is still open, whatever the call says of it.
-    for (const more of [{}, { [HEAT_NY]: false }, { [HEAT_NY]: true }] as Facts[]) expect(await after("Not much, about $930 a month", { ...earned, ...more })).toMatchObject({ kind: ASK, error: AGAIN(OWN_BILL) });
-    // Only the bill: the earnings are.
-    const open = await after("No.", {});
-    expect(open.error).toContain("How much does your household earn in a month in all");
-    expect(open.error).not.toContain("Do you pay, or expect to pay");
-    const [no, yes] = [await after("No. About $930 a month.", earned), await after("Yes, and about $930 a month", { ...earned, [HEAT_NY]: true })].map(benefit) as number[];
-    expect(no).toBeGreaterThan(0);
-    expect(yes).toBeGreaterThan(no);
-  }, 120_000);
+  it("asks for the bill and earnings in separate turns", async () => {
+    const person = { ...adult, member_weekly_wages: 200 };
+    const args = call(CO, { household_shelter_costs_incurred: 450, [AID_CO]: true }, person);
+    expect(await compute(args, createTools(undefined, ASKED_CO))).toMatchObject({ kind: ASK, error: OWN_BILL });
+    const after = (text: string) => createTools(undefined, [...ASKED_CO, ...reply(args, BILL, text)]);
+    const earnings = await compute(args, after(BILL.no));
+    expect(earnings.error).toMatch(/^How much does your household earn/);
+    expect(earnings.error).not.toContain(OWN_BILL);
+    const paid = { ...args, facts: { ...args.facts, snap_countable_earned_income: 930, [HEAT_NY]: true } };
+    expect((await compute(paid, after("I make $930. No, I don't own a farm."))).error).toContain(OWN_BILL);
+  }, 60_000);
 
   it("leaves out a figure that differs behind a benefit that doesn't, and only that one", async () => {
     const figure = "snap_excess_shelter_deduction";

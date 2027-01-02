@@ -527,7 +527,7 @@ describe("the answer", () => {
     // SNAP's first month is spoken of as without it.
     const first = result("us-ca-snap", { outputs: [{ name: "snap_benefit", value: null }], not_calculated: { outputs: ["snap_benefit"] }, taken_as_given: { result: "The first month", facts: "A" } });
     const applied = await shown([...first, ...refused, text("**$298**"), ...END], "I just applied for CalFresh. How much, and do I get the EITC?");
-    expect(applied).toMatch(/^\*\*\$298\*\*\n\nAxiom can't calculate the part of the first month yet\. /);
+    expect(applied).toMatch(/^Axiom can't calculate the part of the first month yet\. /);
     expect(applied.endsWith(`\n\n${CREDITS_ANSWER}`)).toBe(true);
   });
 

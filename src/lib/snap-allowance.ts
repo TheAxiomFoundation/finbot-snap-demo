@@ -7,22 +7,15 @@
  *   rent. No rule here reads the assistance, so the app asks for it.
  * - New York's rules here count no allowance for a household that pays only for
  *   excess heating or cooling. In public housing it counts.
- * - Colorado's rules here count the allowance for everybody who got help with
- *   energy costs. By itself that help brings it only to a household with
- *   somebody 60 or over or disabled, so the app asks the others for a bill of
- *   their own. Only the visitor's own word settles that, whatever a call says
- *   (snap-own-words.ts). A household with somebody older or disabled is asked
- *   about the help where the visitor has spoken of it and the call doesn't say
- *   the same.
- *
- * A second calculation, with the allowance, shows which results differ
- * (snap-needs.ts).
+ * - In Colorado a mention opens the comparison. Only the household's
+ *   answers to the displayed questions supply facts to the calculation.
  */
+import { BILL, HELP, energyQuestion } from "./copy";
+import { homeKey, homeLabel } from "./snap-members";
 import type { BuildOptions, Facts } from "./request-builder";
-import { apart, ENERGY_AID } from "./snap-added-facts";
-import { memberFacts, type ChatTurn } from "./snap-household";
+import { ENERGY_AID } from "./snap-added-facts";
+import { memberFacts, type ChatTurn, type Household } from "./snap-household";
 import type { Need } from "./snap-needs";
-import { BILL_QUESTIONS, billAsked, billSaid, helpSaid, homeOf, LEAP_QUESTION } from "./snap-own-words";
 
 export const ENERGY_AID_QUESTION =
   "This month or in the 12 months before, did LIHEAP, or a similar program that helps low-income households with heating or cooling, pay more than $20 to you or on your behalf? Your county may have put it on your EBT card. A discount on electricity for light and appliances doesn't count.";
@@ -72,44 +65,105 @@ function withoutNoToAid(options: BuildOptions): BuildOptions {
 /** A call without a "no" that isn't the visitor's: in a chat that hasn't come to energy assistance yet. */
 export const withoutUnaskedNo = (options: BuildOptions, chat?: readonly ChatTurn[]) => (chat && !spokenOfAid(chat) ? withoutNoToAid(options) : options);
 
-const homeIn = ({ program, facts, members }: BuildOptions) => homeOf({ program: program.slug, facts, members });
-/** What is still to be asked of a bill in Colorado, or null. In a chat the visitor's own word counts, and one that the
- *  call contradicts is asked for again. A call's "yes" stands by itself only where nobody has spoken of it yet. */
-function billOpen(options: BuildOptions, chat?: readonly ChatTurn[]): keyof typeof BILL_QUESTIONS | null {
-  const everyone = memberFacts(options);
-  const pays = says(everyone, OWN_HEATING, true);
-  if (!chat) return pays || says(everyone, OWN_HEATING, false) ? null : "open";
-  const said = billSaid(chat, homeIn(options)) ?? "yes";
-  return said !== "yes" && said !== "no" ? said : pays === (said === "yes") ? null : "open";
+// A reason to compare, never a yes or a no. EBT and the expense can come in either order.
+export function mentionsAid(text: string): boolean {
+  if (/\b(l[. -]?e[. -]?a[. -]?p(?! years?\b)|l[. -]?i[. -]?h[. -]?e[. -]?a[. -]?p|heap|e(?:nergy)?[ -]?ebt|energy (?:electronic )?benefits?|heat and eat)\b/i.test(text)) return true;
+  return /\b(heat\w*|cool\w*|energy|utilit\w*|electric\w*|power|gas|fuel|propane|furnace|xcel|winter fuel|air conditioning|a\/?c)\b/i.test(text)
+    && /\b(ebt|help\w*|assist\w*|aid|support|subsid\w*|credits?|grant\w*|program\w*|rebate\w*|discount\w*|voucher\w*|relief|applied|covered by|paid (?:for (?:me|us)|by)|(?:county|state|they|program) (?:pays?|paid|covers?)|(?:got|received) (?:a )?(?:payment|\$[\d,.]+ (?:for|toward)))\b/i.test(text);
 }
-/** Whether the amount hangs on a bill, because the help with energy costs brings no allowance by itself. */
-function hangsOnBill(options: BuildOptions, chat: readonly ChatTurn[] = []): boolean {
-  const everyone = memberFacts(options);
-  const help = helpSaid(chat, homeIn(options));
-  return !older(everyone) && (says(everyone, CO_AID, true) || help === "yes" || help === "open" || (help !== "no" && billAsked(chat, homeIn(options))));
-}
-/** Whether it hangs on the help, and the call doesn't say what the visitor has said of it. */
-function hangsOnHelp(options: BuildOptions, chat: readonly ChatTurn[] = []): boolean {
-  const everyone = memberFacts(options);
-  const help = helpSaid(chat, homeIn(options));
-  return older(everyone) && !says(everyone, OWN_HEATING, true) && help !== undefined && (help === "open" || says(everyone, CO_AID, true) !== (help === "yes"));
+type Call = Household & { program: string };
+const named = (call: Household) => [call.facts, ...(call.members ?? []).map((m) => m.facts)]
+  .some((facts) => facts && (Object.hasOwn(facts, CO_AID) || Object.hasOwn(facts, ENERGY_AID)));
+const normalized = (text: string) => text.trim().replace(/\.$/, "").trim().replace(/\s+/g, " ").toLowerCase();
+export function readyAnswer(form: typeof BILL, text: string): boolean | undefined {
+  const reply = normalized(text);
+  return reply === normalized(form.yes) ? true : reply === normalized(form.no) ? false : undefined;
 }
 
-/** A call without help that brings no allowance: once it's settled that there's no bill either. */
-export function withoutIdleAid(options: BuildOptions, chat?: readonly ChatTurn[]): BuildOptions {
-  const everyone = memberFacts(options);
-  return options.program.slug === "us-co-snap" && says(everyone, CO_AID, true) && !older(everyone) && !says(everyone, OWN_HEATING, true) && !billOpen(options, chat) ? withFacts(options, { [CO_AID]: false }) : options;
+/** A core tool call can precede the assistant's text in a separate message.
+ * Only the question actually shown binds the next reply to that call. */
+export function energyHistory(chat: readonly ChatTurn[]) {
+  const answers = new Map<string, Map<typeof BILL, boolean>>();
+  let raised = false;
+  let pending: { form: typeof BILL; key: string; text: string } | undefined;
+  let calls: NonNullable<ChatTurn["calls"]> = [];
+  for (const [index, turn] of chat.entries()) {
+    if (turn.role === "user") {
+      raised ||= mentionsAid(turn.text);
+      // A retraction can reopen the last household's form. It supplies no fact.
+      if (!pending && /\b(sorry|correction|actually|mistake|wrong|take that back|change (my|our) answer)\b/i.test(turn.text)) {
+        const homes = new Set(calls.flatMap(({ args }) => args ? [homeKey(args as Call)] : []));
+        const [home] = homes;
+        const next = chat[index + 1];
+        if (homes.size === 1 && (!next || next.calls?.some(({ args }) => args && homeKey(args as Call) === home))) answers.delete(home);
+      }
+      calls = [];
+      if (!pending) continue;
+      const { form, key } = pending;
+      const answer = readyAnswer(form, turn.text);
+      if (answer !== undefined) {
+        const own = answers.get(key) ?? new Map();
+        answers.set(key, own.set(form, answer));
+        pending = undefined;
+      }
+      continue;
+    }
+    calls = [...calls, ...(turn.calls ?? [])];
+    raised ||= calls.some(({ args }) => named((args ?? {}) as Household));
+    const form = energyQuestion(turn.text);
+    if (!form) {
+      if (turn.text) pending = undefined;
+      continue;
+    }
+    raised = true;
+    const question = turn.text.split("\n\n").find((line) => line.includes(form.question))!;
+    const labeled = calls.filter(({ args }) => args && question.startsWith(`${homeLabel(args as Call)} — `));
+    const keys = new Map((labeled.length ? labeled : calls).flatMap(({ args, result }) => {
+      const call = args as Call;
+      const reply = result as { error?: string; extra_outputs_errors?: { error?: string }[] };
+      const matches = [reply, ...(reply?.extra_outputs_errors ?? [])].some((item) => item?.error?.includes(form.question) && question.includes(item.error));
+      return call?.program === "us-co-snap" && matches ? [[homeKey(call), homeLabel(call)] as const] : [];
+    }));
+    if (keys.size === 1) {
+      const [[key, label]] = keys;
+      pending = { form, key, text: `${label} — ${form.question}` };
+    } else if (keys.size || pending?.form !== form) pending = undefined;
+  }
+  return { raised, answers, pending };
+}
+
+/** Aid alone can change the allowance only for a qualifying member. Otherwise
+ * the bill decides. Compare with and without the allowance before asking. */
+export function coloradoEnergy(options: BuildOptions, history: ReturnType<typeof energyHistory>): { options: BuildOptions; energy?: Need } {
+  if (options.program.slug !== "us-co-snap") return { options };
+  history.raised ||= named(options);
+  if (!history.raised) return { options };
+  const own = history.answers.get(homeKey(options));
+  const aid = older(memberFacts(options)) ? own?.get(HELP) : false;
+  const bill = own?.get(BILL);
+  const form = aid === undefined && !bill ? HELP : bill === undefined && !aid ? BILL : undefined;
+  const settled = withFacts(options, { [CO_AID]: aid === true, [OWN_HEATING]: bill === true });
+  if (!form) return { options: settled };
+  return {
+    options: settled,
+    energy: {
+      programs: ["us-co-snap"], open: () => true,
+      other: (one) => withFacts(one, { [form === HELP ? CO_AID : OWN_HEATING]: true }),
+      answer: "ask", kind: "energy_aid_missing", says: form.question, figure: figureAsks(form.question),
+      hint: "After the next message repeat this call with the same household, including everyone's ages. The app reads the chosen answer.",
+    },
+  };
 }
 
 /** The same household with these facts in place of what was stated for them. */
 export function withFacts(options: BuildOptions, counted: Facts): BuildOptions {
-  const { program, facts, members } = options;
+  const { facts, members } = options;
   // A member's copy of a household fact would no longer be the same.
-  const own = (stated: Facts = {}) => Object.fromEntries(Object.entries(apart(program.slug, stated).rules).filter(([name]) => !Object.hasOwn(counted, name)));
+  const own = (stated: Facts = {}) => Object.fromEntries(Object.entries(stated).filter(([name]) => !Object.hasOwn(counted, name)));
   return { ...options, facts: { ...own(facts), ...counted }, members: members?.map((member) => ({ ...member, facts: own(member.facts) })) };
 }
 
-/** The three States' cases, for the table of facts that need another one (snap-needs.ts). */
+/** California and New York, for the table of facts that need another one (snap-needs.ts). */
 export const HEATING: readonly Need[] = [
   {
     programs: ["us-ca-snap"],
@@ -137,26 +191,5 @@ export const HEATING: readonly Need[] = [
     answer: "withhold",
     says: EXCESS_HEAT,
     figure: FIGURE_WITH_EXCESS_HEAT,
-  },
-  ...(Object.entries(BILL_QUESTIONS) as Array<[keyof typeof BILL_QUESTIONS, string]>).map(([part, question]): Need => ({
-    programs: ["us-co-snap"],
-    open: (_everyone, chat, options) => hangsOnBill(options, chat) && billOpen(options, chat) === part,
-    // With the allowance where the call has none, and without it where it has: also where it comes from a bill that the visitor hasn't spoken of.
-    other: (options) => withFacts(options, [CO_AID, OWN_HEATING].some((name) => says(memberFacts(options), name, true)) ? { [CO_AID]: false, [OWN_HEATING]: false } : { [CO_AID]: true }),
-    answer: "ask",
-    kind: "energy_aid_missing",
-    says: question,
-    figure: figureAsks(question),
-    hint: `After the user's next message call again with ${CO_AID} as the user said it, and with ${OWN_HEATING} true if they pay for heating or cooling, or false if they have said that they pay for neither. If they don't know, leave ${OWN_HEATING} out. If somebody is 60 or over or disabled, send snap_member_is_elderly_or_disabled true for that person.`,
-  })),
-  {
-    programs: ["us-co-snap"],
-    open: (_everyone, chat, options) => hangsOnHelp(options, chat),
-    other: (options) => withFacts(options, { [CO_AID]: !says(memberFacts(options), CO_AID, true) }),
-    answer: "ask",
-    kind: "energy_aid_missing",
-    says: LEAP_QUESTION,
-    figure: figureAsks(LEAP_QUESTION),
-    hint: `After the user's next message call again with ${CO_AID} true or false among the household's facts, as the user said it.`,
   },
 ];

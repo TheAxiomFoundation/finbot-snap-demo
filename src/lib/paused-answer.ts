@@ -1,45 +1,23 @@
 /**
- * What the server does with the text of an answer, beside the tools' own
- * refusals.
- *
- * - A refusal is the server's to state: the paused State's reply, or the
- *   tools' question, stands in the answer whatever the model writes.
- * - A refusal of a SNAP amount holds for that household in the whole answer:
- *   no other result of it stands beside the refusal, and no amount that the
- *   text has from elsewhere (beside-refusal.ts).
- * - Under every SNAP result it prints what the calculation took as given
- *   (snap-given.ts). When a tool withheld the first month, it says before that
- *   that the part can't be calculated yet, and whom to ask.
- * - After an answer with a figure behind California's SNAP benefit, but not the
- *   benefit, it writes the sentence on the State's smaller allowance, unless
- *   heating or cooling was stated.
- * - Under every federal tax result it prints that no credit is in it
- *   (withheld-results.ts). Above a result for the last year that an income tax's
- *   rules have, it says which year that is (last-year.ts).
- * - An answer in which a tool refused a credit or the alternative minimum tax
- *   ends with its reply. Where nothing was calculated beside it, a line that
- *   names one and holds a dollar amount is taken out.
- * - In an answer in which a tool refused a paused State's SNAP, a line with a
- *   SNAP word and a dollar amount is taken out. No other answer's text is
- *   changed.
- * - Earlier SNAP results for a paused State, earlier cash amounts and earlier
- *   credits leave the history of an open chat before the model reads it
- *   (withoutPausedResults).
- *
- * It reads words, not meaning: a SNAP amount the model writes from memory,
- * without a tool, still goes out.
+ * The server holds all assistant text until the last call can no longer
+ * withhold SNAP. A refusal gets only the app's reasons and standing results.
+ * Ordinary answers retain their assumptions and program disclosures.
+ * Earlier unavailable results are removed before the model reads the chat.
  */
 import type { StreamTextTransform, TextStreamPart, ToolSet } from "ai";
 
-import { figureLines, isFigure, saysNoMore, withoutRefusedAmounts } from "./beside-refusal";
+import { callOf, keyOf, resultLines } from "./beside-refusal";
 import { getProgram } from "./catalog";
 import { withYearSentence } from "./last-year";
 import { FIRST_MONTH_OFFICE, FIRST_MONTH_REASON, FULL_MONTH_ONLY, restsOnTaxableIncome, TAXABLE_INCOME_MISSING } from "./missing-number";
-import { isPaused, isSnapSlug, PAUSED_PROGRAMS, pausedReply, pausedSnapOf, pausedStatesIn } from "./paused-programs";
+import { isPaused, isSnapSlug, pausedReply, pausedSnapOf, pausedStatesIn } from "./paused-programs";
 import { THE_BENEFIT } from "./snap-cases";
 import { givenLines, type Given } from "./snap-given";
 import { isOtherResult } from "./snap-member-facts";
-import { isTableValue, SNAP_TABLE_VALUES, type ChatTurn } from "./snap-household";
+import { energyQuestion } from "./copy";
+import { energyHistory } from "./snap-allowance";
+import { homeLabel } from "./snap-members";
+import { isTableValue, type ChatTurn } from "./snap-household";
 import { STATE_NAMES } from "./state-names";
 import { creditsLine, incomeLine, REASONS, withoutWithheldResult } from "./withheld-results";
 
@@ -101,7 +79,7 @@ const calculatedFor = ({ toolName, args, result }: ToolOutcome) =>
 function snapResultFor(outcome: ToolOutcome): string | null {
   const program = calculatedFor(outcome);
   if (program?.program_id !== "snap") return null;
-  return outcome.toolName === "lookup_value" && SNAP_TABLE_VALUES.has(String(fields(outcome.result).name)) ? null : program.slug;
+  return outcome.toolName === "lookup_value" && isTableValue(program, String(fields(outcome.result).name)) ? null : program.slug;
 }
 
 // -- The chat's history ------------------------------------------------------
@@ -283,182 +261,131 @@ const SNAP_REFUSALS = new Set([
 const MEMBER_REFUSAL = "member_cannot_get_snap";
 /** The question on an age or a disability, for the assistant to correct or for the visitor to answer. */
 const AGE = "age_contradicts_answer";
-/** The questions for a fact that a stated one needs: no amount of that program stands beside one in its answer. */
 const WAITS = new Set(["care_costs_contradict_answer", "energy_aid_missing", "fact_missing"]);
 
-/** For streamText's experimental_transform. In a chat that speaks of SNAP the
- *  text of a step is held until the step is complete, as long as the tools may
- *  still refuse; any other chat streams as before. */
+/** Tool activity can stream immediately. Even a later step can refuse an
+ * amount, so no draft text goes out until all steps have finished. */
 export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], history: ToolOutcome[] = []): StreamTextTransform<TOOLS> {
-  const aboutSnap = chat.some((turn) => turn.role === "user" && SNAP.test(turn.text));
   return () => {
     const outcomes: ToolOutcome[] = [];
+    const draft: string[] = [];
     const paused = new Set<string>();
-    /** The last refusal for each program, and those for a member who can't get
-     *  SNAP. */
-    const refusals = new Map<string, string>();
-    const barred = new Map<string, string>();
-    /** Programs whose question (WAITS) stands for the rest of the answer. */
-    const asked = new Set<string>();
-    /** Refusals that a later call of the answer can correct, until it gives a result. */
-    const uncorrected = new Map<string, string>();
-    /** Programs with a SNAP result in this chat, and in this answer. */
-    const calculated = new Set(history.flatMap((outcome) => snapResultFor(outcome) ?? []));
-    const given: Array<Given & { program: string; from: ToolOutcome }> = [];
-    const refused = new Set<string>();
-    /** On SNAP's first month: a tool withheld it in this answer, a result for it
-     *  was calculated, and so was one for a full month. */
-    const month = { withheld: false, first: false, full: false };
-    let [wrote, smallerAllowance, benefit] = [false, false, false];
-    let closing: TextStreamPart<TOOLS> | undefined;
-    let held = "";
-    let sent = "";
-    const note = (outcome: ToolOutcome) => {
-      outcomes.push(outcome);
-      for (const slug of refusedIn(outcome)) paused.add(slug);
-      for (const reason of withheldIn(outcome)) refused.add(reason);
-      const { kind, program, error, taken_as_given, not_calculated, name, value, outputs, until_corrected, after_refusal } = fields(outcome.result);
-      if (kind === MEMBER_REFUSAL && until_corrected) uncorrected.set(String(program), String(error));
-      else if (kind === MEMBER_REFUSAL) barred.set(String(program), String(error));
-      if (SNAP_REFUSALS.has(String(kind))) refusals.set(String(program), String(error));
-      // An income tax waits for the taxable income, beside another result of the
-      // same call too. Once a call of the answer gave a result that rests on it,
-      // there's nothing to ask.
+    const withheld = new Set<string>();
+    const taxes = new Map<string, string>();
+    const calculated = new Set(history.filter(snapResultFor).map(keyOf));
+    const questions = new Map<string, ToolOutcome>();
+    const barred = new Map<string, ToolOutcome>();
+    const figures = new Map<string, ToolOutcome>();
+    const given: Given[] = [];
+    const months = new Map<string, { withheld: boolean; first: boolean; full: boolean }>();
+    let smallerAllowance = false;
+    let benefit = false;
+    const note = (one: ToolOutcome) => {
+      outcomes.push(one);
+      for (const slug of refusedIn(one)) paused.add(slug);
+      for (const reason of withheldIn(one)) withheld.add(reason);
+      const result = fields(one.result);
+      const { kind, error, taken_as_given, not_calculated, name, value, outputs, after_refusal } = result;
+      const tax = String(fields(one.args).program);
       const question = kind === TAXABLE_INCOME_MISSING ? error : fields(not_calculated).question;
-      const tax = String(fields(outcome.args).program);
-      if (question) refusals.set(tax, String(question));
-      else if ([{ name }, ...list(outputs)].some((one) => restsOnTaxableIncome(tax, String(one.name)))) calculated.add(tax);
-      // The tools wait for this question, so it's shown after a result too.
-      if (kind === "household_facts_missing" || kind === AGE || WAITS.has(String(kind))) calculated.delete(String(program));
-      if (WAITS.has(String(kind))) {
-        asked.add(String(program));
-        given.splice(0, given.length, ...given.filter((one) => one.program !== program));
+      if (question) taxes.set(tax, String(question));
+      else if ([{ name }, ...list(outputs)].some((o) => restsOnTaxableIncome(tax, String(o.name)))) calculated.add(tax);
+
+      if (getProgram(tax)?.program_id !== "snap") return;
+      const key = keyOf(one);
+      if (kind === MEMBER_REFUSAL) barred.set(key, one);
+      if (SNAP_REFUSALS.has(String(kind))) {
+        if (kind === "household_facts_missing" || kind === AGE) calculated.delete(key);
+        if (!WAITS.has(String(fields(questions.get(key)?.result).kind))) questions.set(key, one);
       }
-      const slug = snapResultFor(outcome);
-      if (slug && asked.has(slug)) return;
-      if (slug) calculated.add(slug);
-      if (slug && !(typeof name === "string" && isOtherResult(getProgram(slug)!, name))) {
-        uncorrected.delete(slug);
-        // A fuller call was looked at by itself, and gave a result.
-        if (after_refusal) barred.delete(slug);
+      for (const skipped of [result, ...list(result.extra_outputs_errors)]) {
+        if (skipped.figure_only) figures.set(key, { ...one, result: skipped });
       }
-      if (taken_as_given) given.push({ ...(taken_as_given as Given), program: slug ?? "", from: outcome });
-      const { facts_applied } = fields(fields(outcome.result).applied);
-      if (facts_applied && calculatedFor(outcome)?.slug === "us-ca-snap") {
+      const slug = snapResultFor(one);
+      if (slug && !isOtherResult(getProgram(slug)!, String(name))) {
+        calculated.add(key);
+        if (after_refusal || fields(barred.get(key)?.result).until_corrected) barred.delete(key);
+      }
+      if (taken_as_given) given.push({ ...taken_as_given as Given });
+      const { facts_applied } = fields(result.applied);
+      if (facts_applied && calculatedFor(one)?.slug === "us-ca-snap") {
         if (name === undefined || THE_BENEFIT.test(String(name))) benefit = true;
         else if (fields(facts_applied)[HEATING] !== true && WITH_UTILITIES.has(String(name))) smallerAllowance = true;
       }
-      if (slug) {
-        if (not_calculated) month.withheld = true;
-        if ([{ name, value }, ...list(outputs)].some((o) => FIRST_MONTH_RESULT.test(String(o.name)) && typeof o.value === "number")) month.first = true;
-        const { result = "", facts = "" } = (taken_as_given ?? {}) as Partial<Given>;
-        if (result.startsWith("$") && FIRST_MONTH_FACT.test(facts)) month.first = true;
-        else if (result.startsWith("$") && result !== "$0") month.full = true;
-      }
+      if (!slug) return;
+      const month = months.get(key) ?? { withheld: false, first: false, full: false };
+      months.set(key, month);
+      if (not_calculated) month.withheld = true;
+      if ([{ name, value }, ...list(outputs)].some((o) => FIRST_MONTH_RESULT.test(String(o.name)) && typeof o.value === "number")) month.first = true;
+      const { result: amount = "", facts = "" } = (taken_as_given ?? {}) as Partial<Given>;
+      if (amount.startsWith("$") && FIRST_MONTH_FACT.test(facts)) month.first = true;
+      else if (amount.startsWith("$") && amount !== "$0") month.full = true;
     };
-    /** The results whose reply ends the answer: a tool refused one in it. The line
-     *  under a federal tax says it for all of them. */
-    const withheld = () => (creditsLine(outcomes) ? [] : Object.keys(REASONS).filter((reason) => refused.has(reason)));
-    /** The refusals to show. Once the chat has a result for a program, only a
-     *  paused State's, a member's and the question are; the model reads the
-     *  others. */
-    const shown = () => [
-      ...[...paused].map(pausedReply),
-      ...new Set([...barred.values(), ...uncorrected.values()]),
-      ...[...refusals].flatMap(([program, text]) => (calculated.has(program) ? [] : [text])),
-    ];
-    /** The calls whose refusal stands. */
-    const refusedCalls = () => {
-      const open = new Set([...barred.keys(), ...uncorrected.keys(), ...asked, ...[...refusals.keys()].filter((program) => !calculated.has(program))]);
-      return outcomes.filter(({ result }) => (SNAP_REFUSALS.has(String(fields(result).kind)) || fields(result).kind === MEMBER_REFUSAL) && open.has(String(fields(result).program)));
-    };
-    /** Whether a result of the answer goes with one of them. */
-    const goesWith = (one: ToolOutcome, refused: readonly ToolOutcome[]) => {
-      const program = calculatedFor(one);
-      const name = String(fields(one.result).name);
-      // An allowance with a condition of its own is no table value, and waits for the question too.
-      const slug = snapResultFor(one) ?? (program && SNAP_TABLE_VALUES.has(name) && !isTableValue(program, name) ? program.slug : null);
-      if (!slug) return false;
-      if (asked.has(slug)) return true;
-      return !isOtherResult(getProgram(slug)!, String(fields(one.result).name)) && !isFigure(one, refused) && refused.some((other) => saysNoMore(one, other));
-    };
-    const release = (atEnd: boolean): string => {
-      let text = held;
-      held = "";
-      const replies = shown();
-      if ([...paused].some(isSnapSlug) && given.length === 0) {
-        text = text.split("\n").filter((line) => !(SNAP.test(line) && DOLLARS.test(line))).join("\n");
+    const write = () => {
+      const replies = [...paused].map(pausedReply);
+      const taxQuestions = [...taxes].flatMap(([slug, words]) => calculated.has(slug) ? [] : [words]);
+      const reasons = [...withheld].map((reason) => REASONS[reason].answer);
+      const waiting = [...questions].flatMap(([key, one]) => WAITS.has(String(fields(one.result).kind)) || !calculated.has(key) ? [one] : []);
+      const refused = [...waiting, ...barred.values()];
+      const missing = [...months.values()].filter((month) => month.withheld && !month.first);
+      const pending = energyHistory(chat).pending;
+      const repeat = pending && !outcomes.some((one) => snapResultFor(one) || SNAP_REFUSALS.has(String(fields(one.result).kind)) || fields(one.result).kind === MEMBER_REFUSAL);
+      if (refused.length || figures.size || missing.length || [...paused].some(isSnapSlug) || repeat) {
+        const fixed: string[] = [];
+        let asked = false;
+        for (const one of [...refused, ...figures.values()]) {
+          const words = String(fields(one.result).error);
+          if (words.includes("?")) {
+            if (asked) continue;
+            asked = true;
+          }
+          fixed.push(energyQuestion(words) ? `${homeLabel(callOf(one))} — ${words}` : words);
+        }
+        if (pending && repeat && !asked) {
+          fixed.push(pending.text);
+          asked = true;
+        }
+        if (missing.length) fixed.push([FIRST_MONTH_REASON, FIRST_MONTH_OFFICE, ...(missing.some((m) => m.full) ? [FULL_MONTH_ONLY] : [])].join(" "));
+        const lines = resultLines(outcomes, refused);
+        return [...new Set([...fixed, ...replies, ...reasons, ...(!asked ? taxQuestions : []), ...lines])].join("\n\n");
       }
-      // The question is the whole reply, unless the answer calculated something.
-      // Only the reply on cash assistance stays beside it, also without a tool call.
-      const refusedHere = refusedCalls();
-      const figures = outcomes.filter((one) => refusedHere.some(({ result }) => fields(result).program === calculatedFor(one)?.slug) && !goesWith(one, refusedHere) && isFigure(one, refusedHere));
-      const standing = outcomes.filter((one) => (calculatedFor(one) !== null && !goesWith(one, refusedHere) && !figures.includes(one)) || list(fields(one.result).other_results).length > 0);
-      if (refusedHere.length > 0) given.splice(0, given.length, ...given.filter((one) => !goesWith(one.from, refusedHere)));
-      if (replies.length > paused.size && standing.length === 0) {
-        const written = Object.keys(PAUSED_PROGRAMS).filter((slug) => !isSnapSlug(slug)).map(pausedReply).filter((reply) => text.includes(reply) && !sent.includes(reply));
-        text = written.join("\n\n");
-      } else if (refusedHere.length > 0) {
-        text = withoutRefusedAmounts(text, { standing, figures, words: [...replies, ...chat.flatMap((turn) => (turn.role === "user" ? [turn.text] : []))].join("\n") });
-      }
-      if (withheld().length > 0 && !outcomes.some(calculatedFor)) {
+      let text = taxQuestions.length && !outcomes.some(calculatedFor) ? "" : draft.join("");
+      if (reasons.length && !outcomes.some(calculatedFor)) {
         text = text.split("\n").filter((line) => !(DOLLARS.test(line) && Object.values(REASONS).some(({ words }) => words.test(line)))).join("\n");
       }
-      for (const reply of new Set(replies)) {
-        if (sent.includes(reply)) text = text.replace(reply, "");
-        else if (atEnd && !text.includes(reply)) text = [reply, text].filter((t) => t.trim()).join("\n\n");
+      for (const words of [...replies, ...taxQuestions]) if (!text.includes(words)) text = [words, text].filter((t) => t.trim()).join("\n\n");
+      if (given.length && text.trim()) {
+        const said = (words: string) => holdsNote(text, words);
+        if (new Set(given.map((one) => one.facts)).size === 1) {
+          for (const one of given) one.printed_notes = one.printed_notes?.filter((words) => !said(words));
+        }
+        text = `${text.trimEnd()}\n\n${givenLines(given, said)}`;
       }
-      if (atEnd) for (const line of figureLines(figures, sent + text)) text = `${text.trimEnd()}\n\n${line}`.trimStart();
-      if (atEnd && month.withheld && !month.first && (sent + text).trim()) {
-        const whole = (sent + text).replaceAll("\u2019", "'");
-        const sentences = [FIRST_MONTH_REASON, FIRST_MONTH_OFFICE, ...(month.full ? [FULL_MONTH_ONLY] : [])].filter((sentence) => !whole.includes(sentence));
-        if (sentences.length > 0) text = `${text.trimEnd()}\n\n${sentences.join(" ")}`;
-      }
-      // With several lines each keeps its sentence: the assistant's may be about another.
-      if (atEnd && new Set(given.map((one) => one.facts)).size === 1) {
-        given.forEach((one, i) => { given[i] = { ...one, printed_notes: one.printed_notes?.filter((words) => !holdsNote(sent + text, words)) }; });
-      }
-      if (atEnd && given.length > 0 && (sent + text).trim()) text = `${text.trimEnd()}\n\n${givenLines(given, (words) => holdsNote(sent + text, words))}`;
-      const ends = atEnd ? [...((sent + text).trim() ? [incomeLine(outcomes), creditsLine(outcomes)] : []), ...withheld().map((reason) => REASONS[reason].answer)] : [];
-      for (const words of ends) if (words && !holds(sent + text, words)) text = `${text.trimEnd()}\n\n${words}`.trimStart();
-      if (text.trim() === "") return "";
-      if (sent && !/\s$/.test(sent) && !/^\s/.test(text)) text = `\n\n${text}`;
-      sent += text;
+      const credits = creditsLine(outcomes);
+      const ends = [...(text.trim() ? [incomeLine(outcomes), credits] : []), ...(credits ? [] : reasons)];
+      for (const words of ends) if (words && !holds(text, words)) text = `${text.trimEnd()}\n\n${words}`.trimStart();
+      if (smallerAllowance && !benefit && draft.join("").trim()) text += `\n\n${SMALLER_ALLOWANCE}`;
       return text;
     };
+    let done = false;
+    const finish = (out: TransformStreamDefaultController<TextStreamPart<TOOLS>>) => {
+      if (done) return;
+      done = true;
+      const text = write();
+      const plain = text === draft.join("") && !chat.some((turn) => turn.role === "user" && SNAP.test(turn.text));
+      for (const textDelta of plain ? draft : [text]) if (textDelta) out.enqueue({ type: "text-delta", textDelta });
+    };
     return withYearSentence<TextStreamPart<TOOLS>, TOOLS>(new TransformStream<TextStreamPart<TOOLS>, TextStreamPart<TOOLS>>({
-      transform(part, controller) {
+      transform(part, out) {
         if (part.type === "text-delta") {
-          wrote ||= part.textDelta.trim() !== "";
-          if ((aboutSnap && given.length === 0) || paused.size > 0 || refusals.size > 0 || barred.size > 0 || uncorrected.size > 0 || withheld().length > 0) held += part.textDelta;
-          else {
-            sent += part.textDelta;
-            controller.enqueue(part);
-          }
+          draft.push(part.textDelta);
           return;
         }
         if (part.type === "tool-result") note(part as unknown as ToolOutcome);
-        if (part.type === "step-finish" || part.type === "finish" || part.type === "error") {
-          const last = part.type === "finish" || (part.type === "step-finish" && part.finishReason !== "tool-calls");
-          // What names a withheld result waits for the end, so that no reply and no
-          // break comes between two pieces of it.
-          const between = part.type === "step-finish" && !last;
-          const text = between && withheld().length > 0 ? "" : release(last);
-          if (text) controller.enqueue({ type: "text-delta", textDelta: text });
-          if (last) given.length = 0;
-        }
-        // With the sentence to come, the closing event waits for the last text.
-        if (part.type === "finish" && wrote && smallerAllowance && !benefit) closing = part;
-        else controller.enqueue(part);
+        if (part.type === "finish" || (part.type === "step-finish" && part.finishReason !== "tool-calls")) finish(out);
+        out.enqueue(part);
       },
-      flush(controller) {
-        const text = release(true);
-        if (text) controller.enqueue({ type: "text-delta", textDelta: text });
-        if (!closing) return;
-        // Text of its own: what stands before it isn't touched.
-        if (sent.trim()) controller.enqueue({ type: "text-delta", textDelta: `\n\n${SMALLER_ALLOWANCE}` });
-        controller.enqueue(closing);
-      },
+      flush: finish,
     }));
   };
 }
