@@ -258,12 +258,11 @@ describe.skipIf(!engineAvailable())("facts that count only together with another
       expect(said(await compute(call(NY, { [earned(NY)]: 433 }, { ...own, snap_abawd_countable_months_in_three_year_period: 2 }), tools))).toBe(256);
     }, 60_000);
 
-    it("gives the amounts by hand for a pupil who turns 18, with the pay that counts in each month", async () => {
-      // A pupil turns 18 in January. Only the parent's $1,000 counts until February.
-      const pupil = { ...adult, member_age: 18 };
+    it("gives the amounts by hand for two adults with $1,000 of pay in January and $1,500 in February", async () => {
+      const younger = { ...adult, member_age: 18 };
       const wages = (pay: number) => ({ [earned(NY)]: pay });
-      expect(said(await compute(january(NY, wages(1000), adult, pupil)))).toBe(368);
-      expect(said(await compute({ ...call(NY, wages(1500), adult, pupil), period: "2026-02" }))).toBe(248);
+      expect(said(await compute(january(NY, wages(1000), adult, younger)))).toBe(368);
+      expect(said(await compute({ ...call(NY, wages(1500), adult, younger), period: "2026-02" }))).toBe(248);
     }, 60_000);
 
     it("asks where earnings of any size bring New York's higher income limit", async () => {

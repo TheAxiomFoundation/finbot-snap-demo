@@ -31,8 +31,8 @@ const FIRST_MONTH_RESULT = /(initial_month|first_month|prorated).*(allotment|ben
 const FIRST_MONTH_FACT = /initial (application )?month: yes/;
 const DOLLARS = /\$\s?\d|\b\d[\d,.]*\s?(dollars|usd|bucks)\b/i;
 
-/** Any amount of money, or a figure for a month: "$298", "298 dollars", "298 a month", "monthly benefit: 298". */
-const MONEY = /\$|\b(?:dollars?|usd|bucks)\b|\d[^\w\n]{0,4}(?:(?:a|per|each|every)\s+month|monthly)\b|\d[^\w\n]{0,3}\/\s?mo|\bmonthly\b[^.!?\n]*\d/i;
+/** Any number, or an amount in words. */
+const NUMBER = /\d|\b(?:dollars?|bucks)\b/i;
 /** In place of a third time the same question. */
 export const UNANSWERED = "I can't give an amount of SNAP for this household yet. The question above still needs one of its answers.";
 
@@ -269,8 +269,6 @@ const SNAP_REFUSALS = new Set([
   "household_facts_missing", "age_contradicts_answer", "care_costs_contradict_answer", "energy_aid_missing", "fact_missing", "student_facts_missing", "members_missing", "snap_not_determined",
 ]);
 const MEMBER_REFUSAL = "member_cannot_get_snap";
-/** The questions on the household, an age or a disability, for the assistant to correct or for the visitor to answer. */
-const CORRECTS = new Set(["household_facts_missing", "age_contradicts_answer"]);
 /** The tools wait for an answer to these, whatever a later call says. */
 const WAITS = new Set(["care_costs_contradict_answer", "energy_aid_missing", "fact_missing"]);
 
@@ -382,22 +380,20 @@ function ordinaryAnswer<TOOLS extends ToolSet>() {
   }));
 }
 
-/** Hold only the text of a possible SNAP answer. A later step can refuse
+/** Holds the text of a chat on SNAP until the answer ends: a later step can refuse
  * even after a successful calculation for another household. */
 export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[]): StreamTextTransform<TOOLS> {
-  const last = chat.findLast((turn) => turn.role === "user");
+  const aboutSnap = !chat.some((turn) => turn.role === "user") || chat.some((turn) => !!turn.calls?.length || (turn.role === "user" && SNAP.test(turn.text)));
   const { pending: open } = readyHistory(chat);
   const pending = open?.figure ? undefined : open;
   return () => {
     type Part = TextStreamPart<TOOLS>;
     type Out = TransformStreamDefaultController<Part>;
     const outcomes: ToolOutcome[] = [];
-    /** What was refused in this answer, or asked. It stands until a later call of the answer settles it. What was calculated before counts for nothing. */
-    const questions = new Map<string, ToolOutcome>();
-    /** Takes away those of a call's household and month that it settles, also where an earlier call left out an age or the size. */
-    const settle = (one: ToolOutcome, settles: (kind: string) => boolean) => {
-      for (const [key, was] of questions) if (settles(String(fields(was.result).kind)) && monthOf(one) === monthOf(was) && sameHome(callOf(one), callOf(was))) questions.delete(key);
-    };
+    /** What was refused in this answer, or asked, the newest of a household first. Each stands until a later result settles it. What was calculated before counts for nothing. */
+    const questions: ToolOutcome[] = [];
+    /** Whether a call is for the household and the month of an earlier one, which can have left out an age or the size. */
+    const sameCase = (one: ToolOutcome, was: ToolOutcome) => monthOf(one) === monthOf(was) && sameHome(callOf(one), callOf(was));
     const barred = new Map<string, ToolOutcome>();
     const figures = new Map<string, ToolOutcome>();
     const months = new Map<string, { withheld: boolean; first: boolean }>();
@@ -414,14 +410,11 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[]): 
       const { kind, taken_as_given, not_calculated, name, value, outputs, after_refusal } = result;
       const key = keyOf(one);
       if (kind === MEMBER_REFUSAL) {
-        const scope = refusedProgram(one) ?? key;
-        // The assistant has corrected the call, and that one is refused for another reason.
-        settle(one, (was) => CORRECTS.has(was));
-        if (!result.until_corrected || !barred.has(scope)) barred.set(scope, one);
+        barred.set(JSON.stringify([refusedProgram(one) ?? key, result.error, !!result.until_corrected]), one);
       }
       if (SNAP_REFUSALS.has(String(kind))) {
-        settle(one, (was) => !WAITS.has(was));
-        if (!questions.has(key)) questions.set(key, one);
+        const at = questions.findIndex((was) => sameCase(one, was) || sameCase(was, one));
+        questions.splice(at < 0 ? questions.length : at, 0, one);
       }
       for (const skipped of [result, ...list(result.extra_outputs_errors)]) {
         if (skipped.figure_only) figures.set(key + String(skipped.error), { ...one, result: skipped });
@@ -429,8 +422,9 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[]): 
       const slug = snapResultFor(one);
       if (slug && !isOtherResult(getProgram(slug)!, String(name))) {
         // Where nobody could tell who gets SNAP, only an amount settles it.
-        settle(one, (was) => !WAITS.has(was) && (was !== "snap_not_determined" || benefitsIn(one.result).length > 0));
-        if (after_refusal || fields(barred.get(slug)?.result).until_corrected) barred.delete(slug);
+        const settles = (was: string) => !WAITS.has(was) && (was !== "snap_not_determined" || benefitsIn(one.result).length > 0);
+        questions.splice(0, questions.length, ...questions.filter((was) => !settles(String(fields(was.result).kind)) || !sameCase(one, was)));
+        for (const [scope, was] of barred) if (refusedProgram(was) === slug && (after_refusal || fields(was.result).until_corrected)) barred.delete(scope);
       }
       if (!slug) return;
       const month = months.get(key) ?? { withheld: false, first: false };
@@ -440,17 +434,15 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[]): 
       const { result: amount = "", facts = "", full_month } = (taken_as_given ?? {}) as Partial<Given>;
       if (!full_month && amount.startsWith("$") && FIRST_MONTH_FACT.test(facts)) month.first = true;
     };
-    /** What the assistant wrote, or nothing where it names any amount or puts the question itself: a part of it could mislead. */
-    const words = () => {
-      const text = draft.join("").trim();
-      return MONEY.test(text) || readyQuestion(text) ? "" : text;
-    };
+    /** What the assistant wrote itself, or nothing where that has a number in it or the question: a part of it could mislead. */
+    const words = () => (NUMBER.test(own) || readyQuestion(own) ? "" : own.trim());
     const fixedAnswer = () => {
-      const refused = [...questions.values(), ...barred.values()];
+      const refused = [...questions, ...barred.values()];
       const missing = [...months.values()].filter((month) => month.withheld && !month.first);
       const { replies, reasons, taxQuestions, credits, income } = disclosures(outcomes);
       const results = () => [...resultLines(outcomes, refused), income, credits, ...reasons];
-      const together = (parts: ReadonlyArray<string | null>) => [...new Set(parts.filter(Boolean))].join("\n\n");
+      /** The assistant's words and the app's, which it doesn't say twice. */
+      const together = (text: string, parts: ReadonlyArray<string | null>) => [...new Set([text, ...parts.filter((one) => one && !(text && holds(text, one)))])].filter(Boolean).join("\n\n");
       if (refused.length || figures.size || missing.length || paused) {
         const fixed: string[] = [];
         let asked = false;
@@ -463,25 +455,22 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[]): 
           fixed.push(readyQuestion(words) ? `${homeLabel(callOf(one))} — ${words}` : words);
         }
         if (missing.length) fixed.push(`${FIRST_MONTH_REASON} ${FIRST_MONTH_OFFICE}`);
-        // The assistant calculated again while the question is open. What it says on something else stays, unless it asks a question of its own.
+        // The assistant calculated again while the question is open. What it says on something else stays.
         const again = pending && !figures.size && !missing.length && !paused && refused.every((one) => readyQuestion(String(fields(one.result).error)) === pending.form);
-        const beside = again && !draft.join("").includes("?") ? words() : "";
-        return together([year, beside, ...fixed, ...replies, ...(!asked ? taxQuestions : []), ...results()]);
+        return together(again ? words() : "", [year, ...fixed, ...replies, ...(!asked ? taxQuestions : []), ...results()]);
       }
       // An open question holds back the amount, never the conversation. It stands under two other answers at most. The next calculation asks again.
       if (pending && !outcomes.some(({ result }) => benefitsIn(result).length > 0)) {
         const text = words();
-        return together([...(text ? [text] : [year, ...replies, ...results()]), pending.shown < 2 ? pending.text : text ? "" : UNANSWERED]);
+        return together(text, [year, ...replies, ...taxQuestions, ...results(), pending.shown < 2 ? pending.text : text ? "" : UNANSWERED]);
       }
       return null;
     };
-    // A ready answer continues the SNAP question. An unrelated older
-    // mention doesn't delay the current answer. A tax can't settle SNAP.
+    /** The assistant's own words, and the same with what the app adds to an ordinary answer. */
+    let own = "";
     const draft: string[] = [];
     const inFlight = new Set<string>();
-    const previous = chat.at(-2);
-    let beforeCall = !last || SNAP.test(last.text) || (previous?.role === "assistant" && !!readyQuestion(previous.text));
-    const holding = () => beforeCall || inFlight.size > 0 || !!pending || paused || snapResult || questions.size > 0 || barred.size > 0 || figures.size > 0;
+    const holding = () => aboutSnap || inFlight.size > 0 || paused || snapResult || questions.length > 0 || barred.size > 0 || figures.size > 0;
     const release = (out: Out) => {
       for (const textDelta of draft) out.enqueue({ type: "text-delta", textDelta });
       draft.length = 0;
@@ -496,8 +485,14 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[]): 
       else if (!interrupted && !outcomes.length && draft.length) out.enqueue({ type: "text-delta", textDelta: draft.join("") });
       else release(out);
     };
-    const ordinary = ordinaryAnswer<TOOLS>();
-    const readable = ordinary.readable.pipeThrough(new TransformStream<Part, Part>({
+    const written = new TransformStream<Part, Part>({
+      transform(part, out) {
+        if (part.type === "text-delta") own += part.textDelta;
+        else if (part.type === "step-finish" && own) own += "\n\n";
+        out.enqueue(part);
+      },
+    });
+    const readable = written.readable.pipeThrough(ordinaryAnswer<TOOLS>()).pipeThrough(new TransformStream<Part, Part>({
       transform(part, out) {
         if (part.type === "text-delta" && holding()) {
           draft.push(part.textDelta);
@@ -506,7 +501,6 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[]): 
         if (part.type === "tool-call" || part.type === "tool-result") {
           const call = part as unknown as ToolOutcome;
           const snap = (call.toolName === "compute" || call.toolName === "lookup_value") && isSnapSlug(String(fields(call.args).program));
-          if (snap || !last) beforeCall = false;
           if (part.type === "tool-call" && snap) inFlight.add(part.toolCallId);
           if (part.type === "tool-result") {
             inFlight.delete(part.toolCallId);
@@ -520,7 +514,7 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[]): 
       },
       flush: finish,
     }));
-    return withShortReplies<Part, TOOLS>({ readable, writable: ordinary.writable });
+    return withShortReplies<Part, TOOLS>({ readable, writable: written.writable });
   };
 }
 

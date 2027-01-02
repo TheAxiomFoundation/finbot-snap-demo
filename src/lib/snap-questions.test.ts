@@ -9,7 +9,7 @@ import type { Facts } from "./request-builder";
 import type { Given } from "./snap-given";
 import { memberFacts, SNAP_QUESTION, STATE_QUESTION, type ChatTurn } from "./snap-household";
 import { homeLabel } from "./snap-members";
-import { answersAfter, readyAnswer, readyHistory, settle, stillHomeless, type ReadyHistory } from "./snap-questions";
+import { afterCall, readyAnswer, readyHistory, settle, stillHomeless, type ReadyHistory } from "./snap-questions";
 import { createTools } from "./tools";
 
 const [CA, CO, NY] = ["us-ca-snap", "us-co-snap", "us-ny-snap"];
@@ -142,7 +142,9 @@ describe("questions with ready answers", () => {
     // A calculation that needed no question counts too.
     const given = turn({ [HOMELESS]: true });
     for (const chat of [given, open, yes, [...yes, ...given], [...yes, ...given, ...turn({ [COSTS]: false })]]) expect(known({ snap_countable_earned_income: 900 }, chat)).toEqual([true, undefined]);
-    for (const chat of [given, open, [...yes, ...given]]) {
+    // So does a question on a figure by itself.
+    const figure: ChatTurn[] = [{ role: "assistant", text: "That figure turns on your home.", calls: [{ args: { ...homeless, output: "snap_excess_shelter_deduction" }, result: { error: PLACE, figure_only: true } }] }, { role: "user", text: "And then?" }];
+    for (const chat of [given, open, figure, [...yes, ...given]]) {
       expect(known({ [RENT]: 700 }, chat)).toEqual([undefined, asks]);
       for (const word of [true, false]) expect(known({ [RENT]: 700, [HOMELESS]: word }, chat)).toEqual([word, undefined]);
     }
@@ -153,23 +155,44 @@ describe("questions with ready answers", () => {
     expect(stillHomeless({ ...people(NY, { [RENT]: 700 }, own), program: getProgram(NY)! }, readyHistory(open))).toBeNull();
   });
 
+  it("waits alone for the first calculation of its household, and that one is of the whole household", () => {
+    const [one, two] = [people(CO, { [HOMELESS]: true, total_medical_expenses: 20, snap_countable_earned_income: 300 }, { member_age: 40 }, { member_age: 5, member_is_us_citizen: false }), people(CO, { [HOMELESS]: true }, { member_age: 30 })];
+    const clicked = reply(one, PLACE_TO_STAY, PLACE_TO_STAY.yes);
+    const thanks: ChatTurn = { role: "assistant", text: "Thanks." };
+    // Another answer to the same question, or the next question, ends one that nothing was calculated with.
+    expect(said(readyHistory([...clicked, thanks, { role: "user", text: PLACE_TO_STAY.no }]))).toEqual([[PLACE_TO_STAY, PLACE_TO_STAY.no]]);
+    const second = [...clicked, thanks, { role: "user" as const, text: "And somebody of 30?" }, ...reply(two, PLACE_TO_STAY, PLACE_TO_STAY.no)];
+    expect(said(readyHistory(second))).toEqual([[PLACE_TO_STAY, PLACE_TO_STAY.no]]);
+    const run = (call: ReturnType<typeof people> | { program: string; facts: Facts; members?: Array<{ facts: Facts }> }, chat = clicked) => settle({ ...call, program: getProgram(CO)! }, readyHistory(chat));
+    const facts = (...args: Parameters<typeof run>) => { const { options } = run(...args); return [options.facts!.total_medical_expenses, options.facts!.snap_countable_earned_income, ...options.members!.map((own) => [own.facts!.member_age, own.facts!.member_is_us_citizen])]; };
+    const everybody = [[40, undefined], [5, false]];
+    // What the call leaves out is as in the question, and what it says counts.
+    for (const call of [one, { program: CO, facts: {} }, people(CO, {}, {}, {}), people(CO, {}, { member_age: 40 }, {}), { program: CO, facts: { household_size: 2, member_age: 40 } }]) expect(facts(call), JSON.stringify(call)).toEqual([20, 300, ...everybody]);
+    expect(facts(people(CO, {}, { member_age: 5 }, { member_age: 40, member_is_us_citizen: true }))).toEqual([20, 300, [5, false], [40, true]]);
+    expect(facts({ program: CO, facts: { total_medical_expenses: 60, other_gain_or_benefit_payments: 300 } })).toEqual([60, undefined, ...everybody]);
+    // The next calculation is compared with that whole household.
+    const then = readyHistory([...clicked, { role: "assistant", text: "$270", calls: [{ args: { program: CO, facts: {} }, result: {} }] }, { role: "user", text: "And?" }]);
+    expect(settle({ ...one, facts: { ...one.facts, [COSTS]: true }, program: getProgram(CO)! }, then).ready).toEqual([]);
+    expect(settle({ program: getProgram(CO)!, facts: {} }, then).ready.map(({ says }) => says)).toEqual([PLACE]);
+  });
+
   it("counts for the first calculation of its household, and another one in the same reply can say something else", () => {
     const own = { member_age: 40 }, home = (more: Facts) => ({ ...people(CO, { [HOMELESS]: true, ...more }, own), program: getProgram(CO)! });
     const asks = (past: ReadyHistory, more: Facts) => settle(home(more), past).ready.map(({ says }) => says);
     const clicked = reply(people(CO, { [HOMELESS]: true }, own), PLACE_TO_STAY, PLACE_TO_STAY.yes);
     const past = readyHistory(clicked);
     for (const first of [{}, { [COSTS]: true }] as Facts[]) {
-      const then = answersAfter(past, home(first));
+      const then = afterCall(past, home(first));
       // The same household, with the answer or without a word on it.
       for (const more of [{}, { [COSTS]: true }, { other_gain_or_benefit_payments: 500 }] as Facts[]) expect(asks(then, more), JSON.stringify([first, more])).toEqual([]);
       for (const more of [{ [COSTS]: false }, { [COSTS]: true, [FREE]: true }, { [COSTS]: true, [RENT]: 300 }] as Facts[]) {
         expect(asks(then, more), JSON.stringify([first, more])).toEqual([PLACE]);
         // Then the answer is gone.
-        expect(asks(answersAfter(then, home(more)), { [COSTS]: true }), JSON.stringify([first, more])).toEqual([PLACE]);
+        expect(asks(afterCall(then, home(more)), { [COSTS]: true }), JSON.stringify([first, more])).toEqual([PLACE]);
       }
     }
     // What the first one says goes by the answer, and so does a second one with the same facts.
-    for (const first of [{ [COSTS]: false }, { [RENT]: 300 }, { [FREE]: true }] as Facts[]) expect([asks(past, first), asks(answersAfter(past, home(first)), first)], JSON.stringify(first)).toEqual([[], []]);
+    for (const first of [{ [COSTS]: false }, { [RENT]: 300 }, { [FREE]: true }] as Facts[]) expect([asks(past, first), asks(afterCall(past, home(first)), first)], JSON.stringify(first)).toEqual([[], []]);
     // It waits for that calculation, also over an answer without one.
     const waits = readyHistory([...clicked, { role: "assistant", text: "Thanks." }, { role: "user", text: "And how much do I get?" }]);
     expect([asks(waits, {}), asks(waits, { [COSTS]: false })]).toEqual([[], []]);
@@ -180,7 +203,7 @@ describe("questions with ready answers", () => {
 
   it("belongs to the household and the States that it's asked in", () => {
     const [one, two] = [people(CO, {}, { member_age: 40 }), people(CO, {}, { member_age: 40 }, { member_age: 5 })];
-    const history = readyHistory([...reply(one, PLACE_TO_STAY, PLACE_TO_STAY.no), ...reply(two, PLACE_TO_STAY, PLACE_TO_STAY.yes)]);
+    const history = readyHistory([...reply(one, PLACE_TO_STAY, PLACE_TO_STAY.no), { role: "assistant", text: "$210", calls: [{ args: one, result: {} }] }, { role: "user", text: "And with a child?" }, ...reply(two, PLACE_TO_STAY, PLACE_TO_STAY.yes)]);
     expect(said(history)).toEqual([[PLACE_TO_STAY, PLACE_TO_STAY.no], [PLACE_TO_STAY, PLACE_TO_STAY.yes]]);
     for (const [program, form, size] of [[NY, PLACE_TO_STAY, 1], [CA, PLACE_TO_STAY, 0], [NY, BILL, 0], [CO, BILL, 1]] as const) {
       expect(readyHistory(reply(people(program, {}, { member_age: 40 }), form, readyAnswers(form)[0])).answers.length, `${program} ${form.question}`).toBe(size);
@@ -344,12 +367,29 @@ describe.skipIf(!engineAvailable())("on the compiled rules", () => {
       const args = home(CO, 500);
       const tools = createTools(undefined, after(args, PLACE_TO_STAY, PLACE_TO_STAY.yes));
       const run = async (period: string, more: Facts = {}) => (await tools.compute.execute!({ ...home(CO, 500, more), period }, context)) as Result;
-      // A call that calculates nothing doesn't count.
-      expect(await tools.compute.execute!({ ...args, facts: { ...args.facts, no_such_input: 1 } }, context)).toHaveProperty("error");
-      expect(said(await run("2026-01", { [COSTS]: false }))).toBe(270);
+      // A call that calculates nothing doesn't count, also at the same moment.
+      const [wrong, right] = await Promise.all([tools.compute.execute!({ ...args, facts: { ...args.facts, no_such_input: 1 } }, context), run("2026-01", { [COSTS]: false })]);
+      expect(wrong).toHaveProperty("error");
+      expect(said(right)).toBe(270);
       expect((await tools.lookup_value.execute!({ ...home(CO, 500, { [COSTS]: false }), period: "2026-01", output: "snap_benefit" }, context) as Result).value).toBe(270);
       expect(said(await run("2026-02"))).toBe(270);
       expect((await run("2026-03", { [FREE]: true })).error).toBe(PLACE);
+    }, 60_000);
+
+    it.each([CO, NY])("%s: a household that one call names homeless is so for the next one of the same reply", async (slug) => {
+      const [homeless, silent] = [home(slug, 100), people(slug, { [income(slug)]: 500 }, adult)];
+      for (const output of ["snap_benefit", "snap_excess_shelter_deduction"]) {
+        const tools = createTools(undefined, ASKED);
+        await tools.lookup_value.execute!({ ...homeless, output }, context);
+        expect((await tools.compute.execute!(silent, context) as Result).error, output).toBe(PLACE);
+      }
+    }, 60_000);
+
+    it("gives the newest answer to a call without the age, also where nothing was calculated with the one before", async () => {
+      const [one, two] = [home(CO, 500), home(CO, 500, {}, { ...adult, member_age: 30 })];
+      const chat: ChatTurn[] = [...after(one, PLACE_TO_STAY, PLACE_TO_STAY.yes), { role: "assistant", text: "Thanks." }, { role: "user", text: "And somebody of 30?" }, ...reply(two, PLACE_TO_STAY, PLACE_TO_STAY.no)];
+      expect(said(await compute(home(CO, 500, {}, { member_is_us_citizen: true }), chat))).toBe(210);
+      expect((await compute(one, chat)).error).toBe(PLACE);
     }, 60_000);
 
     it("a flat with a rent is no place to stay any more: the amount is the one of a household with a home", async () => {

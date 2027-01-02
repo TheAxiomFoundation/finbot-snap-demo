@@ -44,7 +44,7 @@ const ASKED: ChatTurn[] = [...SAID, { role: "assistant", text: QUESTION }, { rol
 
 const people = (...ages: number[]) => ({ program: CO, facts: { household_size: ages.length }, members: ages.map((member_age) => ({ facts: { member_age } })) });
 const reply = (args: object, form: typeof BILL, text: string): ChatTurn[] => [
-  { role: "assistant", text: form.question, calls: [{ args, result: { error: form.question } }] }, { role: "user", text },
+  { role: "assistant", text: form.question, calls: [{ args, result: { kind: "fact_missing", error: form.question } }] }, { role: "user", text },
 ];
 
 describe("Colorado's two questions", () => {
@@ -117,9 +117,12 @@ describe("Colorado's two questions", () => {
   ];
   it.each([BILL, HELP])("keeps $question open after every free reply", (form) => {
     expect(free.length).toBeGreaterThanOrEqual(180);
+    // These go on with somebody else, or back from there.
+    const others = ["What about my daughter, who's 22? She got LEAP.", "Back to my case.", "How many utilities do I pay for? And how much SNAP could my son get?"];
     for (const text of free) {
       expect(readyAnswer(form, text), text).toBeUndefined();
-      expect(readyHistory(reply(people(40), form, text)).answers.length, text).toBe(0);
+      const { answers, pending } = readyHistory(reply(people(40), form, text));
+      expect([answers.length, pending?.form], text).toEqual([0, others.includes(text) ? undefined : form]);
     }
     for (const sentence of [form.no, form.yes]) {
       expect(readyAnswer(form, sentence)).toBe(sentence);
@@ -274,6 +277,8 @@ describe.skipIf(!engineAvailable())("results that turn on a heating allowance, o
           expect(await compute(args, createTools(undefined, chat))).toMatchObject({ kind: ASK, error: BILL.question });
           chat.push(...reply(args, BILL, BILL.no));
         }
+        // The first calculation is one of the question's household, also where the call leaves out its rent and income.
+        expect(benefit(await compute(call(CO, {}, who), createTools(undefined, chat)))).toBe(value ? 73 : 251);
         for (const facts of [{ [HEAT_NY]: value, [AID_CO]: value }, {}] as Facts[]) {
           const sent = call(CO, { ...RENT_CO, ...facts }, who);
           const tools = createTools(undefined, chat);
@@ -307,6 +312,7 @@ describe.skipIf(!engineAvailable())("results that turn on a heating allowance, o
       const [one, two] = form === HELP ? [who(70), who(80)] : [who(40), who(22)];
       const chat = [...ASKED_CO, ...reply(one, form, form.no)];
       if (form === HELP) chat.push(...reply(one, BILL, BILL.no));
+      chat.push({ role: "assistant", text: "Done.", calls: [{ args: one, result: await compute(one, createTools(undefined, chat)) }] }, { role: "user", text: "And for the other one?" });
       expect(await compute(two, createTools(undefined, chat))).toMatchObject({ kind: ASK, error: form.question });
       chat.push(...reply(two, form, form.yes));
       // The calls after the answers say what was answered.

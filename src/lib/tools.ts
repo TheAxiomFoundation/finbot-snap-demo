@@ -47,7 +47,7 @@ import { linesFor, sentencesUnder, withLines, type Line } from "./snap-cases";
 import { ageContradiction, careContradiction, isTableValue, questionBefore, type ChatTurn, type HouseholdQuestion } from "./snap-household";
 import { openNeeds, type Need } from "./snap-needs";
 import { CHOOSE } from "./copy";
-import { answersAfter, corrected, readyHistory, settle, stillHomeless } from "./snap-questions";
+import { afterCall, counts, readyHistory, settle, stillHomeless } from "./snap-questions";
 import { isNamed, isOtherResult, misnamedFacts, states, underReadNames, type Misnamed } from "./snap-member-facts";
 import { besideNothing, CANNOT_TELL, homeKey, householdSize, leftOpen, memberRefusal, memberRules, monthKey, sameHome, saysAll, withSettledFacts, type MemberRefusal } from "./snap-members";
 import { disputedLimits, NY_LIMIT_NOTICE } from "./snap-rounding";
@@ -334,19 +334,19 @@ export interface ProvenanceAnnotation {
  *  route always gives it; scripts and tests of the calculation don't. */
 export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void, chat?: readonly ChatTurn[]) {
   let readyChat = chat && readyHistory(chat);
-  /** A ready answer counts for the first calculation of its household, so a second one of the same reply is compared with it. */
-  const prepare = (given: BuildOptions, tableValue = false) => {
-    const options = withSettledFacts(given);
-    const settled = settle(options, readyChat);
-    if (readyChat && !tableValue) readyChat = answersAfter(readyChat, options);
-    return settled;
-  };
-  /** A call that calculated nothing, for the assistant to correct, leaves the answers as they were. */
-  const counted = <A, R>(execute: (args: A) => Promise<R>): ((args: A) => Promise<R>) => timed(async (args: A): Promise<R> => {
-    const before = readyChat, running = execute(args), mine = readyChat;
-    const result = await running;
-    if (readyChat === mine && corrected(result)) readyChat = before;
-    return result;
+  let first: Promise<void> | undefined;
+  /** What the chat holds goes on with each call that says something of its household. While an answer waits for its first
+   *  calculation, the calls for its household go one after the other: one that the assistant has to correct doesn't use it up. */
+  const inTurn = <A extends { program: string; output?: string } & Pick<BuildOptions, "facts" | "members">, R>(execute: (args: A) => Promise<R>): ((args: A) => Promise<R>) => timed(async (args: A): Promise<R> => {
+    const program = getProgram(args.program);
+    const waits = () => !!program && !!readyChat?.answers.some((one) => one.waits && sameHome(one.home, { program, facts: args.facts, members: args.members }));
+    while (first && waits()) await first;
+    const run = execute(args).then((result) => {
+      if (program && readyChat && counts(args, result)) readyChat = afterCall(readyChat, { program, facts: args.facts, members: args.members });
+      return result;
+    });
+    if (waits()) first = run.then(() => {}, () => {}).then(() => { first = undefined; });
+    return run;
   });
   /** Programs this answer was refused for because a member can't get SNAP. In a
    *  chat that holds for the rest of the answer: leaving the member out of the
@@ -587,7 +587,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           .optional()
           .describe("Additional encoded output names to include in the same run (e.g. intermediate deductions for a breakdown)."),
       }),
-      execute: counted(async ({ program: slug, period, facts, members, extra_outputs }) => {
+      execute: inTurn(async ({ program: slug, period, facts, members, extra_outputs }) => {
         const program = programOr404(slug);
         if (isErr(program)) {
           // A paused cash program refuses the State's paused SNAP beside it.
@@ -631,8 +631,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           }
           const { period: at, year } = periodFor(program, period);
           period = at;
-          const sent = { program, period, facts, members };
-          const { options, ready, named } = prepare({ ...sent, ...(reason ? { outputsOverride: validExtras } : { extraOutputs: validExtras }) });
+          const { call: sent, options, ready, named } = settle({ program, period, facts, members, ...(reason ? { outputsOverride: validExtras } : { extraOutputs: validExtras }) }, readyChat);
           // What was asked besides on how the office handles a case stands beside
           // an amount that is withheld for a fact that the calculation doesn't use.
           const others = (validExtras ?? []).map((name) => resolveOutput(program, name).name).filter((name) => isOtherResult(program, name));
@@ -706,7 +705,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
         facts: FactsSchema.optional(),
         members: MembersSchema.optional(),
       }),
-      execute: counted(async ({ program: slug, output, period, facts, members }) => {
+      execute: inTurn(async ({ program: slug, output, period, facts, members }) => {
         const program = programOr404(slug, output);
         if (isErr(program)) return program;
         try {
@@ -717,9 +716,8 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           if (reason) return withheldReply(program.slug, reason);
           const { period: at, year } = periodFor(program, period, meta);
           period = at;
-          const sent = { program, period, facts, members };
           const tableValue = isTableValue(program, meta.name);
-          const { options, ready, named } = prepare({ ...sent, outputsOverride: [meta.name] }, tableValue);
+          const { call: sent, options, ready, named } = settle({ program, period, facts, members, outputsOverride: [meta.name] }, readyChat);
           const other = isOtherResult(program, meta.name);
           const question = await askedFirst(options, { tableValue, other });
           if (question) return question;

@@ -368,7 +368,7 @@ function resolvePeriod(program: CatalogProgram, requested?: string): ResolvedPer
 /** The month for which a call is calculated, however it names it. What is no period stays as it is. */
 export function evaluationMonth(program: CatalogProgram | undefined, requested?: string): string {
   try {
-    return program ? resolvePeriod(program, requested).month.start : String(requested);
+    return program ? resolvePeriod(program, requested).month.interval.start : String(requested);
   } catch {
     return String(requested);
   }
