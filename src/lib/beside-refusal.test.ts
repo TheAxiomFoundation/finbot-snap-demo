@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { resultLines } from "./beside-refusal";
 import { BILL, HELP } from "./copy";
 import { yearSentence } from "./last-year";
-import { FULL_MONTH } from "./missing-number";
+import { fullMonthNotice } from "./missing-number";
 import { answerStream, chatTurns, type ToolOutcome } from "./paused-answer";
 import type { ChatTurn } from "./snap-household";
 import { homeKey, MEMBER_CANNOT_GET_SNAP } from "./snap-members";
@@ -91,19 +91,31 @@ describe("the app writes the entire answer", () => {
     const text = await show(calls);
     expect(text).toBe(`Colorado, 1 person, age 70 — ${HELP.question}`);
     const chat = chatTurns([{ role: "assistant", content: text, toolInvocations: calls.reverse() }, { role: "user", content: HELP.yes }]);
-    expect([...readyHistory(chat).answers.keys()]).toEqual([homeKey(parent)]);
+    expect(readyHistory(chat).answers).toMatchObject([{ call: parent, answer: HELP.yes }]);
     chat[1].text = "Over $20.";
     expect(await show([], chat)).toContain(HELP.question);
   });
 
   it("says once, after the amounts, that they're for a full month", async () => {
-    expect(FULL_MONTH).toBe("This is the amount for a full month. In the month you apply, you get a part of it, counted from the day the office gets your application.");
-    const full = (args: object, value: number) => compute(args, { outputs: [{ name: "snap_benefit", value }, { name: "snap_eligible", value: "holds" }], taken_as_given: { result: `$${value}`, facts: "draft", full_month: true } });
+    expect(fullMonthNotice("us-tx-snap")).toBe("This is the amount for a full month. Your first payment can be smaller, or $0. Ask your SNAP office what you get for the month you apply.");
+    expect(fullMonthNotice(program, true)).toBe("This is the amount for a full month. Your first payment can be smaller, or $0. Ask your county SNAP office what you get for the month you apply. Axiom can't work out the part for that month yet.");
+    const full = (args: object, value: number) => compute(args, { outputs: [{ name: "snap_benefit", value }, { name: "snap_eligible", value: "holds" }], taken_as_given: { result: `$${value}`, facts: "draft", full_month: fullMonthNotice(program) } });
     const line = (age: number, value: number) => `Colorado, 1 person, age ${age} \u2014 SNAP benefit is $${value} a month.\n\nColorado, 1 person, age ${age} \u2014 SNAP eligible is yes.`;
-    expect(await show([full(son, 180), full(home(22), 90), refusal])).toBe([STANDARD_MEDICAL, line(40, 180), line(22, 90), FULL_MONTH].join("\n\n"));
+    expect(await show([full(son, 180), full(home(22), 90), refusal])).toBe([STANDARD_MEDICAL, line(40, 180), line(22, 90), fullMonthNotice(program)].join("\n\n"));
     // Not without an amount, and not for the household that was refused.
-    const both = compute(parent, { outputs: [{ name: "snap_benefit", value: 60 }, { name: "snap_maximum_allotment", value: 298 }], taken_as_given: { result: "$60", facts: "draft", full_month: true } });
+    const both = compute(parent, { outputs: [{ name: "snap_benefit", value: 60 }, { name: "snap_maximum_allotment", value: 298 }], taken_as_given: { result: "$60", facts: "draft", full_month: fullMonthNotice(program) } });
     expect(await show([both, refusal])).toBe(`${STANDARD_MEDICAL}\n\nColorado, 1 person, age 70 \u2014 SNAP maximum allotment is $298 a month.`);
+  });
+
+  it("keeps the warning on the year and the advice on shelter with an amount that stands", async () => {
+    const notice = "Colorado SNAP figures use FY2026 standards.";
+    const advice = "Ask your county to compare the fixed deduction for homeless households with your actual shelter costs. This calculation counts the fixed one.";
+    const result = compute(son, {
+      outputs: [{ name: "snap_benefit", value: 270 }],
+      applied: { disclosures: [notice] }, taken_as_given: { result: "$270", facts: "draft", full_month: fullMonthNotice(program), sentences: [advice, "And this one?"] },
+    });
+    expect(await show([result, refusal])).toBe([STANDARD_MEDICAL, "Colorado, 1 person, age 40 — SNAP benefit is $270 a month.", notice, advice, fullMonthNotice(program)].join("\n\n"));
+    expect(await show([result, compute(son, refusal.result as object)])).toBe(STANDARD_MEDICAL);
   });
 
   it("cannot revive an unconfirmed conditional allowance in a parallel lookup", async () => {

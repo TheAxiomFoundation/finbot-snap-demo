@@ -156,7 +156,6 @@ describe.skipIf(!engineAvailable())("what goes with a benefit in California and 
 
   const CLOSING = "Rent for a home that your household has left for good isn't a shelter cost. A strike may also affect your SNAP.";
   const SAYS: Record<string, string> = {
-    deduction: "Ask your local SNAP office to compare the fixed deduction for homeless households with your actual shelter costs. This calculation may leave out both.",
     compare: "Ask your county to compare the fixed deduction for homeless households with your actual shelter costs. This calculation may leave out both.",
     fixed: "Ask your county to compare the fixed deduction for homeless households with your actual shelter costs. This calculation counts the fixed one.",
     care: "If you owe an outside provider for dependent care billed or due this month, ask your county to count it even before you pay.",
@@ -169,13 +168,24 @@ describe.skipIf(!engineAvailable())("what goes with a benefit in California and 
   const WAGES = { [NY]: { snap_gross_monthly_earned_income: 900 }, [CO]: { snap_countable_earned_income: 1000 } };
   const HOMELESS = { all_household_members_experiencing_homelessness: true, household_shelter_costs_incurred: 300 };
   const FREE = { homeless_household_free_shelter_all_month: true };
+  it("withholds New York's unsupported fixed shelter deduction even in a call without a chat", async () => {
+    const unknown = await compute(one(NY, { ...WAGES[NY], all_household_members_experiencing_homelessness: true }));
+    expect(unknown).toMatchObject({ kind: "fact_missing", error: expect.stringContaining("place to stay") });
+    for (const costs of [HOMELESS, { ...HOMELESS, homeless_household_has_shelter_costs: true }]) {
+      const held = await compute(one(NY, { ...WAGES[NY], ...costs }));
+      expect(held).toMatchObject({ kind: "member_cannot_get_snap", error: expect.stringContaining("standard shelter deduction") });
+      expect(held.outputs).toBeUndefined();
+      // Without an income it's the most in any case.
+      expect(benefitOf(await compute(one(NY, costs)))).toBe(298);
+    }
+  }, 60_000);
+
   const HEATER = { household_incurred_or_anticipated_heating_or_cooling_costs_separate_from_rent_or_mortgage: true, household_pays_electricity_utility_cost: true };
   const CARE = { dependent_care_expense_necessary_for_work_or_training: true };
   const SUPPORT = { average_monthly_child_support_paid: 200, estimated_monthly_child_support_paid: 350 };
   it.each([
-    [NY, WAGES[NY], { ...HOMELESS, homeless_household_has_shelter_costs: true }, ["deduction"]], [NY, WAGES[NY], HOMELESS, ["deduction"]], [NY, WAGES[NY], { ...HOMELESS, ...FREE }, []], [NY, WAGES[NY], { household_shelter_costs_incurred: 300 }, []],
-    [NY, WAGES[NY], { all_household_members_experiencing_homelessness: true }, []], [NY, WAGES[NY], { homeless_household_has_shelter_costs: true }, []],
-    [NY, {}, { ...HOMELESS, homeless_household_has_shelter_costs: true }, []],
+    [NY, WAGES[NY], { ...HOMELESS, ...FREE }, []], [NY, WAGES[NY], { household_shelter_costs_incurred: 300 }, []],
+    [NY, WAGES[NY], { homeless_household_has_shelter_costs: true }, []],
     [CO, WAGES[CO], { ...HOMELESS, verified_higher_homeless_shelter_costs: true }, ["compare"]], [CO, WAGES[CO], { verified_higher_homeless_shelter_costs: true }, []], [CO, WAGES[CO], HOMELESS, ["compare"]],
     [CO, WAGES[CO], { ...HOMELESS, homeless_household_has_shelter_costs: true }, ["fixed"]], [CO, WAGES[CO], { all_household_members_experiencing_homelessness: true, homeless_household_has_shelter_costs: true }, ["fixed"]],
     [CO, {}, { ...HOMELESS, homeless_household_has_shelter_costs: true }, []], [CO, WAGES[CO], { ...HOMELESS, homeless_household_has_shelter_costs: true, verified_higher_homeless_shelter_costs: true }, ["compare"]],
@@ -214,13 +224,13 @@ describe.skipIf(!engineAvailable())("what goes with a benefit in California and 
     for (const program of [CA, NY]) expect((await compute(one(program, {}))).taken_as_given).not.toHaveProperty("closing");
   }, 60_000);
 
-  it("goes by the full month in a first month, and has no sentence without an amount", async () => {
+  it("goes by the full month in a first month", async () => {
     const FIRST = { household_initial_month: true };
     const SHARE = "snap_initial_month_prorated_allotment";
     for (const [facts, benefit, not_asked, notes] of [
       [{ ...FIRST, [SHARE]: 100 }, 100, NOT_ASKED[CA], []],
       [{ ...FIRST, ...RENT, [SHARE]: 40 }, 40, NOT_ASKED[CA], [LINES.bills]],
-      [{ ...FIRST, ...RENT }, null, NOT_ASKED[CA], []],
+      [{ ...FIRST, ...RENT }, 88, NOT_ASKED[CA], [LINES.bills]],
     ] as Array<[Facts, number | null, string, string[]]>) {
       const result = await compute(one(CA, facts));
       expect([benefitOf(result), ...added(result)], JSON.stringify(facts)).toEqual([benefit, not_asked, notes]);
@@ -377,11 +387,6 @@ ${bills}`);
 $298 takes as given: C.
 
 $60 takes as given: B. ${bills} ${wrong}`);
-    expect(givenLines([one("The first month", "D"), low])).toBe(`The first month takes as given: D.
-
-$80 takes as given: A. ${wrong}
-
-${bills}`);
     // At most two, in their order, whatever amount they fit.
     expect(givenLines([one("$80", "A", homeless, medical), one("$60", "B", bills, medical)])).toBe(`$80 takes as given: A. ${homeless}
 

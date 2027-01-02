@@ -34,6 +34,13 @@ describe("the net income with its cents", () => {
     expect([NY, CA].map((slug) => netWithCents(slug, [{ [PAY]: 1948, [OTHER]: 2, [RENT]: 1870 }], capped))).toEqual([593.4, 593]);
   });
 
+  it("counts the excess over $35 for an entitled household even when the engine rounded it away", () => {
+    const before = step({ snap_total_gross_income: 3001, snap_total_allowable_shelter_expenses: 2882, snap_excess_shelter_deduction_for_net_income: 1486 });
+    const costs = { [OTHER]: 3001, [RENT]: 2882.4, snap_total_medical_expenses: 35.4 };
+    expect(netWithCents(NY, [{ ...costs, snap_member_is_elderly_or_disabled: true }], before)).toBe(1305);
+    expect(netWithCents(NY, [costs], before)).toBe(1305.6);
+  });
+
   it("takes the cents that were stated", () => {
     // $1,000.40 less $200.08, $209, $50.25 of care and $65.50 over $35 of medical costs is $475.57; $300.75 less half of it is $62.965.
     const costs = step({ snap_total_gross_income: 1000, snap_excess_medical_deduction_for_net_income: 66, snap_total_allowable_shelter_expenses: 301, snap_excess_shelter_deduction_for_net_income: 63 });
@@ -49,6 +56,9 @@ describe("the net income with its cents", () => {
     expect(netWithCents(NY, [{ [OTHER]: 1066, [RENT]: 1139.5, snap_total_medical_expenses: 100.5 }], near)).toBe(47.75);
     // Without the medical deduction its cents don't count, and nothing goes below zero.
     expect(netWithCents(NY, [{ [OTHER]: 209.5, snap_total_medical_expenses: 20.4 }], step({ snap_total_gross_income: 210 }))).toBe(0.5);
+    // Income that doesn't count has cents as well: $400 less $0.40 and $209. Beside the homeless deduction there's no other for shelter: $1,000 less $209 and $199.
+    expect(netWithCents(NY, [{ [OTHER]: 500, [EXCLUDED]: 100.4 }], step({ snap_total_gross_income: 400 }))).toBe(190.6);
+    expect(netWithCents(CA, [{ [OTHER]: 1000 }], step({ snap_total_gross_income: 1000, snap_homeless_shelter_deduction_for_net_income: 199, snap_total_allowable_shelter_expenses: 500 }))).toBe(592);
     expect(netWithCents(NY, [{ [OTHER]: 100.5 }], step({ snap_total_gross_income: 101 }))).toBe(0);
   });
 });
@@ -64,8 +74,9 @@ describe.skipIf(!engineAvailable())("results that turn on a limit, on the compil
   const valueOf = (name: string, { outputs }: Result) => outputs?.find((one) => one.name === name)?.value;
   const old = { member_age: 70, snap_member_is_elderly_or_disabled: true };
 
-  it("leaves an amount that only the cents change as the rules give it", async () => {
-    // By hand: $816 less $209 is $607, and $900 of rent over half of it leaves $10.50; $1,200 of pay and $900 of rent for two.
+  it("keeps what the engine gives for final cents in California and New York (January 1 decision)", async () => {
+    // Compatibility only. Section 273.10(e)(2)(ii)(A) gives $294 at $10.50 or $11 net,
+    // $117 at $600.40 in NY, and $478 (NY) or $477 (CA) at $226.50 before rounding.
     for (const slug of [CA, NY]) {
       const tools = createTools(undefined, SAID);
       for (const [facts, size, amount] of [[{ [OTHER]: 816, [RENT]: 900 }, 1, 295], [{ [OTHER]: 809.4 }, 1, 118], [{ [PAY]: 1200, [RENT]: 900, ...(slug === NY && { household_has_earned_income_budgeted_for_snap: true }) }, 2, 478]] as Array<[Facts, number, number]>) {
@@ -89,6 +100,22 @@ describe.skipIf(!engineAvailable())("results that turn on a limit, on the compil
     expect(await turned(CA, { [PAY]: 1893 })).toEqual([]);
   }, 60_000);
 
+  it.each([CA, NY])("%s keeps a waived benefit on both sides of the ordinary net test", async (slug) => {
+    // The engine meets $1,305 in the first case and misses by $1 in the second.
+    // Keeping cents gives $1,305.72 and $1,304.918, respectively.
+    for (const [facts, passes] of [[{ [PAY]: 1000.4, [OTHER]: 714.4 }, "holds"], [{ [PAY]: 1000.51, [OTHER]: 713.51 }, "not_holds"]] as const) {
+      const waiver = slug === NY ? "snap_income_limit_exemption_for_categorically_eligible_household" : "calfresh_mce_net_income_eligibility_test_waived";
+      const options = { ...call(slug, facts), program: getProgram(slug)! };
+      expect((await readResults(options, [waiver, "snap_standard_net_income_eligible"]))?.values).toEqual({ [waiver]: "holds", snap_standard_net_income_eligible: passes });
+      expect(await turned(slug, facts)).toEqual([]);
+      expect(valueOf("snap_benefit", await compute(call(slug, facts)))).toBe(24);
+    }
+  }, 60_000);
+
+  it("New York holds a non-waived medical crossing", async () => {
+    expect(await turned(NY, { ...old, [OTHER]: 3001, [RENT]: 2882.4, snap_total_medical_expenses: 35.4 })).toContain("snap_benefit");
+  }, 60_000);
+
   it("California: holds the verdict where stated cents go over a limit that whole dollars meet", async () => {
     const { value } = await lookup("calfresh_mce_gross_income_limit", call(CA, {}));
     const limit = Number(value);
@@ -106,6 +133,9 @@ describe.skipIf(!engineAvailable())("results that turn on a limit, on the compil
   }, 60_000);
 
   it("New York: neither a verdict nor an amount between its limit and the rules' own", async () => {
+    // With wages alone, $3,332 must cross back under $3,331.50 in the probe.
+    expect(await compute(call(NY, { [PAY]: 3332 }, 3))).toMatchObject({ error: LIMIT });
+    expect(await turned(NY, { [PAY]: 3331 }, 3)).toEqual([]);
     // Four people, 130 percent: $3,483 in USDA's table. The rules go up to $3,484.
     const four = (income: number, more: Facts = {}) => call(NY, { [OTHER]: income, [RENT]: 2500, [OWN_HEATING]: true, household_resides_in_new_york_city: true, ...more }, 4);
     expect(await compute(four(3484))).toMatchObject({ kind: "member_cannot_get_snap", error: LIMIT });
@@ -120,6 +150,25 @@ describe.skipIf(!engineAvailable())("results that turn on a limit, on the compil
     const two = (rent: number) => turned(NY, { [OTHER]: 2292, [RENT]: rent }, 2);
     expect(await two(2500)).toEqual([]);
     expect(await two(0)).toContain("snap_eligible");
+  }, 60_000);
+
+  it("New York holds disputed rows by name, alone and beside either kind of verdict", async () => {
+    const rows = [130, 150].map((percent) => `ny_snap_categorical_gross_income_limit_${percent}_percent_fpl`);
+    const agrees = "ny_snap_categorical_gross_income_limit_200_percent_fpl";
+    // For three people a year's and a month's rounding come to one figure, for four they don't.
+    expect((await lookup(agrees, call(NY, {}, 3))).value).toBe(4442);
+    for (const output of rows) {
+      const result = await lookup(output, call(NY, {}, 4));
+      expect(result.error).toContain("local SNAP office");
+      expect(result.value).toBeUndefined();
+    }
+    for (const income of [500, 3484]) {
+      const result = await compute({ ...call(NY, { [OTHER]: income }, 4), extra_outputs: [...rows, "snap_standard_deduction"] });
+      expect(result.extra_outputs_errors?.map(({ name }) => name)).toEqual(rows);
+      const shown = result.outputs ?? (result as { other_results?: Array<{ name: string }> }).other_results;
+      expect(shown?.map(({ name }) => name)).toContain("snap_standard_deduction");
+      for (const name of rows) expect(shown?.map((one) => one.name)).not.toContain(name);
+    }
   }, 60_000);
 
   it("New York: a $0 for three or more people without the verdict", async () => {
@@ -140,6 +189,7 @@ describe.skipIf(!engineAvailable())("results that turn on a limit, on the compil
     const asked = await compute(pay({ [PAY]: 1500, [EXCLUDED]: 500 }), tools);
     expect(asked).toMatchObject({ kind: "fact_missing", error: EXCLUDED_PAY });
     expect(asked.hint).toContain(`without \`${EXCLUDED}\``);
+    expect(asked.hint).toContain("Child support that the household pays isn't such income: send it as `snap_allowable_monthly_child_support_payments`, and leave the pay whole.");
     expect(await compute(pay({ [PAY]: 1000 }), tools)).toMatchObject({ error: EXCLUDED_PAY });
     // By hand: $1,000 less $200 and $209 is $591; $546 less $178.
     const later = createTools(undefined, [...SAID, { role: "assistant", text: EXCLUDED_PAY }, { role: "user", text: "Yes, $500." }]);

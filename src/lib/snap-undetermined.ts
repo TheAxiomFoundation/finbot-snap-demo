@@ -9,7 +9,8 @@
  * for members who bar the household, so the assistant can't set it). A result
  * that somebody qualifies holds either way; one that nobody does may be wrong.
  */
-import { EngineError, readOutput, runCompiled } from "./engine";
+import { EngineError, readOutput } from "./engine";
+import { quickRun } from "./quick-runs";
 import { buildRequest, FEDERAL_WAGE, queryKey, resolveOutput, type BuildOptions, type Facts } from "./request-builder";
 import { memberFacts, statedAge, type HouseholdQuestion } from "./snap-household";
 import { settlesTimeLimit } from "./snap-member-facts";
@@ -275,7 +276,7 @@ async function outcome(options: BuildOptions, personal?: string): Promise<{ elig
   const outputs = (personal ? [personal] : ["snap_eligible", "snap_benefit"]).map((name) => resolveOutput(program, name));
   const built = buildRequest({ ...options, extraOutputs: undefined, outputsOverride: outputs.map((o) => o.name), mode: "fast" });
   try {
-    const { results } = await runCompiled(program.slug, built.request);
+    const { results } = await quickRun(options, built.request);
     const [eligible, benefit] = outputs.map((o) => {
       const value = results.find((r) => r.outputs?.[queryKey(o)] !== undefined)?.outputs[queryKey(o)];
       return value && readOutput(value);
@@ -305,7 +306,7 @@ async function openPerson(options: BuildOptions): Promise<UndeterminedSnap | Hou
   // Two calculations without an answer don't agree on one.
   if (now && then.every((one) => one?.eligible === now.eligible)) return null;
   const questions = personNeeds(options);
-  if (questions.length > 0) return askFor(program.slug, questions);
+  if (questions.length > 0) return askFor(program.slug, [questions[0]]);
   return {
     error: openCase(cases),
     kind: "snap_not_determined",

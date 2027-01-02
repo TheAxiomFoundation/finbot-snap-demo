@@ -25,6 +25,9 @@ const STATED: Record<string, Facts> = {
 };
 const EARNED = { "us-ca-snap": "snap_gross_monthly_earned_income", "us-co-snap": "snap_countable_earned_income", "us-ny-snap": "snap_gross_monthly_earned_income" } as const;
 const slugs = Object.keys(EARNED) as Array<keyof typeof EARNED>;
+/** Colorado's rules take longest, so what goes through a whole list has three parts there. */
+const parts = slugs.flatMap((slug) => (slug === "us-co-snap" ? [1, 2, 3] : [1]).map((part, _, all) => [slug, part, all.length] as const));
+const inPart = <T>(list: T[], part: number, of: number) => list.filter((_, i) => i % of === part - 1);
 const context = { toolCallId: "snap-members-engine-test", messages: [] };
 
 const call = (program: keyof typeof EARNED, members: Facts[]) => {
@@ -155,7 +158,7 @@ describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real en
   const withOther = (call: ReturnType<typeof single>) => ({ ...call, facts: { ...call.facts, household_size: 2 }, members: [{ facts: { member_age: 40, member_is_us_citizen: true } }, ...call.members] });
 
   // The answers stand in a file of their own and aren't worked out from the lists: a fact that is new or gone, or has another answer, fails here.
-  it.each(slugs)("%s: every fact that stops an amount has the answer that is written down, for a person living alone and for one of two", async (slug) => {
+  it.each(parts)("%s: every fact that stops an amount has the answer that is written down, for a person living alone and for one of two, part %i of %i", async (slug, part, of) => {
     const program = getProgram(slug)!;
     const slots = Object.values(program.inputs).flat();
     const { stops, adverse } = MEMBER_FACTS.programs[slug];
@@ -166,7 +169,7 @@ describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real en
       amount: [298, 546], amount_for_one_alone: [298, "member"], amount_only_for_one_alone: [298, "cannot_tell"], nothing_for_one_alone: [0, "member"], missing_report: ["missing_report", "member"], member: ["cannot_tell", "member"], cannot_tell: ["cannot_tell", "cannot_tell"],
     };
     for (const [outcome, facts] of Object.entries(written)) {
-      for (const entry of facts) {
+      for (const entry of inPart(facts, part, of)) {
         const [fact, no] = entry.split(": ");
         const call = single(slug, { [fact]: slots.find(({ name }) => name === fact)!.dtype !== "bool" ? 1 : no !== "no" });
         for (const [i, args] of [call, withOther(call)].entries()) {
@@ -382,7 +385,7 @@ describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real en
     }
   }, 60_000);
 
-  it.each(slugs)("%s: in a chat, a call gives SNAP after that only with the same value under the name that is read, for the same person", async (slug) => {
+  it.each(parts)("%s: in a chat, a call gives SNAP after that only with the same value under the name that is read, for the same person, part %i of %i", async (slug, part, of) => {
     const turns = [{ role: "user", text: "SNAP? I have no savings and I'm not disabled." }, { role: "assistant", text: `${SNAP_QUESTION} ${STATE_QUESTION} ${CITY_QUESTION}` }, { role: "user", text: "No." }] as const;
     const { use_instead = {}, stops } = MEMBER_FACTS.programs[slug];
     const isPerson = (fact: string) => getProgram(slug)!.inputs.Person.some(({ name }) => name === fact);
@@ -396,7 +399,14 @@ describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real en
       return { program: slug, period: SNAP_TEST_PERIOD, facts: { ...facts, household_size: size, ...home }, members: [{ facts: { ...own, ...mine } }, ...(size > 1 ? [{ facts: { ...person, ...second } }] : [])] };
     };
     const open = { kind: "member_cannot_get_snap", error: SAYS.cannot_tell, until_corrected: true };
-    for (const [fact, { reads }] of Object.entries(use_instead)) {
+    /** A call outside a chat. Several facts are read under one name, and the call without them is the same one. */
+    const outside = new Map<string, Promise<unknown>>();
+    const alone = (one: ReturnType<ReturnType<typeof callFor>>) => {
+      const key = JSON.stringify(one);
+      if (!outside.has(key)) outside.set(key, Promise.resolve(tools.compute.execute!(one, context)));
+      return outside.get(key)!;
+    };
+    for (const [fact, { reads }] of inPart(Object.entries(use_instead), part, of)) {
       const isNumber = Object.values(getProgram(slug)!.inputs).flat().find(({ name }) => name === fact)!.dtype !== "bool";
       // With three months used up a person of two would fail the work rule.
       const [value, another] = isNumber ? (reads === "snap_abawd_countable_months_in_three_year_period" ? [2, 1] : [36, 30]) : [true, false];
@@ -409,7 +419,7 @@ describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real en
         return [...results, await inChat.lookup_value.execute!({ ...(calls.at(-1) as object), output: "snap_benefit" } as never, context)];
       };
       const first = call({ [fact]: value });
-      const byItself = benefitOf(await tools.compute.execute!(call({ [reads]: value }), context));
+      const byItself = benefitOf(await alone(call({ [reads]: value })));
       for (const right of [value, ...(isNumber ? [String(value)] : [])]) {
         const [result, looked] = await after(first, call({ [reads]: right }));
         expect([benefitOf(result), (looked as { value?: unknown }).value], fact).toEqual([byItself, byItself]);
@@ -419,7 +429,7 @@ describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real en
       // agree with a fresh call for those people, including a missing age.
       const check = async (before: ReturnType<typeof call>, next: ReturnType<typeof call>, result: unknown) => {
         if (homeKey(before) === homeKey(next)) expect(result, fact).toMatchObject(open);
-        else expect(benefitOf(result), fact).toBe(benefitOf(await tools.compute.execute!(next, context)));
+        else expect(benefitOf(result), fact).toBe(benefitOf(await alone(next)));
       };
       for (const wrong of [call({ [reads]: another }), call({}), call({ [fact]: another, [reads]: another })]) {
         const [computed, looked] = await after(first, wrong);
@@ -436,7 +446,7 @@ describe.skipIf(!engineAvailable())("a member who can't get SNAP, on the real en
         const both = createTools(undefined, turns);
         for (const one of [value, another]) expect(await both.compute.execute!(call({ [fact]: one }), context), fact).toMatchObject({ suggestions: [reads] });
         await check(first, call({}), await both.compute.execute!(call({}), context));
-        for (const one of [another, value]) expect(benefitOf(await both.compute.execute!(call({ [reads]: one }), context)), fact).toEqual(benefitOf(await tools.compute.execute!(call({ [reads]: one }), context)));
+        for (const one of [another, value]) expect(benefitOf(await both.compute.execute!(call({ [reads]: one }), context)), fact).toEqual(benefitOf(await alone(call({ [reads]: one }))));
       }
       // A right call goes through after a wrong one too.
       expect(benefitOf((await after(first, call({ [reads]: another }), call({ [reads]: value })))[1]), fact).toBe(byItself);

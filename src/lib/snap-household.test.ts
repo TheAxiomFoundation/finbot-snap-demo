@@ -13,7 +13,7 @@ import { createTools } from "./tools";
 
 vi.mock("./engine", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./engine")>()),
-  runCompiled: vi.fn((await import("../../scripts/mock-engine")).mockRun()),
+  runCompiled: vi.fn((await import("../../scripts/mock-engine")).withBenefit(298)),
 }));
 
 const slugs = ["us-ca-snap", "us-co-snap", "us-ny-snap"];

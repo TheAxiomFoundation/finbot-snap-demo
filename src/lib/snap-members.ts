@@ -16,7 +16,8 @@
  */
 import { STATE_NAMES } from "./state-names";
 import type { CatalogOutput, CatalogProgram } from "./catalog";
-import { EngineError, readOutput, runCompiled, type ExecutionRequest } from "./engine";
+import { EngineError, readOutput, type ExecutionRequest } from "./engine";
+import { quickRun } from "./quick-runs";
 import { buildRequest, FEDERAL_WAGE, federalWage, GENERAL_WAGE, isMemberCountSlot, queryKey, type BuildOptions, type Facts, type MemberSpec } from "./request-builder";
 import { RENT_MANAGING, statedInstead } from "./snap-added-facts";
 import { memberFacts, statedAge, type Household } from "./snap-household";
@@ -93,6 +94,14 @@ export function homeOf(call: Home) {
   return { program, size, ages };
 }
 export const homeKey = (call: Home) => JSON.stringify(homeOf(call));
+/** Whether a later call is about the same household. It can leave out the size, or somebody's age. */
+export function sameHome(first: Home, later: Home): boolean {
+  if (homeKey(first) === homeKey(later)) return true;
+  const [one, two] = [homeOf(first), homeOf(later)];
+  const ages = [...one.ages];
+  return one.program === two.program && (two.size ?? one.size) === one.size
+    && two.ages.every((age) => age === null || (ages.includes(age) && ages.splice(ages.indexOf(age), 1).length > 0));
+}
 
 export function homeLabel(call: Home): string {
   const { program, size, ages } = homeOf(call);
@@ -297,7 +306,7 @@ export async function everybodyPasses(options: BuildOptions, size: number | null
   }));
   const built = buildRequest({ ...options, members, extraOutputs: undefined, outputsOverride: [], memberChecks: rules.map((r) => r.name), mode: "fast" });
   try {
-    const { results } = await runCompiled(program.slug, built.request);
+    const { results } = await quickRun({ ...options, members }, built.request);
     let all = rules.length > 0;
     for (const id of members.map((_, i) => built.memberCheckIds[i])) {
       for (const rule of rules) {
@@ -330,7 +339,7 @@ function stoppedByFacts({ program, facts, members }: BuildOptions, alone: boolea
 export async function readResults(options: BuildOptions, names: string[]): Promise<{ values: Record<string, string | number | undefined>; request: ExecutionRequest } | null> {
   const { request, queried } = buildRequest({ ...options, extraOutputs: undefined, outputsOverride: names, memberChecks: [], mode: "fast" });
   try {
-    const { results } = await runCompiled(options.program.slug, request);
+    const { results } = await quickRun(options, request);
     const read = (name: string) => {
       const key = queryKey(queried.find((output) => output.name === name)!);
       const value = results.find((result) => result.outputs?.[key])?.outputs[key];

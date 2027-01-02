@@ -1,7 +1,7 @@
 /** Only structured tool results reach a visitor beside a refused SNAP amount. */
 import { getProgram } from "./catalog";
 import type { ToolOutcome } from "./paused-answer";
-import { FULL_MONTH } from "./missing-number";
+import { FIRST_MONTH_REASON } from "./missing-number";
 import { labelFor, type ShapedOutput, type ShapedResult } from "./request-builder";
 import { resultValue, type Given } from "./snap-given";
 import { EXCESS_HEAT, WITH_ENERGY_AID } from "./snap-allowance";
@@ -27,7 +27,7 @@ export function refusedProgram(one: ToolOutcome): string | null {
 export function resultLines(outcomes: readonly ToolOutcome[], refused: readonly ToolOutcome[]): string[] {
   const lines = new Set<string>();
   const barred = new Set(refused.map(refusedProgram));
-  let month = false;
+  const months = new Set<string>();
   for (const one of outcomes) {
     if (one.toolName !== "compute" && one.toolName !== "lookup_value") continue;
     const call = callOf(one);
@@ -48,9 +48,15 @@ export function resultLines(outcomes: readonly ToolOutcome[], refused: readonly 
       }
       const label = (ownLabel || labelFor(name)).replace(/\b(snap|oasdi)\b/gi, (word) => word.toUpperCase());
       const at = result.period ?? result.applied?.period ?? call.period;
-      month ||= isAllotment(program, name) && result.taken_as_given?.full_month === true;
+      const given = isAllotment(program, name) ? result.taken_as_given : undefined;
+      if (given?.full_month) months.add(given.full_month);
       lines.add(`${homeLabel(call)}${at ? ` (${at})` : ""} — ${label} is ${resultValue(program, name, value)}.`);
+      for (const notice of result.applied?.disclosures ?? []) {
+        if (notice !== FIRST_MONTH_REASON) lines.add(notice);
+      }
+      // Without a second question beside the one that waits for an answer.
+      for (const note of [...(given?.sentences ?? []), ...(given?.printed_notes ?? [])]) if (!note.includes("?")) lines.add(note);
     }
   }
-  return [...lines, ...(month ? [FULL_MONTH] : [])];
+  return [...lines, ...months];
 }

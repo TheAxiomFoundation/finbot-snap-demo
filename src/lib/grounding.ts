@@ -8,17 +8,19 @@
  */
 
 export function dollarsIn(text: string): number[] {
-  return [...text.matchAll(/\$\s?([\d,]+)(?:\.\d+)?/g)].map((m) => Number(m[1].replace(/,/g, "")));
+  return [...text.matchAll(/\$\s?([\d,]+(?:\.\d+)?)/g)].map((m) => Number(m[1].replace(/,/g, "")));
 }
 
 export function numbersInResults(results: unknown[]): Set<number> {
   const out = new Set<number>();
   const visit = (v: unknown) => {
     if (typeof v === "number") {
+      out.add(v);
       out.add(Math.round(v));
       out.add(Math.floor(v));
       out.add(Math.ceil(v));
     } else if (typeof v === "string" && /^-?[\d.]+$/.test(v)) {
+      out.add(Number(v));
       out.add(Math.round(Number(v)));
     } else if (Array.isArray(v)) {
       v.forEach(visit);
@@ -56,25 +58,59 @@ export function withDerivedCombinations(grounded: Set<number>): Set<number> {
   return out;
 }
 
-/** What a State multiplies a week's pay by for a month, and pay every two weeks (PAY_TO_MONTH in snap-needs.ts). */
-export const TO_MONTH = [4.33, 4.3, 4.333333, 2.167, 2.15, 2.166666];
+/** What a week's pay and pay every two weeks are multiplied by for a month, as each State prints it: 10 CCR 2506-1, 4.402,
+ *  MPP 63-503.242 (QR) and section 11 of New York's SNAP Source Book. */
+export const PAY_TO_MONTH: Record<string, readonly [week: string, twoWeeks: string]> = { "us-co-snap": ["4.3", "2.15"], "us-ca-snap": ["4.33", "2.167"], "us-ny-snap": ["4.333333", "2.166666"] };
 
-export function derivableFromPrompt(prompt: string): Set<number> {
-  const numbers = [...prompt.matchAll(/\$?\s?([\d,]+(?:\.\d+)?)/g)].map((m) => Number(m[1].replace(/,/g, "")));
-  const allowed = new Set<number>(numbers.map(Math.round));
+const states = [
+  [/\b(?:Colorado|CO)\b/i, "us-co-snap"],
+  [/\b(?:California|CA|CalFresh)\b/i, "us-ca-snap"],
+  [/\b(?:New York|NYC?)\b/i, "us-ny-snap"],
+] as const;
+
+function frequency(words: string) {
+  if (/\b(?:bi[- ]?weekly|every (?:two|2|other) weeks?|fortnightly|per fortnight)\b/i.test(words)) return 1;
+  if (/\b(?:weekly|(?:a|per|each|every) week)\b|\/\s*(?:wk|week)\b/i.test(words)) return 0;
+  return undefined;
+}
+
+export function derivableFromPrompt(prompt: string, program?: string): Set<number> {
+  const matches = [...prompt.matchAll(/\$?\d[\d,]*(?:\.\d+)?/g)];
+  const numbers = matches.map(([text]) => Number(text.replace(/[$,]/g, "")));
+  const allowed = new Set<number>(numbers);
+  const rounded = (amount: number) => {
+    allowed.add(Math.round(amount));
+    allowed.add(Math.floor(amount));
+    allowed.add(Math.ceil(amount));
+  };
+  // The existing products and annual conversions don't imply weekly pay.
   for (const a of numbers) {
-    for (const b of numbers) {
-      for (const p of [a * b, ...TO_MONTH.map((times) => a * b * times)]) {
-        allowed.add(Math.round(p));
-        allowed.add(Math.floor(p));
-        allowed.add(Math.ceil(p));
-      }
-    }
-    for (const c of [...TO_MONTH.map((times) => a * times), a * 12, a / 12]) {
-      allowed.add(Math.round(c));
-      allowed.add(Math.floor(c));
-      allowed.add(Math.ceil(c));
-    }
+    allowed.add(Math.round(a));
+    for (const b of numbers) rounded(a * b);
+    rounded(a * 12);
+    rounded(a / 12);
+  }
+  const named = states.filter(([pattern]) => pattern.test(prompt));
+  const slug = named.length === 1 ? named[0][1] : program;
+  if (!slug || !PAY_TO_MONTH[slug] || /\b(?:partial month|only (?:one|1) (?:pay)?check|(?:start|end)(?:s|ed|ing)? (?:a |my )?(?:new )?job (?:mid|late))\b/i.test(prompt)) return allowed;
+  for (const [i, match] of matches.entries()) {
+    const before = prompt.slice(0, match.index).split(/[.,;!?\n$]|\band\b/i).at(-1)!;
+    const after = prompt.slice(match.index! + match[0].length);
+    const suffix = after.match(/^\s*(?:(?:in wages|before taxes|gross)\s*)?(?:bi[- ]?weekly|every (?:two|2|other) weeks?|fortnightly|per fortnight|weekly|(?:a|per|each|every) week|\/\s*(?:wk|week))\b/i);
+    if (/^\s*(?:monthly|(?:a|per|each|every) month|\/\s*(?:mo|month))\b/i.test(after)) continue;
+    const interval = suffix ? frequency(suffix[0]) : frequency(before);
+    if (interval === undefined) continue;
+    const monthly = numbers[i] * Number(PAY_TO_MONTH[slug][interval]);
+    allowed.add(Math.round(monthly * 100) / 100);
+    allowed.add(Math.round(monthly));
+  }
+  // An hourly wage times weekly hours is also a week's pay.
+  const hourly = /\$?([\d.]+)\s*(?:\/|an? |per )\s*(?:hour|hr)\b/i.exec(prompt);
+  const hours = /([\d.]+)\s*(?:hours?|hrs?)\s*(?:\/|a |per |each )\s*(?:week|wk)\b/i.exec(prompt);
+  if (hourly && hours) {
+    const pay = Number(hourly[1]) * Number(hours[1]) * Number(PAY_TO_MONTH[slug][0]);
+    allowed.add(Math.round(pay * 100) / 100);
+    allowed.add(Math.round(pay));
   }
   return allowed;
 }
@@ -92,7 +128,11 @@ export interface GroundingCheck {
 export function checkGrounding(text: string, toolResults: unknown[], promptText: string): GroundingCheck {
   const stated = dollarsIn(text);
   const grounded = withDerivedCombinations(numbersInResults(toolResults));
-  const derivable = derivableFromPrompt(promptText);
+  const programs = new Set(toolResults.flatMap((one) => {
+    const slug = (one as { program?: string } | null)?.program;
+    return slug && Object.hasOwn(PAY_TO_MONTH, slug) ? [slug] : [];
+  }));
+  const derivable = derivableFromPrompt(promptText, programs.size === 1 ? [...programs][0] : undefined);
   const invented = stated.filter((n) => !grounded.has(n) && !derivable.has(n) && n !== 0);
   return { stated, invented, grounded: invented.length === 0 };
 }

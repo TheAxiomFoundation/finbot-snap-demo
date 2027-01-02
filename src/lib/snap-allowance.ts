@@ -14,9 +14,7 @@ import { BILL, HELP } from "./copy";
 import type { BuildOptions, Facts } from "./request-builder";
 import { ENERGY_AID } from "./snap-added-facts";
 import { memberFacts, type ChatTurn, type Household } from "./snap-household";
-import { homeKey } from "./snap-members";
 import type { Need } from "./snap-needs";
-import type { ReadyHistory } from "./snap-questions";
 
 export const ENERGY_AID_QUESTION =
   "This month or in the 12 months before, did LIHEAP, or a similar program that helps low-income households with heating or cooling, pay more than $20 to you or on your behalf? Your county may have put it on your EBT card. A discount on electricity for light and appliances doesn't count.";
@@ -36,8 +34,8 @@ export const figureAsks = (question: string) => `I leave out the figures that ch
 
 const CA_HEATING = "household_has_heating_and_cooling_costs_separate_from_rent_or_mortgage";
 /** The name in Colorado and New York. */
-const OWN_HEATING = "household_incurred_or_anticipated_heating_or_cooling_costs_separate_from_rent_or_mortgage";
-const CO_AID = "household_received_leap_or_e_ebt_payment_within_previous_12_months";
+export const OWN_HEATING = "household_incurred_or_anticipated_heating_or_cooling_costs_separate_from_rent_or_mortgage";
+export const CO_AID = "household_received_leap_or_e_ebt_payment_within_previous_12_months";
 const NY_EXCESS = "household_in_central_meter_housing_charged_only_for_excess_heating_or_cooling";
 
 /** The names of such a program. Help from the family is none, and neither is a payment that the visitor makes. */
@@ -69,25 +67,22 @@ export const withoutUnaskedNo = (options: BuildOptions, chat?: readonly ChatTurn
 // A reason to compare, never a yes or a no. EBT and the expense can come in either order.
 export function mentionsAid(text: string): boolean {
   if (/\b(l[. -]?e[. -]?a[. -]?p(?! years?\b)|l[. -]?i[. -]?h[. -]?e[. -]?a[. -]?p|heap|e(?:nergy)?[ -]?ebt|energy (?:electronic )?benefits?|heat and eat)\b/i.test(text)) return true;
-  return /\b(heat\w*|cool\w*|energy|utilit\w*|electric\w*|power|gas|fuel|propane|furnace|xcel|winter fuel|air conditioning|a\/?c)\b/i.test(text)
-    && /\b(ebt|help\w*|assist\w*|aid|support|subsid\w*|credits?|grant\w*|program\w*|rebate\w*|discount\w*|voucher\w*|relief|applied|covered by|paid (?:for (?:me|us)|by)|(?:county|state|they|program) (?:pays?|paid|covers?)|(?:got|received) (?:a )?(?:payment|\$[\d,.]+ (?:for|toward)))\b/i.test(text);
+  // Both in one sentence: "Can you help me? I pay for heat." speaks of no such help.
+  return text.split(/[.!?;\n]+(?=\s|$)/).some((words) => /\b(heat\w*|cool\w*|energy|utilit\w*|electric\w*|power|gas|fuel|propane|furnace|xcel|winter fuel|air conditioning|a\/?c)\b/i.test(words)
+    && /\b(ebt|help\w*|assist\w*|aid|support|subsid\w*|credits?|grant\w*|program\w*|rebate\w*|discount\w*|voucher\w*|relief|applied|covered by|paid (?:for (?:me|us)|by)|(?:county|state|they|program) (?:pays?|paid|covers?)|(?:got|received) (?:a )?(?:payment|\$[\d,.]+ (?:for|toward)))\b/i.test(words));
 }
 /** Whether a call says anything of such help. */
 export const namesAid = (call: Household) => [call.facts, ...(call.members ?? []).map((m) => m.facts)]
   .some((facts) => facts && (Object.hasOwn(facts, CO_AID) || Object.hasOwn(facts, ENERGY_AID)));
 
-/** A yes or a no to one of the two questions, or undefined. */
-const saidYes = (own: ReadonlyMap<object, string> | undefined, form: typeof BILL) => (own?.has(form) ? own.get(form) === form.yes : undefined);
-
 /** Aid alone can change the allowance only for a qualifying member. Otherwise
- * the bill decides. Compare with and without the allowance before asking. */
-export function coloradoEnergy(options: BuildOptions, history: ReadyHistory): { options: BuildOptions; energy?: Need } {
-  if (options.program.slug !== "us-co-snap") return { options };
-  history.raised ||= namesAid(options);
-  if (!history.raised) return { options };
-  const own = history.answers.get(homeKey(options));
-  const aid = older(memberFacts(options)) ? saidYes(own, HELP) : false;
-  const bill = saidYes(own, BILL);
+ * the bill decides. Compare with and without the allowance before asking.
+ * `raised`: the chat has spoken of such help. `answerTo` gives a ready answer. */
+export function coloradoEnergy(options: BuildOptions, raised: boolean, answerTo: (form: typeof BILL) => string | undefined): { options: BuildOptions; energy?: Need } {
+  if (options.program.slug !== "us-co-snap" || !(raised || namesAid(options))) return { options };
+  const isYes = (form: typeof BILL) => { const said = answerTo(form); return said && said === form.yes; };
+  const aid = older(memberFacts(options)) ? isYes(HELP) : false;
+  const bill = isYes(BILL);
   const form = aid === undefined && !bill ? HELP : bill === undefined && !aid ? BILL : undefined;
   const settled = withFacts(options, { [CO_AID]: aid === true, [OWN_HEATING]: bill === true });
   if (!form) return { options: settled };
@@ -97,7 +92,7 @@ export function coloradoEnergy(options: BuildOptions, history: ReadyHistory): { 
       programs: ["us-co-snap"], open: () => true,
       other: (one) => withFacts(one, { [form === HELP ? CO_AID : OWN_HEATING]: true }),
       answer: "ask", kind: "energy_aid_missing", says: form.question, figure: figureAsks(form.question),
-      hint: "After the next message repeat this call with the same household, including everyone's ages. The app reads the chosen answer.",
+      hint: "After the next message repeat this call with the same household, including everyone's ages. The app reads the chosen answer. Send the same in the call.",
     },
   };
 }

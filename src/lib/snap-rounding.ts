@@ -14,6 +14,7 @@
  * cents change.
  */
 import type { BuildOptions, Facts } from "./request-builder";
+import { withFacts } from "./snap-allowance";
 import { memberFacts } from "./snap-household";
 import { isAllotment, readResults } from "./snap-members";
 
@@ -42,10 +43,10 @@ const cents = (everyone: readonly Facts[], name: string) => stated(everyone, nam
 
 /** The net income with all its cents, from the steps of the rules: 18 NYCRR 387.15(a) and (b), and for California
  *  MPP 63-503.31, .311 and .312, which round the last figure to the nearest dollar. */
-export function netWithCents(slug: string, everyone: readonly Facts[], step: Record<string, number>): number {
+export function netWithCents(slug: string, everyone: readonly Facts[], step: Record<string, number>, entitled = step.snap_excess_medical_deduction_for_net_income > 0 || everyone.some((own) => own.snap_member_is_elderly_or_disabled === true)): number {
   const amount = (name: string) => stated(everyone, name);
   const off = (name: string) => cents(everyone, name);
-  const medical = step.snap_excess_medical_deduction_for_net_income > 0 ? step.snap_excess_medical_deduction_for_net_income + off(MEDICAL) : 0;
+  const medical = entitled ? Math.max(0, amount(MEDICAL) - 35) : 0;
   const before = Math.max(0, exact(
     step.snap_total_gross_income + off(EARNED) + off(OTHER_INCOME) - off(EXCLUDED)
     - 0.2 * amount(EARNED) - step.snap_standard_deduction - medical - amount(CARE) - amount(SUPPORT) - step.snap_homeless_shelter_deduction_for_net_income,
@@ -71,29 +72,63 @@ const GROSS: Record<string, readonly string[]> = {
 /** New York's own: 18 NYCRR 387.14(a)(5)(i), 7 CFR 273.9(a)(3)(i). USDA's table has the same poverty line, rounded up for a month. */
 const TABLE = [[100, NET_LIMIT], [130, "snap_gross_income_limit_130_percent_fpl_48_states_dc"], [165, "snap_gross_income_limit_165_percent_fpl_48_states_dc"]] as const;
 
+const NY = "us-ny-snap";
+const annualLimit = (name: string, step: Record<string, number>) => {
+  const line = yearlyLine(TABLE.map(([percent, slot]) => [percent, step[slot]] as const));
+  return Math.ceil((line * Number(/\d+/.exec(name)![0])) / 1200);
+};
+
+export const NY_LIMIT_NOTICE = {
+  figure_only: true,
+  error: "Axiom can't confirm this income limit for New York. Your local SNAP office can tell you the limit.",
+  hint: "Give no figure for this limit. Do not calculate it from the federal table.",
+};
+
+/** Neither rounding is a sourced New York publication. Check only the requested
+ * table rows, including when the household hasn't stated any income. */
+export async function disputedLimits(options: BuildOptions, outputs: readonly { name: string; value: unknown }[]) {
+  const rows = outputs.filter(({ name }) => GROSS[NY].includes(name));
+  if (!rows.length) return NONE;
+  const values = (await readResults(options, TABLE.map(([, name]) => name)))?.values;
+  const complete = values && TABLE.every(([, name]) => typeof values[name] === "number");
+  return new Set(rows.filter(({ name, value }) => !complete || value !== annualLimit(name, values as Record<string, number>)).map(({ name }) => name));
+}
+
+const verdict = (value: unknown) => value === "holds" || value === "not_holds";
+
 /** Who can get SNAP and how much, where the cents or New York's rounding put the income on the other side of a limit that decides it. */
 export async function turnOnLimits(options: BuildOptions): Promise<ReadonlySet<string>> {
   const { program } = options;
   const gross = GROSS[program.slug];
-  const names = [...new Set<string>(["snap_eligible", "snap_standard_net_income_eligible", ...STEPS, ...gross, ...TABLE.map(([, name]) => name)])];
-  const found = (await readResults(options, names))?.values;
-  if (typeof found?.snap_total_gross_income !== "number") return NONE;
-  const { snap_eligible, snap_standard_net_income_eligible: passes, ...rest } = found;
-  const step = rest as Record<string, number>;
+  const waiver = program.slug === NY ? "snap_income_limit_exemption_for_categorically_eligible_household" : "calfresh_mce_net_income_eligibility_test_waived";
+  const older = "snap_household_has_elderly_or_disabled_member";
+  const judgments = ["snap_eligible", "snap_standard_net_income_eligible", waiver, older];
+  const numbers = [...new Set([...STEPS, ...gross, ...TABLE.map(([, name]) => name)])];
+  const found = (await readResults(options, [...judgments, ...numbers]))?.values;
   const turns = new Set(program.outputs.filter(({ name }) => name === "snap_eligible" || isAllotment(program, name)).map(({ name }) => name));
+  if (!found || judgments.some((name) => !verdict(found[name])) || numbers.some((name) => !Number.isFinite(found[name]))) return turns;
+  const { snap_eligible, snap_standard_net_income_eligible: passes } = found;
+  const step = found as Record<string, number>;
   const everyone = memberFacts(options);
-  // Whoever passes the test of net income only one way may have no such test at all. Nobody can tell from here, so nothing is given.
-  if (netWithCents(program.slug, everyone, step) <= step[NET_LIMIT] !== (passes === "holds") && (snap_eligible === "holds") === (passes === "holds")) return turns;
+  if (found[waiver] === "not_holds" && snap_eligible === passes &&
+      (netWithCents(program.slug, everyone, step, found[older] === "holds") <= step[NET_LIMIT]) !== (passes === "holds")) return turns;
   const income = step.snap_total_gross_income;
   const exactly = exact(income + cents(everyone, EARNED) + cents(everyone, OTHER_INCOME) - cents(everyone, EXCLUDED));
-  const line = yearlyLine(TABLE.map(([percent, name]) => [percent, step[name]] as const));
   for (const name of gross) {
-    const printed = program.slug === "us-ny-snap" ? Math.ceil((line * Number(/\d+/.exec(name)![0])) / 1200) : step[name];
-    if (exactly <= printed === income <= step[name]) continue;
-    // The same household with an income on the other side of the rules' limit: does it decide here?
+    const printed = program.slug === NY ? annualLimit(name, step) : step[name];
+    if ((exactly <= printed) === (income <= step[name])) continue;
+    // Move whole dollars as the engine reads them. Preserve the mix of income
+    // where possible, using wages for any reduction beyond unearned income.
     const to = Math.floor(step[name]) + (income <= step[name] ? 1 : 0);
-    const other = await readResults({ ...options, facts: { ...options.facts, [OTHER_INCOME]: Math.max(0, stated(everyone, OTHER_INCOME) + to - income) } }, ["snap_eligible"]);
-    if (other?.values.snap_eligible !== snap_eligible) return turns;
+    const unearned = Math.round(stated(everyone, OTHER_INCOME)) + to - income;
+    const changed = withFacts(options, {
+      [OTHER_INCOME]: Math.max(0, unearned),
+      ...(unearned < 0 && { [EARNED]: Math.max(0, Math.round(stated(everyone, EARNED)) + unearned) }),
+    });
+    const other = (await readResults(changed, ["snap_eligible", "snap_total_gross_income", name]))?.values;
+    if (!other || !Number.isFinite(other.snap_total_gross_income) || !Number.isFinite(other[name]) ||
+        (Number(other.snap_total_gross_income) <= Number(other[name])) === (income <= step[name]) ||
+        other.snap_eligible !== snap_eligible) return turns;
   }
   return NONE;
 }

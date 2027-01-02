@@ -230,12 +230,9 @@ export interface Given {
   printed_notes?: string[];
   /** What nobody was asked, in a sentence of its own: once, after all others. */
   closing?: string;
-  /** It's an amount for a full month (missing-number.ts). */
-  full_month?: true;
+  /** The sentence on an amount for a full month (missing-number.ts). */
+  full_month?: string;
 }
-
-/** The result of a first month whose amount is withheld. */
-export const FIRST_MONTH = "The first month";
 
 /** The line under an answer: one for each calculation whose facts differ, and
  *  for each of two students if the rules refuse one of them. Of
@@ -252,11 +249,9 @@ export function givenLines(given: readonly Given[], said: (words: string) => boo
   const groups = together(together(given.map((one) => [one]), ([{ facts, student = "" }]) => `${facts}\n${student}`), all);
   const notesOn = (group: Given[]) => [...new Set(group.flatMap((one) => one.printed_notes ?? []))].join(" ");
   const fits = (group: Given[], words: string) => group.some((one) => one.sentences?.includes(words));
-  // A first month without an amount isn't one that a sentence could fit.
-  const amounts = groups.filter((group) => group.some(({ result }) => result !== FIRST_MONTH));
   const notes = new Set(given.flatMap((one) => one.printed_notes ?? []));
-  const sentences = LINE_SENTENCES.filter((words) => amounts.some((group) => fits(group, words))).slice(0, Math.max(0, 2 - notes.size));
-  const everywhere = sentences.filter((words) => amounts.every((group) => fits(group, words)));
+  const sentences = LINE_SENTENCES.filter((words) => groups.some((group) => fits(group, words))).slice(0, Math.max(0, 2 - notes.size));
+  const everywhere = sentences.filter((words) => groups.every((group) => fits(group, words)));
   const beside = (group: Given[]) => [notesOn(group), ...sentences.filter((words) => !everywhere.includes(words) && fits(group, words))].filter(Boolean).join(" ");
   const lines = groups.length === 1
     ? [`This takes as given: ${all(groups[0])}.`]

@@ -11,8 +11,9 @@ import type { StreamTextTransform, TextStreamPart, ToolSet } from "ai";
 import { callOf, keyOf, refusedProgram, resultLines } from "./beside-refusal";
 import { getProgram } from "./catalog";
 import { readyQuestion } from "./copy";
+import { dollarsIn, numbersInResults } from "./grounding";
 import { withYearSentence, yearSentence } from "./last-year";
-import { FIRST_MONTH_OFFICE, FIRST_MONTH_REASON, FULL_MONTH, restsOnTaxableIncome, TAXABLE_INCOME_MISSING } from "./missing-number";
+import { FIRST_MONTH_OFFICE, FIRST_MONTH_REASON, restsOnTaxableIncome, TAXABLE_INCOME_MISSING } from "./missing-number";
 import { isPaused, isSnapSlug, pausedReply, pausedSnapOf, pausedStatesIn } from "./paused-programs";
 import { THE_BENEFIT } from "./snap-cases";
 import { givenLines, type Given } from "./snap-given";
@@ -30,6 +31,8 @@ const CASH_NAMES = /\b(tanf|calworks|cash (assistance|aid)|temporary family assi
 const FIRST_MONTH_RESULT = /(initial_month|first_month|prorated).*(allotment|benefit_level)/;
 const FIRST_MONTH_FACT = /initial (application )?month: yes/;
 const DOLLARS = /\$\s?\d|\b\d[\d,.]*\s?(dollars|usd|bucks)\b/i;
+/** An amount, also without its unit: "298 a month". */
+const AMOUNT = new RegExp(`${DOLLARS.source}|\\b\\d[\\d,.]* (?:a|per|each) (?:week|month|year)\\b`, "i");
 
 /** What California's rules here leave out: the limited and the telephone utility
  *  allowance (MPP 63-502.363(d) and (e)). */
@@ -337,7 +340,8 @@ function ordinaryAnswer<TOOLS extends ToolSet>() {
         for (const one of given) one.printed_notes = one.printed_notes?.filter((words) => !said(words));
       }
       text = `${text.trimEnd()}\n\n${givenLines(given, said)}`;
-      if (given.some((one) => one.full_month) && !said(FULL_MONTH)) text += `\n\n${FULL_MONTH}`;
+      // The longer one, of a call that named the month of the application, has the other in it.
+      for (const words of given.flatMap(({ full_month }) => full_month ?? []).sort((a, b) => b.length - a.length)) if (!said(words)) text += `\n\n${words}`;
     }
     if (last) {
       const ends = [...((sent + text).trim() ? [income, credits] : []), ...reasons];
@@ -410,7 +414,7 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
         if (!WAITS.has(String(fields(questions.get(key)?.result).kind))) questions.set(key, one);
       }
       for (const skipped of [result, ...list(result.extra_outputs_errors)]) {
-        if (skipped.figure_only) figures.set(key, { ...one, result: skipped });
+        if (skipped.figure_only) figures.set(key + String(skipped.error), { ...one, result: skipped });
       }
       const slug = snapResultFor(one);
       if (slug && !isOtherResult(getProgram(slug)!, String(name))) {
@@ -422,15 +426,14 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
       months.set(key, month);
       if (not_calculated) month.withheld = true;
       if ([{ name, value }, ...list(outputs)].some((o) => FIRST_MONTH_RESULT.test(String(o.name)) && typeof o.value === "number")) month.first = true;
-      const { result: amount = "", facts = "" } = (taken_as_given ?? {}) as Partial<Given>;
-      if (amount.startsWith("$") && FIRST_MONTH_FACT.test(facts)) month.first = true;
+      const { result: amount = "", facts = "", full_month } = (taken_as_given ?? {}) as Partial<Given>;
+      if (!full_month && amount.startsWith("$") && FIRST_MONTH_FACT.test(facts)) month.first = true;
     };
     const fixedAnswer = () => {
       const waiting = [...questions].flatMap(([key, one]) => WAITS.has(String(fields(one.result).kind)) || !calculated.has(key) ? [one] : []);
       const refused = [...waiting, ...barred.values()];
       const missing = [...months.values()].filter((month) => month.withheld && !month.first);
-      const repeat = pending && !outcomes.some((one) => snapResultFor(one) || SNAP_REFUSALS.has(String(fields(one.result).kind)) || fields(one.result).kind === MEMBER_REFUSAL);
-      if (refused.length || figures.size || missing.length || paused || repeat) {
+      if (refused.length || figures.size || missing.length || paused) {
         const fixed: string[] = [];
         let asked = false;
         for (const one of [...refused, ...figures.values()]) {
@@ -441,15 +444,21 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
           }
           fixed.push(readyQuestion(words) ? `${homeLabel(callOf(one))} — ${words}` : words);
         }
-        if (pending && repeat && !asked) {
-          fixed.push(pending.text);
-          asked = true;
-        }
         if (missing.length) fixed.push(`${FIRST_MONTH_REASON} ${FIRST_MONTH_OFFICE}`);
         const { replies, reasons, taxQuestions, credits, income } = disclosures(outcomes);
         const lines = resultLines(outcomes, refused);
         const parts = [year, ...fixed, ...replies, ...(!asked ? taxQuestions : []), ...lines, income, credits, ...reasons];
         return [...new Set(parts.filter(Boolean))].join("\n\n");
+      }
+      // An open question holds back the amount, never the conversation. It stands under one other answer. The next calculation asks again.
+      if (pending && !pending.figure && !outcomes.some((one) => fields(one.result).taken_as_given)) {
+        const found = numbersInResults(outcomes.map(({ result }) => result));
+        const isGiven = (words: string) => !AMOUNT.test(words) || (dollarsIn(words).length > 0 && dollarsIn(words).every((one) => found.has(one)));
+        const kept = draft.join("").split("\n").flatMap((line) => {
+          const some = line.split(/(?<=[.!?]) /).filter(isGiven);
+          return some.length ? [some.join(" ")] : [];
+        }).join("\n").trim();
+        return pending.shown < 2 || !kept ? [kept, pending.text].filter(Boolean).join("\n\n") : kept;
       }
       return null;
     };

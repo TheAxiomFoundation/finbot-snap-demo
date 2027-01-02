@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { answers, engineAvailable, SNAP_TEST_PERIOD } from "../../scripts/snap-scenarios";
 import { answerStream } from "./paused-answer";
 import { checkGrounding } from "./grounding";
-import { FULL_MONTH } from "./missing-number";
+import { fullMonthNotice } from "./missing-number";
 import { buildSystemPrompt } from "./prompts";
 import type { Facts } from "./request-builder";
 import { ENERGY_AID } from "./snap-added-facts";
@@ -31,10 +31,28 @@ describe("a month's pay", () => {
   it("is worked out with the State's own number of weeks", () => {
     expect(PAY_TO_MONTH).toEqual(Object.fromEntries(NUMBERS.map(([slug, , week, twoWeeks]) => [slug, [week, twoWeeks]])));
     for (const [, state, week, twoWeeks] of NUMBERS) expect(buildSystemPrompt()).toContain(`in ${state} times ${week}, or ${twoWeeks}`);
-    // $500 a week in each State, and $1,000 every two weeks: a reply may show each of them.
-    expect(checkGrounding("$2,150, $2,165 and $2,167", [], "I make $500 a week.").invented).toEqual([]);
-    expect(checkGrounding("$2,150 and $2,167", [], "I make $1,000 every two weeks.").invented).toEqual([]);
-    expect(checkGrounding("$2,200", [], "I make $500 a week.").invented).toEqual([2200]);
+    expect(buildSystemPrompt()).toContain("unless the user says that the job starts or ends in that month");
+    for (const [state, weekly, biweekly] of [["Colorado", "$2,150", "$2,150"], ["California", "$2,165", "$2,167"], ["New York", "$2,166.67", "$2,166.67"]]) {
+      const check = (claim: string, pay: string) => checkGrounding(claim, [], `In ${state} I make ${pay}.`).grounded;
+      expect(check(weekly, "$500 a week"), state).toBe(true);
+      expect(check(biweekly, "$1,000 every two weeks"), state).toBe(true);
+      expect(check(weekly, "$500 every two weeks"), state).toBe(false);
+      expect(check(biweekly, "$1,000 weekly"), state).toBe(false);
+      expect(check(weekly, "$500 a month"), state).toBe(false);
+      expect(check("$500", "$500 a month"), state).toBe(true);
+      expect(check(weekly, "$500 weekly but expect only one check this month"), state).toBe(false);
+      expect(check(state === "Colorado" ? "$2,165" : "$2,150", "$500 a week"), state).toBe(false);
+    }
+    expect(checkGrounding("$2,167", [], "In California I make $500 weekly.").invented).toEqual([2167]);
+    expect(checkGrounding("$2,166.67", [], "In California I make $1,000 biweekly.").grounded).toBe(false);
+    expect(checkGrounding("$2,078", [], "California, $16/hr for 30 hours a week.").grounded).toBe(true);
+    expect(checkGrounding("$2,080", [], "California, $16/hr for 30 hours a week.").grounded).toBe(false);
+  });
+
+  it("sets the application-month facts for a 60th birthday and an excluded pupil's 18th birthday", () => {
+    const prompt = buildSystemPrompt();
+    expect(prompt).toContain("turns 60 by the end of the application month, set \`snap_member_is_elderly_or_disabled\` true");
+    expect(prompt).toContain("If an excluded pupil turns 18 this month, leave out the pupil's pay through this month. Count it starting next month.");
   });
 });
 
@@ -99,7 +117,9 @@ describe.skipIf(!engineAvailable())("facts that count only together with another
         expect(await read([{ args, result: asked }], "You'd get $180.")).toBe(RENT_HOURS);
         expect(said(await compute(call(CO, { ...args.facts, [MANAGING]: 0 }, { ...owner, ...own }), tools))).toBe("fact_missing");
       }
-      expect(await compute(call(CO, { [RENT]: 1000 }, { ...owner, member_weekly_wages: 200 }))).toMatchObject({ error: `${MONTHS_EARNINGS} ${RENT_HOURS}` });
+      const working = { ...owner, member_weekly_wages: 200 };
+      expect(await compute(call(CO, { [RENT]: 1000 }, working))).toMatchObject({ error: MONTHS_EARNINGS });
+      expect(await compute(call(CO, { [RENT]: 1000, [COSTS]: 400, [EARNED]: 600 }, working))).toMatchObject({ error: RENT_HOURS });
       // Where they change nothing, nobody is asked: $200 of rent leaves $298 either way.
       expect(said(await compute(call(CO, { [RENT]: 200 }, owner), createTools(undefined, ASKED)))).toBe(298);
       expect(said(await compute(call(CO, { [RENT]: 1000 }, { ...owner, member_is_us_citizen: false }), createTools(undefined, ASKED)))).toBe(0);
@@ -178,9 +198,11 @@ describe.skipIf(!engineAvailable())("facts that count only together with another
         expect([refused.error, said(another), table.result.value, excess.result.value, count.result.value]).toEqual([STANDARD, 180, 209, 65, 2]);
         const mixed = await read([{ args, result: refused }, { args: son, result: another }, table, excess, count], "You both get $180. You'd get $80.");
         const label = "Colorado, 1 person, age 70 (2026-10) — ";
+        const warning = (another as { applied?: { disclosures: string[] } }).applied?.disclosures.find((text) => text.includes("FY2026 standards"));
+        expect(warning).toContain("FY2027");
         expect(mixed.split("\n\n").sort()).toEqual([
           STANDARD, "Colorado, 1 person, age 40 (2026-10) — SNAP benefit is $180 a month.", "Colorado, 1 person, age 40 (2026-10) — SNAP eligible is yes.",
-          label + "SNAP standard deduction is $209 a month.", label + "Medical excess is $65 a month.", label + "SNAP non heating cooling utility expense count is 2.", FULL_MONTH,
+          label + "SNAP standard deduction is $209 a month.", label + "Medical excess is $65 a month.", label + "SNAP non heating cooling utility expense count is 2.", warning, fullMonthNotice(CO),
         ].sort());
       }
     }, 60_000);
@@ -204,6 +226,8 @@ describe.skipIf(!engineAvailable())("facts that count only together with another
         const asked = await compute(call(slug, {}, ...people), tools);
         expect(asked).toMatchObject({ kind: "fact_missing", error: MONTHS_EARNINGS });
         expect(asked.hint).toContain(earned(slug));
+        expect(asked.hint).toContain("unless the user says that the job starts or ends in that month: then send the pay that they expect in it.");
+        expect(asked.hint).toContain("Count it starting next month.");
         expect(asked.hint).toContain(`by the week counts times ${PAY_TO_MONTH[slug][0]}, and pay every two weeks times ${PAY_TO_MONTH[slug][1]}.`);
         expect(asked.hint).toContain("0 if it makes a loss, except for a farm that takes in $1,000 or more a year. Then say");
         // It stands until the visitor answers.
@@ -234,6 +258,16 @@ describe.skipIf(!engineAvailable())("facts that count only together with another
       expect(await compute(call(NY, {}, own), tools)).toMatchObject({ kind: "snap_not_determined" });
       // By hand: $433 less 20% and $209 is $137.40, $298 less $42.
       expect(said(await compute(call(NY, { [earned(NY)]: 433 }, { ...own, snap_abawd_countable_months_in_three_year_period: 2 }), tools))).toBe(256);
+    }, 60_000);
+
+    it("uses the engine with the facts for both application-month birthdays", async () => {
+      const older = { ...adult, member_age: 59, snap_member_is_elderly_or_disabled: true };
+      expect((await lookup("snap_household_has_elderly_or_disabled_member", january(NY, {}, older))).value).toBe("holds");
+      // A pupil turns 18 in January. Only the parent's $1,000 counts until February.
+      const pupil = { ...adult, member_age: 18 };
+      const wages = (pay: number) => ({ [earned(NY)]: pay });
+      expect(said(await compute(january(NY, wages(1000), adult, pupil)))).toBe(368);
+      expect(said(await compute({ ...call(NY, wages(1500), adult, pupil), period: "2026-02" }))).toBe(248);
     }, 60_000);
 
     it("asks where earnings of any size bring New York's higher income limit", async () => {
@@ -297,9 +331,10 @@ describe.skipIf(!engineAvailable())("facts that count only together with another
       }
     }, 60_000);
 
-    it("counts 13 / 3 weeks a month", async () => {
-      // By hand: nothing is left of $261.08 after 20% and $209, so $60.25 a week changes nothing. $60.50 is $262.17, and $260.15 at 4.3 weeks.
-      for (const slug of [CA, CO, NY]) for (const [pay, wanted] of [[60, 298], [60.25, 298], [60.5, "fact_missing"]] as Array<[number, unknown]>) expect(said(await compute(call(slug, {}, { ...adult, student_self_employment_weekly_earnings: pay }))), `${slug} ${pay}`).toBe(wanted);
+    it("uses the State's multiplier in the weekly comparison", async () => {
+      // $60.50 gives $260.15 in Colorado, $261.97 in California and $262.17 in New York.
+      // Only Colorado has nothing left after the deductions. At $61 all three have something left.
+      for (const slug of [CA, CO, NY]) for (const [pay, wanted] of [[60, 298], [60.25, 298], [60.5, slug === CO ? 298 : "fact_missing"], [61, "fact_missing"]] as Array<[number, unknown]>) expect(said(await compute(call(slug, {}, { ...adult, student_self_employment_weekly_earnings: pay }))), `${slug} ${pay}`).toBe(wanted);
     }, 60_000);
 
     it("asks nothing where they'd change nothing", async () => {
@@ -411,7 +446,7 @@ describe.skipIf(!engineAvailable())("facts that count only together with another
       for (const job of [0, 10]) {
         const own = { ...student, student_paid_employment_hours_per_week: job };
         for (const facts of [{}, month(slug, 433)]) expect(said(await compute(january(slug, facts, { ...own, [OWN]: 100 })))).toBe(0);
-        expect((await compute(january(slug, {}, { ...own, [OWN]: 145 }))).error).toContain(HOURS_OF_WORK);
+        expect((await compute(january(slug, {}, { ...own, [OWN]: 145 }))).error).toBe(MONTHS_EARNINGS);
         expect((await compute(january(slug, month(slug, 624), { ...own, [OWN]: 145 }))).error).toBe(HOURS_OF_WORK);
         expect(said(await compute(january(slug, month(slug, 624), { ...own, member_weekly_work_hours: job + 19, [OWN]: 145 })))).toBe(0);
       }
@@ -458,8 +493,8 @@ describe.skipIf(!engineAvailable())("facts that count only together with another
         const hours = (n: number): Facts => ({ member_weekly_work_hours: n, student_self_employment_hours_per_week: n, student_paid_employment_hours_per_week: 0 });
         expect(said(await compute(call(slug, facts, { ...own, ...hours(20) })))).toBe(own[OWN] === 100 ? 257 : 154);
         expect(said(await compute(call(slug, facts, { ...own, ...hours(12) })))).toBe(0);
-        // With the month's earnings open too, both are asked for at once.
-        if (own[OWN] === 200) expect((await compute(call(slug, {}, own))).error).toBe(`${MONTHS_EARNINGS} ${HOURS_OF_WORK}`);
+        // The month's earnings come first. The call with earnings above asks for hours.
+        if (own[OWN] === 200) expect((await compute(call(slug, {}, own))).error).toBe(MONTHS_EARNINGS);
       }
       // With three months used the rules themselves leave it open, as without such pay.
       for (const own of [{ ...adult, [OWN]: 20, [MONTHS]: 3 }, { ...adult, [MONTHS]: 3 }] as Facts[]) expect(said(await compute(call(slug, {}, own))), JSON.stringify(own)).toBe("snap_not_determined");

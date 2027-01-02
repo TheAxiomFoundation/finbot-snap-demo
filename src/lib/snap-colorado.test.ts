@@ -8,7 +8,7 @@ import { createTools } from "./tools";
 
 const CO = "us-co-snap";
 const SAVINGS = "With your income Colorado has a limit on what you own, and I can't work out yet what counts for it. So I can't give you an amount. Your county can.";
-const SECOND_WAY = "I can't give this figure for a household that pays child support or is homeless. The amount of SNAP doesn't rest on it.";
+const SECOND_WAY = "I can't give this figure for a household that pays child support or is homeless. The amount of SNAP doesn't rest on it. Your county SNAP office can check the figure.";
 const SAID: ChatTurn[] = [{ role: "user", text: "How much SNAP in Colorado? I'll tell you about my savings, and I'm older than 60." }];
 
 describe.skipIf(!engineAvailable())("Colorado's savings and its second net income, on the compiled rules", () => {
@@ -35,6 +35,13 @@ describe.skipIf(!engineAvailable())("Colorado's savings and its second net incom
       expect(await compute(args), JSON.stringify(facts)).toMatchObject({ kind: "member_cannot_get_snap", error: SAVINGS });
       for (const name of ["snap_eligible", "snap_benefit", "snap_regular_month_allotment"]) expect(await lookup(name, args), name).toMatchObject({ error: SAVINGS });
     }
+  }, 60_000);
+
+  it("starts the savings comparison above the inclusive $2,610 limit", async () => {
+    const homeowner = (income: number) => call({ ...HIGH, ...CASH, ...HOME, ...DEBT, other_gain_or_benefit_payments: income }, old);
+    // $2,610 less $209 and $1,665 leaves $736. The contribution is $221.
+    expect(valueOf("snap_benefit", await compute(homeowner(2610)))).toBe(77);
+    expect((await compute(homeowner(2611))).error).toBe(SAVINGS);
   }, 60_000);
 
   it("gives the amount where they change nothing", async () => {

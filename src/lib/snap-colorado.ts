@@ -27,7 +27,11 @@ export async function turnOnResources(options: BuildOptions): Promise<ReadonlySe
   const [INCOME, LIMIT, LAND, GOODS] = ["snap_gross_monthly_income", "co_snap_expanded_categorical_gross_income_limit", "snap_real_property_resource_value", "snap_non_liquid_resource_value"];
   const RESULTS = ["snap_eligible", "snap_monthly_allotment"];
   const now = (await readResults(options, [INCOME, LIMIT, LAND, GOODS, ...RESULTS]))?.values;
-  if (!now || Number(now[INCOME]) < Number(now[LIMIT])) return NONE;
+  const held = new Set(program.outputs.filter(({ name }) => name === "snap_eligible" || isAllotment(program, name)).map(({ name }) => name));
+  if (!now || !Number.isFinite(now[INCOME]) || !Number.isFinite(now[LIMIT])) return held;
+  if (Number(now[INCOME]) <= Number(now[LIMIT])) return NONE;
+  if (![LAND, GOODS, "snap_monthly_allotment"].every((name) => Number.isFinite(now[name])) ||
+      (now.snap_eligible !== "holds" && now.snap_eligible !== "not_holds")) return held;
   const everyone = memberFacts(options);
   const amount = (name: string) => Math.max(0, ...everyone.map((own) => Number(own[name]) || 0));
   const shown = everyone.some((own) => OUT_OF_REACH.some((name) => own[name] === true));
@@ -37,7 +41,7 @@ export async function turnOnResources(options: BuildOptions): Promise<ReadonlySe
   });
   const then = (await readResults(counted, RESULTS))?.values;
   if (then && RESULTS.every((name) => then[name] === now[name])) return NONE;
-  return new Set(program.outputs.filter(({ name }) => name === "snap_eligible" || isAllotment(program, name)).map(({ name }) => name));
+  return held;
 }
 
 /** The results of the second way to the net income. */
@@ -47,5 +51,5 @@ export const SECOND_WAY = ["snap_net_income_pre_shelter", "snap_net_income", "sn
 export async function turnOnSecondWay(options: BuildOptions): Promise<ReadonlySet<string>> {
   const PAIRS = [["snap_net_income_pre_shelter", "snap_net_income_before_shelter"], ["snap_net_income", "snap_net_monthly_income"]];
   const values = (await readResults(options, PAIRS.flat()))?.values;
-  return values && PAIRS.some(([one, two]) => Math.abs(Number(values[one]) - Number(values[two])) >= 1) ? new Set(SECOND_WAY) : NONE;
+  return values && PAIRS.every(([one, two]) => Math.abs(Number(values[one]) - Number(values[two])) < 1) ? NONE : new Set(SECOND_WAY);
 }

@@ -10,9 +10,9 @@ import { ENERGY_AID } from "./snap-added-facts";
 import { ENERGY_AID_QUESTION, EXCESS_HEAT, WITH_ENERGY_AID } from "./snap-allowance";
 import type { Given } from "./snap-given";
 import { SNAP_QUESTION, STATE_QUESTION, type ChatTurn } from "./snap-household";
-import { BILL, HELP } from "./copy";
-import { coloradoEnergy, mentionsAid } from "./snap-allowance";
-import { readyAnswer, readyHistory } from "./snap-questions";
+import { BILL, HELP, PLACE_TO_STAY } from "./copy";
+import { mentionsAid } from "./snap-allowance";
+import { readyAnswer, readyHistory, settle } from "./snap-questions";
 import { createTools } from "./tools";
 
 const [CA, CO, NY] = ["us-ca-snap", "us-co-snap", "us-ny-snap"];
@@ -119,13 +119,13 @@ describe("Colorado's two questions", () => {
     expect(free.length).toBeGreaterThanOrEqual(180);
     for (const text of free) {
       expect(readyAnswer(form, text), text).toBeUndefined();
-      expect(readyHistory(reply(people(40), form, text)).answers.size, text).toBe(0);
+      expect(readyHistory(reply(people(40), form, text)).answers.length, text).toBe(0);
     }
     for (const sentence of [form.no, form.yes]) {
       expect(readyAnswer(form, sentence)).toBe(sentence);
       expect(readyAnswer(form, "  " + sentence.slice(0, -1).toUpperCase().replaceAll(" ", " \n  "))).toBe(sentence);
       expect(readyAnswer(form === BILL ? HELP : BILL, sentence)).toBeUndefined();
-      expect(readyHistory([{ role: "user", text: sentence }]).answers.size).toBe(0);
+      expect(readyHistory([{ role: "user", text: sentence }]).answers.length).toBe(0);
     }
   });
 
@@ -137,6 +137,18 @@ describe("Colorado's two questions", () => {
       "I only got $15 from LEAP", "I got LEAP three years ago", "I received $20 in Energy EBT",
     ]) expect(mentionsAid(words), words).toBe(true);
     for (const words of ["It's a leap year.", "I get food on EBT", "I pay for heat.", "I pay $40 for electricity", "SNAP benefits? I pay heating separately."]) expect(mentionsAid(words)).toBe(false);
+    // Help with food, and a heating bill beside it.
+    for (const words of [
+      "Can you help me figure out food stamps in Colorado? I'm 34 with two kids, 8 and 5. $500 a week, rent $1,200, and I pay the heating bill.",
+      "I need help buying food. Denver, me and two kids, 8 and 5. I make $500 a week, rent $1,200 plus gas and electric.",
+      "Am I eligible for food assistance in Colorado? $500 a week, $1,200 rent, heating is extra.",
+      "I applied for SNAP in Colorado. $500 a week, $1,200 rent, we pay Xcel ourselves.",
+      "Colorado, two kids. I make $500 a week and get no child support. Rent $1,200, I pay gas heat.",
+      "What would the SNAP program pay us? Colorado, $500 a week, $1,200 rent, utilities separate.",
+      "Hi! Please help. Single mom in Colorado, $500 a week, rent $1,200, heat included.",
+      "My rent in Colorado is $1,200 with heat and power included. Could I get some help with groceries?",
+      "I got laid off and applied for unemployment, but now I make $500 a week again. Rent $1,200, we heat with gas.",
+    ]) expect(mentionsAid(words), words).toBe(false);
   });
 
   it("binds only the displayed call, with exact size and ages including repeats and gaps", () => {
@@ -144,17 +156,21 @@ describe("Colorado's two questions", () => {
     const chat = reply(args, BILL, BILL.no);
     chat[0].calls = [{ args: people(22), result: { outputs: [] } }, ...chat[0].calls!];
     const history = readyHistory(chat);
-    const open = (call: ReturnType<typeof people>) => coloradoEnergy({ ...call, program: getProgram(CO)! }, history).energy?.says;
+    const open = (call: ReturnType<typeof people>) => settle({ ...call, program: getProgram(CO)! }, history).ready[0]?.says;
     expect(open(people(5, 40, 5))).toBeUndefined();
-    for (const call of [people(22), people(40, 5), people(40, 40, 5), { ...args, members: [] }]) expect(open(call)).toBe(BILL.question);
-    expect(readyHistory(reply({ ...args, program: NY }, BILL, BILL.no)).answers.size).toBe(0);
+    for (const call of [people(22), people(40, 5), people(40, 40, 5)]) expect(open(call)).toBe(BILL.question);
+    // A call that leaves out the ages is about the same household.
+    expect(open({ ...args, members: [] })).toBeUndefined();
+    expect(readyHistory(reply({ ...args, program: NY }, BILL, BILL.no)).answers.length).toBe(0);
   });
 
-  it("can reopen a settled answer after a retraction but never infers the replacement", () => {
+  it("asks again once a later call says something else, and never takes its word", () => {
     const args = people(40);
-    for (const text of ["Sorry, AC is extra.", "Correction: AC is extra", "Actually, I pay for the window unit", "Sorry, I was wrong. I have to check"]) {
+    const paid = { ...args, facts: { ...args.facts, household_incurred_or_anticipated_heating_or_cooling_costs_separate_from_rent_or_mortgage: true } };
+    for (const text of ["Sorry, AC is extra.", "I checked, we do pay a heating bill of $60 in winter.", "My window unit costs $40."]) {
       const history = readyHistory([...reply(args, BILL, BILL.no), { role: "assistant", text: "$73", calls: [{ args, result: { outputs: [] } }] }, { role: "user", text }]);
-      expect(coloradoEnergy({ ...args, program: getProgram(CO)! }, history).energy?.says).toBe(BILL.question);
+      const ready = (call: typeof args) => settle({ ...call, program: getProgram(CO)! }, { ...history, raised: true }).ready.map(({ says }) => says);
+      expect([ready(args), ready(paid)], text).toEqual([[], [BILL.question]]);
     }
   });
 
@@ -268,6 +284,22 @@ describe.skipIf(!engineAvailable())("results that turn on a heating allowance, o
     }
     expect(benefit(await compute(call(CO, {}, adult), createTools(undefined, ASKED_CO)))).toBe(298);
   }, 120_000);
+
+  it("Colorado: asks on energy costs before it refuses for medical costs, and refuses only where that still matters", async () => {
+    const MEDICAL = "For verified medical costs of this size, of somebody who is 60 or over or disabled, Colorado has a standard medical deduction. I can't count it in the benefit yet, so I can't give you an amount. Your county SNAP office can.";
+    // By hand: $1,010 less $209 and $15 is $786. With the heating allowance half of that is under the shelter costs by more than is left.
+    const args = call(CO, { retirement_disability_payments: 1010, household_shelter_costs_incurred: 975, [AID_CO]: true, total_medical_expenses: 50 }, { ...old, member_age: 75 });
+    expect(await compute(args, createTools(undefined, ASKED_CO))).toMatchObject({ kind: ASK, error: HELP.question });
+    expect(benefit(await compute(args, createTools(undefined, [...ASKED_CO, ...reply(args, HELP, HELP.yes)])))).toBe(298);
+    const none = [...ASKED_CO, ...reply(args, HELP, HELP.no)];
+    expect(await compute(args, createTools(undefined, none))).toMatchObject({ kind: ASK, error: BILL.question });
+    expect(await compute(args, createTools(undefined, [...none, ...reply(args, BILL, BILL.no)]))).toMatchObject({ kind: "member_cannot_get_snap", error: MEDICAL });
+    // Somebody homeless with $400 has the whole $298 if they pay for a place to stay, so that question goes first. With $1,010 the costs matter either way.
+    const homeless = (pension: number) => call(CO, { retirement_disability_payments: pension, all_household_members_experiencing_homelessness: true, total_medical_expenses: 50 }, { ...old, member_age: 66 });
+    expect(await compute(homeless(400), createTools(undefined, PLAIN_CO))).toMatchObject({ kind: "fact_missing", error: PLACE_TO_STAY.question });
+    expect(benefit(await compute(homeless(400), createTools(undefined, [...PLAIN_CO, ...reply(homeless(400), PLACE_TO_STAY, PLACE_TO_STAY.yes)])))).toBe(298);
+    expect(await compute(homeless(1010), createTools(undefined, PLAIN_CO))).toMatchObject({ kind: "member_cannot_get_snap", error: MEDICAL });
+  }, 60_000);
 
   it("keeps opposite answers for both households, in either direction", async () => {
     for (const form of [BILL, HELP]) {

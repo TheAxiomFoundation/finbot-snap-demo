@@ -137,7 +137,7 @@ function chatHarness(search: string, savedLaunch?: ReturnType<typeof parseChatLa
 }
 
 describe("ready answer buttons", () => {
-  it.each([copy.HELP, copy.BILL, copy.PLACE_TO_STAY, copy.WHICH_MONTH])("shows native keyboard buttons only under the latest open question", (form) => {
+  it.each([copy.HELP, copy.BILL, copy.PLACE_TO_STAY])("shows native keyboard buttons only under the latest open question", (form) => {
     const { chat, render, buttons } = chatHarness("");
     chat.messages[0].content = form.question;
     const html = renderToStaticMarkup(render());

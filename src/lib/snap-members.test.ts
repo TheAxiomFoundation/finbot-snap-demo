@@ -7,6 +7,10 @@ import { EngineError, runCompiled } from "./engine";
 import type { Facts } from "./request-builder";
 import { MEMBER_FACTS } from "./snap-member-facts";
 import { householdSize, isAllotment, leftOpen, MEMBER_CANNOT_GET_SNAP, memberRefusal, memberRules, readStrictly, withSettledFacts } from "./snap-members";
+import { turnOnResources, turnOnSecondWay } from "./snap-colorado";
+import { settle } from "./snap-questions";
+import { openNeeds } from "./snap-needs";
+import { disputedLimits, turnOnLimits } from "./snap-rounding";
 import { createTools } from "./tools";
 
 vi.mock("./engine", async (importOriginal) => ({
@@ -45,6 +49,24 @@ const given = async (...args: Parameters<typeof results>) => {
 beforeEach(() => {
   vi.mocked(runCompiled).mockReset().mockImplementation(mockRun());
   onProvenance.mockClear();
+});
+
+it("holds dependent outputs when a comparison fails or omits an answer", async () => {
+  const co = { program: getProgram("us-co-snap")!, facts: { household_size: 1 } };
+  const ny = settle({ program: getProgram("us-ny-snap")!, facts: { household_size: 1, all_household_members_experiencing_homelessness: true, homeless_household_has_shelter_costs: true } });
+  for (const missing of [false, true]) {
+    vi.mocked(runCompiled).mockImplementation(missing ? mockRun(() => undefined) : async () => { throw new EngineError("probe failed"); });
+    expect(await ny.ready[0].turns!(ny.options)).toContain("snap_benefit");
+    expect(await turnOnResources(co)).toContain("snap_benefit");
+    expect(await turnOnSecondWay(co)).toContain("snap_net_income");
+    const three = { program: getProgram("us-ny-snap")!, facts: { household_size: 3, snap_total_monthly_unearned_income: 2880 } };
+    expect((await openNeeds(three, ["snap_benefit"], three.program.certified_outputs))?.differ).toContain("snap_benefit");
+    const older = { program: getProgram("us-ca-snap")!, facts: { household_size: 1, member_age: 70, snap_member_is_elderly_or_disabled: true } };
+    expect((await openNeeds(older, ["snap_benefit"], older.program.certified_outputs))?.differ).toContain("snap_benefit");
+    const limit = "ny_snap_categorical_gross_income_limit_200_percent_fpl";
+    expect(await disputedLimits(three, [{ name: limit, value: 4442 }])).toEqual(new Set([limit]));
+    for (const slug of ["us-ca-snap", "us-ny-snap"]) expect(await turnOnLimits({ program: getProgram(slug)!, ...answers(slug) })).toContain("snap_benefit");
+  }
 });
 
 describe("a household in which somebody can't get SNAP", () => {
