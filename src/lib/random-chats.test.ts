@@ -266,7 +266,7 @@ async function talk(number: number) {
     } else {
       const what = pick(["income", "income", "home", "costs", "costs", "medical", "month"]);
       count(`changes: ${what}`);
-      if (what === "income") { about.income = step(0, 2000, 50); message = `What if it's $${about.income} a month?`; }
+      if (what === "income") { about.income = step(0, 2000, 50); message = pick([`What if it's $${about.income} a month?`, `And the same with $${about.income} a month?`, `${about.name} got another job, it's $${about.income} a month now.`]); }
       else if (what === "home" && about.homeless) { Object.assign(about, { homeless: false, pays: false, rent: step(200, 900, 50) }); message = `${about.name} has a flat now for $${about.rent}.`; }
       else if (what === "home") { Object.assign(about, { homeless: true, rent: 0, heat: false, pays: chance(0.5) }); message = `${about.name} has lost the flat${about.pays ? " and pays for a motel" : ""}.`; }
       else if (what === "costs" && about.homeless) { about.pays = !about.pays; message = about.pays ? "There's a motel to pay now." : "There's no motel to pay any more."; }
@@ -276,7 +276,7 @@ async function talk(number: number) {
       else message = "And in February?";
     }
     if (!chooses) {
-      if (/\b(?:rent|home|flat|motel|heat|live|included|meant|wrong|more)\b/.test(message)) for (const one of record.values()) one.touched = true;
+      if (/\b(?:rent|home|flat|motel|heat|live|included|meant|wrong|more|same|never)\b/.test(message)) for (const one of record.values()) one.touched = true;
     }
     messages.push({ role: "user", content: message });
     const chat = chatTurns(messages);

@@ -35,21 +35,21 @@ const DOLLARS = /\$\s?\d|\b\d[\d,.]*\s?(dollars|usd|bucks)\b/i;
 const NUMBER = /\d|\b(?:dollars?|bucks)\b/i;
 /** An amount of money, also in Spanish. */
 const MONEY = /\$\s?\d|\b(?:dollars?|bucks|usd|d[oó]lares)\b|\d\s*(?:(?:a|per) month|\/\s*mo(?:nth)?\b|monthly|al mes|por mes)\b/i;
-/** A text as it's checked: with plain hyphens and spaces, and without bold type and web addresses. */
-const plain = (text: string) => text.replace(/[\u2010-\u2015]/g, "-").replace(/[^\S\n]/g, " ").replace(/[*_`]/g, "")
+/** A text as it's checked: with plain hyphens and spaces, and without dashes, bold type and web addresses. */
+const plain = (text: string) => text.replace(/[\u2010-\u2013]/g, "-").replace(/[^\S\n]|[\u2014\u2015]/g, " ").replace(/[*_`]/g, "")
   .replace(/(?:https?:\/\/|\bwww\.)\S+|\b[\w-]+(?:\.[\w-]+)*\.(?:com|edu|gov|net|org|us)\b\S*/gi, " ");
 /** A number to call or text for help: a telephone number, also with letters in it, the short number of "Text HOME to 741741", and 988, 911 or 2-1-1. */
 const HELP_NUMBER = new RegExp([
   String.raw`(?<![$\d.,-]|\$ )(?:\+?1[-. ]?)?\(?\d{3}\)?[-. ]?\d{3}[-. ]?\d{4}(?!\d)`,
   String.raw`(?<![$\d.,-]|\$ )(?:1[-. ]\(?8\d\d\)?[-. ]|\(8\d\d\) ?|8\d\d-)(?=[a-z\d-]*[a-z])[a-z\d-]{4,12}(?: ?\(\d{4}\))?`,
-  String.raw`(?<=\b(?:text|env[ií]a|sms)[^.!?\n]{0,40})(?<![$\d.,-])(?:\d{5,6}|\d{3}-\d{3})(?![\d%]|[.,-]\d)`,
+  String.raw`(?<=\b(?:text|env[ií]|sms)[^.!?\n]{0,40})(?<![$\d.,-])(?:\d{5,6}|\d{3}-\d{3})(?![\d%]|[.,-]\d)`,
   String.raw`(?<![$\d.,-]|\$ |\b(?:gets?|receives?)(?: about| around| roughly)? )(?:988|[9723]11|9-8-8|[9723]-1-1)(?![\d%]|[.,-]\d|\s*(?:in|of) (?:snap|calfresh|food|benefits?))`,
 ].join("|"), "gi");
 /** What often stands beside one, and is no amount either. */
 const BESIDE_HELP = /\b24\/7\b|\b24[- ]hours?\b|\b7 days a week\b|\b365 days a year\b|\b(?:press(?:ing)?|option) \d\b/gi;
 const hasNumber = (text: string) => MONEY.test(plain(text)) || NUMBER.test(plain(text).replace(HELP_NUMBER, " ").replace(BESIDE_HELP, " "));
-/** The sentences of a text with such a number that name no money: they always go out. A sentence ends before a capital letter, not after "7 a.m.". */
-const helpIn = (text: string) => text.split(/\n+|(?<=[.!?]["')*_]*)\s+(?=["'(*_¿¡]*\p{Lu})/u).map((sentence) => sentence.trim())
+/** The sentences of a text with such a number that name no money: they always go out. A sentence ends before a capital letter or 988, 911 or 2-1-1, not after "7 a.m.". */
+const helpIn = (text: string) => text.split(/\n+|(?<=[.!?]["')*_]*)\s+(?=["'(*_¿¡]*(?:\p{Lu}|(?:988|[9723]11|9\W8\W8|[9723]\W1\W1)\b))/u).map((sentence) => sentence.trim())
   .filter((sentence) => plain(sentence).search(HELP_NUMBER) >= 0 && !MONEY.test(plain(sentence)) && !readyQuestion(sentence)).join("\n\n");
 /** Somebody can be in danger. */
 const urgent = (text: string) => /(?<![\d-])(?:988|911|9-8-8|9-1-1)(?!-?\d)/.test(plain(text));

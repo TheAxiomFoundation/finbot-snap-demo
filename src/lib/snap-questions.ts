@@ -59,11 +59,13 @@ function factsOf({ form, answer }: Pick<Said, "form" | "answer">): Facts {
 }
 /** The word of a call on a fact, for anybody in it. */
 const wordOf = (call: BuildOptions, name: string) => memberFacts(call).map((own) => own[name]).find((value) => value != null);
-/** Words on the home and its costs, or on a change: who writes one of them can say that an answer is different now. */
+/** Words on the home and its costs, on help or on a change: who writes one of them can say that an answer is different now. */
 const ABOUT = new RegExp(String.raw`\b(?:${[
   String.raw`home|house\b|flat|apartment|mov(?:e|ing)|rent|room|place|stay|live|living|landlord|mortgage|motel|hotel|shelter|couch`,
   String.raw`pay|paid|cost|bill|free|fees?\b|includ|heat|cooling|energy|utilit|electric|power|gas\b|fuel|propane|furnace|a\/?c\b|air condition|leap\b|liheap|ebt\b`,
   String.raw`any ?more\b|no longer|stop|ended|ends\b|chang|meant|mistake|wrong|sorry|actually`,
+  // Somebody else with the same facts, or help that never came, also in Spanish.
+  String.raw`same|help|never|mism[oa]|ayuda|nunca`,
 ].join("|")})`, "i");
 /** Whether an answer stands beside a call of its household. What the call leaves out is as the answer says, or as the rules take it if the visitor has written about it since.
  *  As long as nothing was typed, the newest answer counts whatever its first call says, and a word that this call or the question's had already is nothing new.

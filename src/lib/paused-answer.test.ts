@@ -335,14 +335,14 @@ ${line(plain)}`);
     describe("never cuts a number to call for help", () => {
       const HELP = [
         "You can call 2-1-1 for food today.", "Call 211 or 311.", "The National Hunger Hotline is 1-866-348-6479.", "Call the National Domestic Violence Hotline at 1-800-799-SAFE (7233).", "Call (800) 273-8255, 24 hours a day, 7 days a week.",
-        "Text HOME to 741741.", "LEAP has a line of its own: 1 866 432 8435.", "Call 1.800.985.5990. People who listen are there.", "Text **HOME** to **741741**.", "Text the word HOME to the number 741741.", "Text HOME to 741-741.", "Text HOPENY (467369).",
-        "Call 1-877-846-7369 or text 467369.", "Call the domestic violence hotline at 1\u2011800\u2011799\u20117233.", "Call (800)799-7233.", "[Call the hotline](tel:18007997233).", "Call 211 or visit www.211colorado.org.", "Call 211 or visit [211colorado.org](https://www.211colorado.org).",
-        "Colorado Crisis Services: 1-844-493-8255, or text TALK to 38255.", "Call 1-800-RUNAWAY.", "Call (800) 799-SAFE.",
+        "Text HOME to 741741.", "LEAP has a line of its own: 1 866 432 8435.", "Call 1.800.985.5990. People who listen are there.", "I'm sorry to hear that. Text **HOME** to **741741**.", "Text the word HOME to the number 741741.", "Text HOME to 741-741.", "Text HOPENY (467369).",
+        "Call 1-877-846-7369 or text 467369.", "Call the domestic violence hotline at 1\u2011800\u2011799\u20117233.", "Call (800)799-7233.", "[Call the hotline](tel:18007997233).", "I'm sorry to hear that. Call 211 or visit www.211colorado.org.", "I'm sorry to hear that. Call 211 or visit [211colorado.org](https://www.211colorado.org).", "I'm sorry to hear that. Call 211 or visit 211colorado.org.",
+        "Colorado Crisis Services: 1-844-493-8255, or text TALK to 38255.", "Call 1-800-RUNAWAY.", "Call (800) 799-SAFE.", "Call the National Hunger Hotline\u20141-866-3-HUNGRY.", "Env\u00ede HOLA al 741741.",
       ];
       /** With these no question stands. */
       const URGENT = [
         "I'm so sorry that you feel this way. Please call or text 988 now. It's free and open 24/7.", "Call 911 if you're in danger.", "Please dial 9-1-1 right away.", "The number is 988, and you can press 1 for the Veterans Crisis Line.", "- **988 Suicide & Crisis Lifeline**: call or text 9-8-8",
-        "I'm so sorry. Please call or text **988** right now. You're not alone.", "Call 9\u20118\u20118 now.", "If you're in danger, call 911 (24/7).", "988 is open 24\u202fhours a day.", "Call 988 (press **1** for veterans).", "Call 988. In the next 24 hours, stay with somebody.",
+        "I'm so sorry. Please call or text **988** right now. You're not alone.", "Call 9\u20118\u20118 now.", "If you're in danger, call 911 (24/7).", "I'm so sorry. 988 is open 24\u202fhours a day.", "Call 988 (press **1** for veterans).", "Call 988. In the next 24 hours, stay with somebody.", "Please call the Lifeline\u2014988\u2014now.",
       ];
       /** With other numbers in them, which aren't money. */
       const HOURS = [
@@ -387,6 +387,7 @@ ${line(plain)}`);
         for (const [words, left] of [
           ["Please call or text 988 now. You'd get $298 a month.", "Please call or text 988 now."], ["SNAP would be about $298. If you have nothing to eat, call 2-1-1 today! Offices open at 8.", "If you have nothing to eat, call 2-1-1 today!"],
           ["- **Food today:** 211\n- **Shelter tonight:** 2-1-1\n- **SNAP:** about $298", "- **Food today:** 211\n\n- **Shelter tonight:** 2-1-1"], ["Call 1-866-348-6479, 7 a.m. to 10 p.m. You'd get 298.", "Call 1-866-348-6479, 7 a.m. to 10 p.m."],
+          ["The most for one person is $298. 211 can help you find food today.", "211 can help you find food today."], ["You'd get 298. 988 is there for you day and night.", "988 is there for you day and night."], ["It's 298. 2-1-1 can help.", "2-1-1 can help."],
           ["1. Call 911 if you're in danger.\n2. Call 988 to talk to somebody.\n3. Apply for SNAP.", "Call 911 if you're in danger.\n\nCall 988 to talk to somebody."], ["1) Call 988.\n2) It's $211.", "1) Call 988."],
           [`You can call 211. ${copy.PLACE_TO_STAY.question}`, "You can call 211."],
         ]) {

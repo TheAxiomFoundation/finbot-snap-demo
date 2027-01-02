@@ -96,12 +96,21 @@ describe("questions with ready answers", () => {
     for (const more of others) for (const answer of [BILL.no, BILL.yes]) for (const first of [free, paid]) expect(asks(more, history(free, BILL, answer, first, free)), JSON.stringify([more, answer, first])).toEqual([]);
     for (const [answer, same] of [[BILL.no, { ...free, [HEATING]: false }], [BILL.yes, paid]] as const) expect(asks(same, history(free, BILL, answer, free, free))).toEqual([]);
     // Once the visitor has written about the heat or the home, a call that leaves the bill out can mean that it's in the rent now. One that says it holds, and settles that.
-    for (const text of ["The heat is in the rent now.", "It's included.", "We've moved.", "The gas company closed the account.", "My landlord took it over.", "Not any more.", "Sorry, I meant no."]) {
+    for (const text of ["The heat is in the rent now.", "It's included.", "We've moved.", "The gas company closed the account.", "My landlord took it over.", "Not any more.", "Sorry, I meant no.", "maria has the same but she never got any help from the state", "My aunt too, with no help at all.", "Mi hermana gana lo mismo, sin ayuda."]) {
       const since = (...more: Later[]) => readyHistory([...reply(call(free), BILL, BILL.yes), ...turn(free, {}, text), ...more.flatMap((one) => turn(one))]);
       expect([asks(free, since()), asks(paid, since()), asks({ ...free, [HEATING]: false }, since()), asks(free, since(paid))], text).toEqual([[BILL.question], [], [BILL.question], []]);
       // A "no" is also what the rules take where a call leaves the bill out.
       expect(asks(free, readyHistory([...reply(call(free), BILL, BILL.no), ...turn(free, {}, text)])), text).toEqual([]);
     }
+    // So it is with help with energy costs.
+    const older = { member_age: 70, snap_member_is_elderly_or_disabled: true }, aided = call({ [RENT]: 700 }, older);
+    for (const text of ["maria has the same but she never got any help from the state", "My aunt too, with no help at all.", "Mi hermana nunca lo tuvo."]) {
+      const since = readyHistory([...reply(aided, HELP, HELP.yes), ...turn(aided, {}, text)]);
+      expect([asks(aided, since), asks(call({ [RENT]: 700, [LEAP]: true }, older), since), asks(call({ [RENT]: 700, [LEAP]: false }, older), since)].map((one) => one.includes(HELP.question)), text).toEqual([true, false, true]);
+    }
+    // A raise says nothing on it, and the "yes" goes along.
+    const raised = settle({ ...aided, facts: { ...aided.facts, [PAY]: 1500 }, program: getProgram(CO)! }, readyHistory([...reply(aided, HELP, HELP.yes), ...turn(aided, {}, "I got a raise, it's $1,500 now.")]));
+    expect([raised.ready, raised.options.facts![LEAP], raised.options.facts![PAY]]).toEqual([[], true, 1500]);
     // So it is over an answer that nothing was calculated with yet.
     const words = (text: string) => readyHistory([...reply(call(free), BILL, BILL.yes), { role: "assistant", text: "Thanks." }, { role: "user", text }]);
     expect([asks(free, words("And how much is it?")), asks(free, words("No, the heat is in the rent."))]).toEqual([[], [BILL.question]]);
