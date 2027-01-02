@@ -47,7 +47,7 @@ import { linesFor, sentencesUnder, withLines, type Line } from "./snap-cases";
 import { ageContradiction, careContradiction, isTableValue, questionBefore, type ChatTurn, type HouseholdQuestion } from "./snap-household";
 import { openNeeds, type Need } from "./snap-needs";
 import { CHOOSE } from "./copy";
-import { readyHistory, settle, stillHomeless } from "./snap-questions";
+import { answersAfter, corrected, readyHistory, settle, stillHomeless } from "./snap-questions";
 import { isNamed, isOtherResult, misnamedFacts, states, underReadNames, type Misnamed } from "./snap-member-facts";
 import { besideNothing, CANNOT_TELL, homeKey, householdSize, leftOpen, memberRefusal, memberRules, monthKey, sameHome, saysAll, withSettledFacts, type MemberRefusal } from "./snap-members";
 import { disputedLimits, NY_LIMIT_NOTICE } from "./snap-rounding";
@@ -333,8 +333,21 @@ export interface ProvenanceAnnotation {
  *  calculated before the app has put its question (snap-household.ts). The
  *  route always gives it; scripts and tests of the calculation don't. */
 export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void, chat?: readonly ChatTurn[]) {
-  const readyChat = chat && readyHistory(chat);
-  const prepare = (options: BuildOptions) => settle(withSettledFacts(options), readyChat);
+  let readyChat = chat && readyHistory(chat);
+  /** A ready answer counts for the first calculation of its household, so a second one of the same reply is compared with it. */
+  const prepare = (given: BuildOptions, tableValue = false) => {
+    const options = withSettledFacts(given);
+    const settled = settle(options, readyChat);
+    if (readyChat && !tableValue) readyChat = answersAfter(readyChat, options);
+    return settled;
+  };
+  /** A call that calculated nothing, for the assistant to correct, leaves the answers as they were. */
+  const counted = <A, R>(execute: (args: A) => Promise<R>): ((args: A) => Promise<R>) => timed(async (args: A): Promise<R> => {
+    const before = readyChat, running = execute(args), mine = readyChat;
+    const result = await running;
+    if (readyChat === mine && corrected(result)) readyChat = before;
+    return result;
+  });
   /** Programs this answer was refused for because a member can't get SNAP. In a
    *  chat that holds for the rest of the answer: leaving the member out of the
    *  next call would bring the amount back. One for a fact on no list isn't
@@ -574,7 +587,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           .optional()
           .describe("Additional encoded output names to include in the same run (e.g. intermediate deductions for a breakdown)."),
       }),
-      execute: timed(async ({ program: slug, period, facts, members, extra_outputs }) => {
+      execute: counted(async ({ program: slug, period, facts, members, extra_outputs }) => {
         const program = programOr404(slug);
         if (isErr(program)) {
           // A paused cash program refuses the State's paused SNAP beside it.
@@ -693,7 +706,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
         facts: FactsSchema.optional(),
         members: MembersSchema.optional(),
       }),
-      execute: timed(async ({ program: slug, output, period, facts, members }) => {
+      execute: counted(async ({ program: slug, output, period, facts, members }) => {
         const program = programOr404(slug, output);
         if (isErr(program)) return program;
         try {
@@ -705,8 +718,8 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           const { period: at, year } = periodFor(program, period, meta);
           period = at;
           const sent = { program, period, facts, members };
-          const { options, ready, named } = prepare({ ...sent, outputsOverride: [meta.name] });
           const tableValue = isTableValue(program, meta.name);
+          const { options, ready, named } = prepare({ ...sent, outputsOverride: [meta.name] }, tableValue);
           const other = isOtherResult(program, meta.name);
           const question = await askedFirst(options, { tableValue, other });
           if (question) return question;

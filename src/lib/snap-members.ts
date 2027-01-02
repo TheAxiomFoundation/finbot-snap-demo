@@ -18,7 +18,7 @@ import { STATE_NAMES } from "./state-names";
 import { getProgram, type CatalogOutput, type CatalogProgram } from "./catalog";
 import { EngineError, readOutput, type ExecutionRequest } from "./engine";
 import { quickRun } from "./quick-runs";
-import { buildRequest, defaultPeriodFor, FEDERAL_WAGE, federalWage, GENERAL_WAGE, isMemberCountSlot, queryKey, type BuildOptions, type Facts, type MemberSpec } from "./request-builder";
+import { buildRequest, evaluationMonth, FEDERAL_WAGE, federalWage, GENERAL_WAGE, isMemberCountSlot, queryKey, type BuildOptions, type Facts, type MemberSpec } from "./request-builder";
 import { RENT_MANAGING, statedInstead } from "./snap-added-facts";
 import { memberFacts, statedAge, type Household } from "./snap-household";
 import { hasUnlistedFact, isOtherResult, keepsZero, liftedBy, meets, readName, statedFacts, states, stoppedBy, zeroCauses, type Says } from "./snap-member-facts";
@@ -96,8 +96,7 @@ export function homeOf(call: Home) {
 export const homeKey = (call: Home) => JSON.stringify(homeOf(call));
 /** The household and the month: what is refused for January says nothing of February. */
 export function monthKey(call: Home & { period?: string }): string {
-  const program = typeof call.program === "string" ? getProgram(call.program) : call.program;
-  return homeKey(call) + (call.period ?? (program ? defaultPeriodFor(program) : ""));
+  return homeKey(call) + evaluationMonth(typeof call.program === "string" ? getProgram(call.program) : call.program, call.period);
 }
 /** Whether a later call is about the same household. It can leave out the size, or somebody's age. */
 export function sameHome(first: Home, later: Home): boolean {

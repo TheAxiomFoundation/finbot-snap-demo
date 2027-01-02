@@ -8,10 +8,9 @@
  */
 import type { StreamTextTransform, TextStreamPart, ToolSet } from "ai";
 
-import { callOf, keyOf, refusedProgram, resultLines } from "./beside-refusal";
+import { callOf, keyOf, monthOf, refusedProgram, resultLines } from "./beside-refusal";
 import { getProgram } from "./catalog";
 import { readyQuestion } from "./copy";
-import { numbersInResults } from "./grounding";
 import { withYearSentence, yearSentence } from "./last-year";
 import { benefitsIn, FIRST_MONTH_OFFICE, FIRST_MONTH_REASON, restsOnTaxableIncome, TAXABLE_INCOME_MISSING } from "./missing-number";
 import { isPaused, isSnapSlug, pausedReply, pausedSnapOf, pausedStatesIn } from "./paused-programs";
@@ -19,7 +18,7 @@ import { THE_BENEFIT } from "./snap-cases";
 import { givenLines, type Given } from "./snap-given";
 import { isOtherResult } from "./snap-member-facts";
 import { isTableValue, type ChatTurn } from "./snap-household";
-import { homeLabel } from "./snap-members";
+import { homeLabel, sameHome } from "./snap-members";
 import { readyHistory } from "./snap-questions";
 import { STATE_NAMES } from "./state-names";
 import { creditsLine, gaveCredit, incomeLine, REASONS, SHORT_REPLIES, withoutWithheldResult } from "./withheld-results";
@@ -32,25 +31,8 @@ const FIRST_MONTH_RESULT = /(initial_month|first_month|prorated).*(allotment|ben
 const FIRST_MONTH_FACT = /initial (application )?month: yes/;
 const DOLLARS = /\$\s?\d|\b\d[\d,.]*\s?(dollars|usd|bucks)\b/i;
 
-/** An amount of SNAP for the household, in the assistant's words: "you'd get about $298", "SNAP: 298/month", "$298 in food stamps". Only plain words
- *  stand between it and what gives it. A limit, an income, a cost or another program's amount isn't one. Without such a word it's a `BARE_AMOUNT`: "Yes, $298 a month." */
-const PER = String.raw`(?:\s?\/\s?|\s(?:a|per|each|every)\s)(?:week|month|mo|year)\b`;
-const NUMBER = String.raw`(\d[\d,]*(?:\.\d+)?)(?![\d,.]*\d)`;
-const AMOUNT = String.raw`(?:\$\s?${NUMBER}|\b${NUMBER}(?:\s?(?:dollars|usd|bucks)\b|(?=${PER})))(?:${PER})?`;
-const PLAIN = String.raw`(?:[\s,:;=~|()\u2013\u2014-]|\b(?:yes|no|so|right|ok(?:ay)?|that(?:'s|'d)?|it(?:'s|'d)?|this|is|are|be|would|will|could|should|might|may|can|still|now|also|about|around|roughly|approximately|approx|likely|probably|maybe|perhaps|somewhere|between|of|at|to|a|an|the|as|much|maximum|most|full|whole|all|in|and|or|pays?|comes?|amounts?|payment|benefits?|allotment|snap|food stamps?|calfresh|assistance|estimated?|monthly|month|exactly|only|just)\b)*`;
-const SNAP_NAME = String.raw`\b(?:snap|food stamps?|calfresh|(?:your|the|monthly) (?:benefits?|allotment))\b`;
-const GIVES = String.raw`(?:\b(?:get|gets|getting|receives?|receiving|qualify for|eligible for|entitled to|(?:gives?|giving|pays?|paying) (?:you|them|her|him|us|me))\b|${SNAP_NAME})`;
-const NOT_SNAP = String.raw`(?!(?:${PER})?\s(?:(?:standard |earned.income )?(?:deduction|allowance|credit|limit)|(?:from|in|as) (?:your )?(?:work|job|wages|pay|income))\b)`;
-const SNAP_AMOUNTS = [`${GIVES}${PLAIN}${AMOUNT}${NOT_SNAP}`, String.raw`${AMOUNT}(?:\s(?:in|of|as))?(?:\s(?:monthly|estimated|total))?\s${SNAP_NAME}`];
-const BARE_AMOUNT = [`^${PLAIN}(?:${AMOUNT}${PLAIN})+[.!?]*$`];
-/** The law's own amounts, and sentences on another program alone. */
-const NOT_THIS = /^\W*(?:the )?(?:most|maximum|largest|highest|smallest|minimum)\b|^(?!.*\b(?:snap|food stamps?|calfresh)\b).*\b(?:leap|l?iheap|heap|energy|social security|ssi|tanf|tax\w*)\b/i;
-const amountsIn = (text: string, kinds: readonly string[]): number[] =>
-  text.replace(/[*_]{1,2}/g, "").replaceAll("\u2019", "'").replace(/\bapprox\./gi, "about").split(/(?<=[.!?])\s+|\n/).map((one) => one.trim()).filter((one) => !NOT_THIS.test(one))
-    .flatMap((one) => kinds.flatMap((kind) => [...one.matchAll(new RegExp(kind, "gi"))].map(([, sign, word]) => Number((sign ?? word).replaceAll(",", "")))));
-/** Whether a text names an amount of SNAP that no calculation gave. `found` are the numbers of the running answer's other results: one that stands by itself can be theirs. */
-export const namesOwnAmount = (text: string, given: ReadonlySet<number>, found: ReadonlySet<number> = given): boolean =>
-  amountsIn(text, SNAP_AMOUNTS).some((one) => !given.has(one)) || amountsIn(text, BARE_AMOUNT).some((one) => !given.has(one) && !found.has(one));
+/** Any amount of money, or a figure for a month: "$298", "298 dollars", "298 a month", "monthly benefit: 298". */
+const MONEY = /\$|\b(?:dollars?|usd|bucks)\b|\d[^\w\n]{0,4}(?:(?:a|per|each|every)\s+month|monthly)\b|\d[^\w\n]{0,3}\/\s?mo|\bmonthly\b[^.!?\n]*\d/i;
 /** In place of a third time the same question. */
 export const UNANSWERED = "I can't give an amount of SNAP for this household yet. The question above still needs one of its answers.";
 
@@ -289,6 +271,7 @@ const SNAP_REFUSALS = new Set([
 const MEMBER_REFUSAL = "member_cannot_get_snap";
 /** The questions on the household, an age or a disability, for the assistant to correct or for the visitor to answer. */
 const CORRECTS = new Set(["household_facts_missing", "age_contradicts_answer"]);
+/** The tools wait for an answer to these, whatever a later call says. */
 const WAITS = new Set(["care_costs_contradict_answer", "energy_aid_missing", "fact_missing"]);
 
 /** Disclosures use the order in REASONS, independent of tool completion order.
@@ -401,7 +384,7 @@ function ordinaryAnswer<TOOLS extends ToolSet>() {
 
 /** Hold only the text of a possible SNAP answer. A later step can refuse
  * even after a successful calculation for another household. */
-export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], history: ToolOutcome[] = []): StreamTextTransform<TOOLS> {
+export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[]): StreamTextTransform<TOOLS> {
   const last = chat.findLast((turn) => turn.role === "user");
   const { pending: open } = readyHistory(chat);
   const pending = open?.figure ? undefined : open;
@@ -409,8 +392,12 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
     type Part = TextStreamPart<TOOLS>;
     type Out = TransformStreamDefaultController<Part>;
     const outcomes: ToolOutcome[] = [];
-    const calculated = new Set(history.filter(snapResultFor).map(keyOf));
+    /** What was refused in this answer, or asked. It stands until a later call of the answer settles it. What was calculated before counts for nothing. */
     const questions = new Map<string, ToolOutcome>();
+    /** Takes away those of a call's household and month that it settles, also where an earlier call left out an age or the size. */
+    const settle = (one: ToolOutcome, settles: (kind: string) => boolean) => {
+      for (const [key, was] of questions) if (settles(String(fields(was.result).kind)) && monthOf(one) === monthOf(was) && sameHome(callOf(one), callOf(was))) questions.delete(key);
+    };
     const barred = new Map<string, ToolOutcome>();
     const figures = new Map<string, ToolOutcome>();
     const months = new Map<string, { withheld: boolean; first: boolean }>();
@@ -429,19 +416,20 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
       if (kind === MEMBER_REFUSAL) {
         const scope = refusedProgram(one) ?? key;
         // The assistant has corrected the call, and that one is refused for another reason.
-        if (CORRECTS.has(String(fields(questions.get(key)?.result).kind))) questions.delete(key);
+        settle(one, (was) => CORRECTS.has(was));
         if (!result.until_corrected || !barred.has(scope)) barred.set(scope, one);
       }
       if (SNAP_REFUSALS.has(String(kind))) {
-        if (CORRECTS.has(String(kind))) calculated.delete(key);
-        if (!WAITS.has(String(fields(questions.get(key)?.result).kind))) questions.set(key, one);
+        settle(one, (was) => !WAITS.has(was));
+        if (!questions.has(key)) questions.set(key, one);
       }
       for (const skipped of [result, ...list(result.extra_outputs_errors)]) {
         if (skipped.figure_only) figures.set(key + String(skipped.error), { ...one, result: skipped });
       }
       const slug = snapResultFor(one);
       if (slug && !isOtherResult(getProgram(slug)!, String(name))) {
-        calculated.add(key);
+        // Where nobody could tell who gets SNAP, only an amount settles it.
+        settle(one, (was) => !WAITS.has(was) && (was !== "snap_not_determined" || benefitsIn(one.result).length > 0));
         if (after_refusal || fields(barred.get(slug)?.result).until_corrected) barred.delete(slug);
       }
       if (!slug) return;
@@ -452,16 +440,17 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
       const { result: amount = "", facts = "", full_month } = (taken_as_given ?? {}) as Partial<Given>;
       if (!full_month && amount.startsWith("$") && FIRST_MONTH_FACT.test(facts)) month.first = true;
     };
-    /** What the assistant wrote, or nothing where it names an amount of SNAP that no calculation gave: a part of it could mislead. */
+    /** What the assistant wrote, or nothing where it names any amount or puts the question itself: a part of it could mislead. */
     const words = () => {
-      const given = new Set([...history, ...outcomes].filter(snapResultFor).flatMap(({ result }) => benefitsIn(result)));
       const text = draft.join("").trim();
-      return namesOwnAmount(text, given, numbersInResults(outcomes.map(({ result }) => result))) ? "" : text;
+      return MONEY.test(text) || readyQuestion(text) ? "" : text;
     };
     const fixedAnswer = () => {
-      const waiting = [...questions].flatMap(([key, one]) => WAITS.has(String(fields(one.result).kind)) || !calculated.has(key) ? [one] : []);
-      const refused = [...waiting, ...barred.values()];
+      const refused = [...questions.values(), ...barred.values()];
       const missing = [...months.values()].filter((month) => month.withheld && !month.first);
+      const { replies, reasons, taxQuestions, credits, income } = disclosures(outcomes);
+      const results = () => [...resultLines(outcomes, refused), income, credits, ...reasons];
+      const together = (parts: ReadonlyArray<string | null>) => [...new Set(parts.filter(Boolean))].join("\n\n");
       if (refused.length || figures.size || missing.length || paused) {
         const fixed: string[] = [];
         let asked = false;
@@ -474,18 +463,15 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
           fixed.push(readyQuestion(words) ? `${homeLabel(callOf(one))} — ${words}` : words);
         }
         if (missing.length) fixed.push(`${FIRST_MONTH_REASON} ${FIRST_MONTH_OFFICE}`);
-        const { replies, reasons, taxQuestions, credits, income } = disclosures(outcomes);
-        const lines = resultLines(outcomes, refused);
         // The assistant calculated again while the question is open. What it says on something else stays, unless it asks a question of its own.
         const again = pending && !figures.size && !missing.length && !paused && refused.every((one) => readyQuestion(String(fields(one.result).error)) === pending.form);
         const beside = again && !draft.join("").includes("?") ? words() : "";
-        const parts = [year, beside, ...fixed, ...replies, ...(!asked ? taxQuestions : []), ...lines, income, credits, ...reasons];
-        return [...new Set(parts.filter(Boolean))].join("\n\n");
+        return together([year, beside, ...fixed, ...replies, ...(!asked ? taxQuestions : []), ...results()]);
       }
       // An open question holds back the amount, never the conversation. It stands under two other answers at most. The next calculation asks again.
       if (pending && !outcomes.some(({ result }) => benefitsIn(result).length > 0)) {
         const text = words();
-        return pending.shown < 2 ? [text, pending.text].filter(Boolean).join("\n\n") : text || UNANSWERED;
+        return together([...(text ? [text] : [year, ...replies, ...results()]), pending.shown < 2 ? pending.text : text ? "" : UNANSWERED]);
       }
       return null;
     };

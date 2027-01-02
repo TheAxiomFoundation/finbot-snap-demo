@@ -43,8 +43,8 @@ const SMALLER_ALLOWANCE =
   "This doesn't count California's smaller allowance for some households that pay for other utilities, such as water, sewer, trash or a phone, but not for heating or cooling. If you pay for any of these, ask your county CalFresh office whether it changes your result.";
 
 /** The text an answer shows, from the parts of its steps. */
-async function shown(parts: object[], texts: Array<string | ChatTurn>, history: ToolOutcome[] = []): Promise<string> {
-  const stream = answerStream(chat(...texts), history)({ tools: {}, stopStream() {} } as never) as unknown as TransformStream<object, { type: string; textDelta?: string }>;
+async function shown(parts: object[], texts: Array<string | ChatTurn>): Promise<string> {
+  const stream = answerStream(chat(...texts))({ tools: {}, stopStream() {} } as never) as unknown as TransformStream<object, { type: string; textDelta?: string }>;
   const reader = convertArrayToReadableStream(parts).pipeThrough(stream).getReader();
   let text = "";
   for (;;) {
@@ -165,7 +165,7 @@ describe("an answer with a SNAP result for California", () => {
     const [first, firstHeated] = california({ not_calculated: { outputs: ["snap_benefit"] }, taken_as_given: undefined });
     for (const parts of [first, firstHeated]) expect(await shown([...parts, text("Guess"), ...END], ["CalFresh?"])).toBe(`${FIRST_MONTH_SENTENCE}\n\nCalifornia, size unknown, ages unknown — SNAP net income is $0 a month.`);
 
-    const stream = answerStream(chat("CalFresh?"), [])({ tools: {}, stopStream() {} } as never) as unknown as TransformStream<object, { type: string }>;
+    const stream = answerStream(chat("CalFresh?"))({ tools: {}, stopStream() {} } as never) as unknown as TransformStream<object, { type: string }>;
     const reader = convertArrayToReadableStream<object>([...cold, text("**Done.**"), ...END]).pipeThrough(stream).getReader();
     const types: string[] = [];
     for (let next = await reader.read(); !next.done; next = await reader.read()) types.push(next.value.type);
@@ -363,42 +363,40 @@ ${line(plain)}`);
       expect(await shown([...york, text(words), ...END], shownOnce("And if I lived in New York City?"))).toBe(`${words}\n\n${line(plain)}`);
     });
 
+    const LINE = (name: string, value: string) => `${HOME} \u2014 SNAP ${name} is ${value} a month.`;
+
     it.each([
-      "You can apply online. You'd get about $298.", "You can apply online. Or 298 a month.", "**SNAP: $298**\nAsk your county.", "SNAP would pay 298/month.", "Yes, $298.", "So that's **$298** each month.",
-      "Your benefit would be roughly 298 dollars.", "You'd likely get between $200 and $298 a month.", "You\u2019d get the maximum, $298.", "It comes to $298 a month in food stamps.", "You would qualify for $298 in SNAP.",
-      "SNAP is approx. $298 a month.", "The program gives you $1,183 a month.", "Your monthly benefit: $298.50", "Estimated amount: $298", "Between $200 and $298 a month.",
-    ])("says nothing of the assistant's where it names an amount of SNAP that no calculation gave: %s", async (words) => {
-      expect(await shown([text(words), ...END], shownOnce("How do I apply?"))).toBe(AGAIN);
-      // A gross income that was looked up in the same answer gives no amount of SNAP. Without that result nothing stands on what it took as given.
+      "You can apply online. You'd get about $298.", "You can apply online. Or 298 a month.", "**SNAP: $298**\nAsk your county.", "SNAP would pay 298/month.", "Yes, $298.", "So that's **298** each month.", "Your SNAP benefit works out to $298 a month.",
+      "Your benefit would be roughly 298 dollars.", "You'd likely get between 200 and 298 per month.", "You\u2019d get the maximum, $298.", "It comes to $298 a month in food stamps.", "The monthly amount would be 298.", "In New York you'd get $298, as I said.",
+      // Every other amount too. The visitor can ask again after the question.
+      "The office has 30 days. If your income for the month is under $150, it has to give you SNAP within 7 days.", "The maximum SNAP benefit for one person is $298 a month.", "LEAP pays once a winter, approx. $400 in most cases.",
+      `How to apply: online or by mail. ${copy.PLACE_TO_STAY.question}`,
+    ])("says nothing of the assistant's where it names any amount that this answer didn't calculate as SNAP, or puts the question itself: %s", async (words) => {
+      for (const count of [0, 1]) expect(await shown([text(words), ...END], after(count, "How do I apply?"))).toBe(AGAIN);
+      expect(await shown([text(words), ...END], after(2, "How do I apply?"))).toBe(UNANSWERED);
+      // A gross income that was looked up in the same answer is no amount of SNAP. It has a line of the app's own.
       const looked = result("us-co-snap", { name: "snap_gross_monthly_income", value: 1100, taken_as_given: { result: "$1,100", facts: plain } }, "lookup_value", { ...args, output: "snap_gross_monthly_income" });
-      expect(await shown([...looked, text(words), ...END], shownOnce("And that?"))).toBe(AGAIN);
+      expect(await shown([...looked, text(words), ...END], shownOnce("And that?"))).toBe(`${LINE("gross monthly income", "$1,100")}\n\n${AGAIN}`);
     });
 
     it.each([
-      "The office usually has 30 days to decide. If your income for the month is under $150 and you have $100 or less in cash, it has to give you SNAP within 7 days. Ask for expedited SNAP when you apply.",
-      "Only if your pay goes above $1,696 a month. Otherwise you don't have to report anything until your renewal.",
-      "LEAP pays once a winter, approx. $400 in most cases. It goes to your utility.", "You can get up to $400 from LEAP.", "The payment must exceed $20. Choose Yes if it does.",
-      "Here are the largest amounts for a full month:\n\n| People | Amount |\n|---|---|\n| 1 | $298 |\n| 2 | $546 |", "The most for one person is $298 a month.", "The maximum SNAP benefit for one person is $298 a month.",
-      "Yes, but there's a limit:\n\n- $3,000 for most households\n- $4,500 if somebody is 60 or over or disabled\n\nYour car usually doesn't count.", "SNAP's income limit for one person is $2,610 a month.",
-      "These count as income: Social Security and wages, such as your $1,100 from work. These don't count: Loans.", "You get a $209 standard deduction.",
-    ])("keeps every other amount, and the whole answer with it: %s", async (words) => {
+      "The office usually has 30 days to decide. Ask for expedited SNAP when you apply.", "You renew every 6 months, and you report changes within 10 days.", "Who works 80 hours a month, or 20 hours a week, has no time limit.",
+      "LEAP pays once a winter. It goes to your utility.", "These count as income: Social Security and wages. These don't count: Loans.",
+    ])("keeps an answer without an amount whole: %s", async (words) => {
       expect(await shown([text(words), ...END], shownOnce("How does that work?"))).toBe(`${words}\n\n${AGAIN}`);
     });
 
-    it("keeps an amount that a calculation gave, in this answer or before, and a number by itself from another result", async () => {
-      const york: ToolOutcome = { toolName: "compute", args: { ...args, program: "us-ny-snap" }, result: { outputs: [{ name: "snap_benefit", value: 298 }] } };
-      const words = "In New York you'd get $298, as I said.";
-      expect(await shown([text(words), ...END], shownOnce("And in New York?"), [york])).toBe(`${words}\n\n${AGAIN}`);
-      expect(await shown([text(words), ...END], shownOnce("And in New York?"))).toBe(AGAIN);
+    it("counts only what this answer calculated as SNAP, and gives other results on lines of the app's own", async () => {
+      const york: ChatTurn[] = [{ role: "user", text: "SNAP in New York City?" }, { role: "assistant", text: "**$298**", calls: [{ args: { ...args, program: "us-ny-snap" }, result: { outputs: [{ name: "snap_benefit", value: 298 }] } }] }, ...shownOnce("How do I apply?")];
+      expect(await shown([text("In Colorado you'd get $298 in SNAP."), ...END], york)).toBe(AGAIN);
       const tax = result("us-oasdi-wage-tax", { outputs: [{ name: "oasdi_wage_tax", value: 744 }] });
-      expect(await shown([...tax, text("It's $744 a year."), ...END], shownOnce("And my Social Security tax?"))).toBe(`It's $744 a year.\n\n${AGAIN}`);
-      const gross = result("us-co-snap", { name: "snap_gross_monthly_income", value: 1100 }, "lookup_value", { ...args, output: "snap_gross_monthly_income" });
-      expect(await shown([...gross, text("It's $1,100 a month."), ...END], shownOnce("What's my gross income?"))).toBe(`It's $1,100 a month.\n\n${AGAIN}`);
-      expect(await shown([...gross, text("Your gross income is $1,100. You'll get $298 in SNAP."), ...END], shownOnce("What's my gross income?"))).toBe(AGAIN);
+      const taxed = "United States, size unknown, ages unknown \u2014 OASDI wage tax is $744 a year.";
+      expect(await shown([...tax, text("It's $744 a year."), ...END], shownOnce("And my Social Security tax?"))).toBe(`${taxed}\n\n${AGAIN}`);
+      expect(await shown([...tax, text("It's $744 a year."), ...END], after(2, "And my Social Security tax?"))).toBe(`${taxed}\n\n${UNANSWERED}`);
       // The most for one person is no amount of this household.
       const most = result("us-co-snap", { name: "snap_maximum_allotment", value: 298 }, "lookup_value", { ...args, output: "snap_maximum_allotment" });
-      expect(await shown([...most, text("The most for one person is $298 a month."), ...END], shownOnce("What's the most?"))).toBe(`The most for one person is $298 a month.\n\n${AGAIN}`);
-      expect(await shown([...most, text("You'd get $298."), ...END], shownOnce("What's the most?"))).toBe(AGAIN);
+      for (const words of ["Yes, $298.", "The most for one person is $298 a month."]) expect(await shown([...most, text(words), ...END], shownOnce("Is my benefit the maximum?")), words).toBe(`${LINE("maximum allotment", "$298")}\n\n${AGAIN}`);
+      expect(await shown([...most, text("That depends on the question below."), ...END], shownOnce("Is my benefit the maximum?"))).toBe(`That depends on the question below.\n\n${AGAIN}`);
     });
 
     it("leaves the answer alone where the amount was given and only a figure beside it waits", async () => {
@@ -409,6 +407,9 @@ ${line(plain)}`);
         { role: "user", text: "How do I apply for the $298?" },
       ];
       expect(await shown([text("You can apply for the $298 online."), ...END], chat)).toBe("You can apply for the $298 online.");
+      // A figure that was asked for by itself has no amount beside it.
+      const alone: ChatTurn[] = [chat[0], { role: "assistant", text: `${HOME} \u2014 ${waits}`, calls: [{ args, result: { error: waits, figure_only: true } }] }, chat[2]];
+      expect(await shown([text("You'd get $250."), ...END], alone)).toBe(AGAIN);
     });
   });
 
@@ -510,20 +511,27 @@ describe("the line under a SNAP amount", () => {
     expect(await shown([...result("us-oasdi-wage-tax", { outputs: [] }), text("**Tax: $789.**"), ...END], ["My tax in New York?"])).toBe("**Tax: $789.**");
   });
 
-  it("a refusal beside a result: only a paused State's, a member's and the question are shown", async () => {
-    const amount = result("us-ny-snap", given(571, "A"));
+  it("a refusal stands whatever was calculated before it, until a later call gives the amount for the same household and month", async () => {
+    const gives = { ...given(571, "A"), outputs: [{ name: "snap_benefit", value: 571 }] };
+    const amount = result("us-ny-snap", gives);
+    const YORK = "New York, size unknown, ages unknown";
     for (const kind of ["household_facts_missing", "members_missing", "student_facts_missing", "snap_not_determined", "age_contradicts_answer", "care_costs_contradict_answer", "energy_aid_missing", "fact_missing"]) {
-      const waits = ["care_costs_contradict_answer", "energy_aid_missing", "fact_missing"].includes(kind);
       const refusal = result("us-ny-snap", { error: "Refused.", kind, program: "us-ny-snap" });
-      // The questions for a fact that another one needs stand alone, whatever amount of that program the answer has besides.
+      // The questions for a fact that another one needs stand alone, whatever amount of that household the answer has besides.
+      const waits = ["care_costs_contradict_answer", "energy_aid_missing", "fact_missing"].includes(kind);
       const answer = waits ? "Refused." : `**$571**\n\n${LINE}`;
-      // The question on savings and age, and the one on an age or a disability, stand above an earlier amount, also one from another turn.
-      const question = kind === "household_facts_missing" || kind === "age_contradicts_answer";
-      expect(await shown([...amount, ...refusal, text("**$571**"), ...END], [NY]), kind).toBe(question ? "Refused." : answer);
       expect(await shown([...refusal, ...amount, text("**$571**"), ...END], [NY]), kind).toBe(answer);
-      // An amount from an earlier turn counts too.
-      expect(await shown([...refusal, text("It stays at that."), ...END], [NY], [{ toolName: "compute", args: { program: "us-ny-snap" }, result: given(571, "A") }]), kind)
-        .toBe(question || waits ? "Refused." : "It stays at that.");
+      // The call before it left out the size and the ages.
+      const whole = result("us-ny-snap", gives, "compute", { facts: { household_size: 1 }, members: [{ facts: { member_age: 40 } }] });
+      if (!waits) expect(await shown([...refusal, ...whole, text("**$571**"), ...END], [NY]), kind).toBe(answer);
+      // Another month settles nothing.
+      expect(await shown([...refusal, ...result("us-ny-snap", gives, "compute", { period: "2026-02" }), text("**$571**"), ...END], [NY]), kind).toBe(`Refused.\n\n${YORK} (2026-02) \u2014 SNAP benefit is $571 a month.`);
+      // Another result settles what the assistant can correct, not who gets SNAP.
+      const net = result("us-ny-snap", { name: "snap_net_income", value: 500, ...given(500, "A") }, "lookup_value");
+      expect(await shown([...refusal, ...net, text("**$500**"), ...END], [NY]), kind).toBe(waits || kind === "snap_not_determined" ? `Refused.\n\n${YORK} \u2014 SNAP net income is $500 a month.` : `**$500**\n\n${LINE}`);
+      // An amount from before doesn't count, in this answer or in the chat.
+      expect(await shown([...amount, ...refusal, text("**$571**"), ...END], [NY]), kind).toBe("Refused.");
+      expect(await shown([...refusal, text("It stays at that."), ...END], [NY, { role: "assistant", text: "**$571**", calls: [{ args: { program: "us-ny-snap" }, result: gives }] }, "And if I earn $2,200?"]), kind).toBe("Refused.");
       // Without a result the refusal is the whole reply.
       expect(await shown([...refusal, text("Roughly $485."), ...END], [NY]), kind).toBe("Refused.");
       expect(await shown([text("Roughly $485."), ...refusal, ...END], [NY]), kind).toBe("Refused.");
@@ -611,12 +619,12 @@ describe("the history of an open chat", () => {
     });
     const asked = "What was my CalFresh estimate again, and what if I enroll in college?";
     const open = (answer: ReturnType<typeof page>) => [user("CalFresh and CalWORKs? My rent is $900."), answer, user("Per year?"), { role: "assistant", content: "CalFresh: $3,576. I used a rent of $900. The law says up to $2,200 for each child." }, user(asked)];
-    const { messages, outcomes } = withoutPausedResults(open(page("CalFresh: **$298** a month.\nCalWORKs: **$480** a month.\nRent: $900.", cash)));
+    const { messages } = withoutPausedResults(open(page("CalFresh: **$298** a month.\nCalWORKs: **$480** a month.\nRent: $900.", cash)));
     expect(messages).toEqual(open(page("CalFresh: **$298** a month.\nRent: $900.", now)));
-    // The question on college stands in the answer beside the earlier amount, as without the cash question.
+    // The question on college stands alone, whatever was calculated before.
     const student = result("us-ca-snap", { error: "Does the student work 20 hours?", kind: "student_facts_missing", program: "us-ca-snap" });
     const words = "Your previous CalFresh estimate was $298 per month. Would you be enrolled at least half time?";
-    expect(await shown([...student, text(words), ...END], [asked], outcomes)).toBe(words);
+    expect(await shown([...student, text(words), ...END], ["CalFresh?", { role: "assistant", text: "**$298**", calls: [{ args: { program: "us-ca-snap" }, result: snap }] }, asked])).toBe("Does the student work 20 hours?");
 
     const core = (text: string, result: object) => [
       { role: "user", content: "CalFresh and CalWORKs?" },

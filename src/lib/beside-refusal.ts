@@ -2,7 +2,7 @@
 import { getProgram } from "./catalog";
 import type { ToolOutcome } from "./paused-answer";
 import { FIRST_MONTH_REASON } from "./missing-number";
-import { labelFor, type ShapedOutput, type ShapedResult } from "./request-builder";
+import { evaluationMonth, labelFor, type ShapedOutput, type ShapedResult } from "./request-builder";
 import { resultValue, type Given } from "./snap-given";
 import { EXCESS_HEAT, WITH_ENERGY_AID } from "./snap-allowance";
 import { isTableValue, SNAP_TABLE_VALUES, type Household } from "./snap-household";
@@ -13,6 +13,7 @@ import { STANDARD_MEDICAL } from "./snap-needs";
 type Call = Household & { program: string; period?: string };
 export const callOf = (one: ToolOutcome) => one.args as Call;
 export const keyOf = (one: ToolOutcome) => monthKey(callOf(one));
+export const monthOf = (one: ToolOutcome) => evaluationMonth(getProgram(callOf(one).program), callOf(one).period);
 
 /** Comparisons share the member error kind, but withhold only the affected
  * household's figures. Older results can lack the list of those figures. */

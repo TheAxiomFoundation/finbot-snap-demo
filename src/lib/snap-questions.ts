@@ -2,8 +2,8 @@
  * Questions on a household that only a ready answer settles (copy.ts): one of
  * its buttons, or the same sentence typed. A message or a call can raise one.
  * Until it's answered, no result goes out that turns on it, whatever a call
- * says. The reply to an answer calculates with it. After that it holds for the
- * same household only: if anything but the income is missing, new or different,
+ * says. An answer counts for the first calculation of its household. After that
+ * it holds for the same facts only: if anything but the income is missing, new or different,
  * the answer included, the question goes out again.
  *
  * - Help with energy costs in Colorado (snap-allowance.ts).
@@ -20,7 +20,7 @@ import { BILL, CHOOSE, HELP, PLACE_TO_STAY, readyAnswers, readyQuestion, type Re
 import { benefitsIn, forFullMonth } from "./missing-number";
 import { FEDERAL_WAGE, GENERAL_WAGE, type BuildOptions, type Facts } from "./request-builder";
 import { CO_AID, coloradoEnergy, figureAsks, mentionsAid, namesAid, OWN_HEATING, repeat, withFacts } from "./snap-allowance";
-import { isTableValue, memberFacts, type ChatTurn, type Household, type HouseholdQuestion } from "./snap-household";
+import { isTableValue, memberFacts, statedAge, type ChatTurn, type Household, type HouseholdQuestion } from "./snap-household";
 import { homeKey, homeLabel, householdSize, isAllotment, readResults, sameHome, Unchecked, withSettledFacts } from "./snap-members";
 import type { Need } from "./snap-needs";
 
@@ -28,11 +28,11 @@ const [CO, NY] = ["us-co-snap", "us-ny-snap"];
 type Call = Household & { program: string; output?: string };
 /** A question that the chat shows, with the call that raised it, and under how many answers without a calculation it stood since. `figure`: the amount was given beside it. */
 interface Asked { form: ReadyQuestion; call: Call; shown: number; text: string; figure: boolean }
-/** An answer, with the call that raised the question, and what was calculated with it: what that call and those of the reply say of the household, and the answer. `latest`: the chat's last message is an answer of this household. */
-interface Said { form: ReadyQuestion; answer: string; call: Call; homes: string[]; latest: boolean }
+/** An answer and its household: what the question's call says of it, from the first calculation on with that one's facts on top and the answer in place of its own word.
+ *  `waits`: there was no calculation yet. `first`: that calculation, in the rest of its reply. */
+interface Said { form: ReadyQuestion; answer: string; home: BuildOptions; waits: boolean; first?: BuildOptions }
 /** What the chat holds on these questions: whether somebody has spoken of help with energy costs, the households that are homeless, the answers, and the question that's open. */
 export interface ReadyHistory { raised: boolean; homeless: Call[]; answers: Said[]; pending?: Asked }
-type Known = Pick<ReadyHistory, "homeless" | "answers">;
 
 const normalized = (text: string) => text.trim().replace(/\.$/, "").trim().replaceAll("\u2019", "'").replace(/\s+/g, " ").toLowerCase();
 /** The ready answer that a reply is, or undefined. */
@@ -54,24 +54,49 @@ function stated(call: BuildOptions, without: readonly string[] = []): string {
   const everyone = memberFacts(call).map((own) => Object.entries(own).filter(([name, value]) => value != null && name !== "household_size" && !without.includes(name) && String(value) !== usual.get(name)).map(([name, value]) => `${name}=${value}`).sort());
   return JSON.stringify([homeKey(call), ...everyone.map(String).sort()]);
 }
-/** The fact that an answer settles. */
-const factOf = (form: ReadyQuestion) => (form === PLACE_TO_STAY ? COSTS : form === BILL ? OWN_HEATING : CO_AID);
+/** The facts that an answer settles. */
+function factsOf({ form, answer }: Pick<Said, "form" | "answer">): Facts {
+  const yes = answer === form.yes;
+  if (form !== PLACE_TO_STAY) return { [form === BILL ? OWN_HEATING : CO_AID]: yes };
+  return yes ? { [COSTS]: true, [FREE]: false } : { [COSTS]: false, [RENT]: 0 };
+}
 /** What a call says of a household for an answer: without the income, and without what only another answer settles. */
-const homeFor = (form: ReadyQuestion, call: BuildOptions) => stated(call, [...INCOME, FREE, ...[OWN_HEATING, CO_AID, COSTS].filter((name) => name !== factOf(form))]);
-/** The same with the answer in place of the call's own word. */
-const homeWith = ({ form, answer }: Pick<Said, "form" | "answer">, call: BuildOptions) =>
-  homeFor(form, withFacts(call, { [factOf(form)]: answer === form.yes, ...(answer === PLACE_TO_STAY.no && { [RENT]: 0 }) }));
-/** Whether an answer holds for a call: for every one of the reply to it, and then for those that say the same of the household, the answer too. */
-const holds = (one: Said, call: BuildOptions): boolean => (one.latest ? sameHome(one.call, call) : one.homes.includes(homeFor(one.form, call)));
+const homeFor = (said: Said, call: BuildOptions) => stated(call, [...INCOME, ...[OWN_HEATING, CO_AID, COSTS, FREE].filter((name) => !Object.hasOwn(factsOf(said), name))]);
+/** Whether an answer holds for a call: for the first one of its household, and then for those that say the same of it, the answer too.
+ *  In the first one's reply nobody has said anything since. So a call goes by the answer where it says nothing on it, or what the first one said. */
+function holds(said: Said, call: BuildOptions): boolean {
+  const { waits, home, first } = said, facts = factsOf(said);
+  if (waits) return sameHome(home, call);
+  const word = (one: BuildOptions, name: string) => memberFacts(one).map((own) => own[name]).find((value) => value != null);
+  const taken = first ? Object.entries(facts).filter(([name]) => [undefined, word(first, name)].includes(word(call, name))) : [];
+  const own = homeFor(said, withFacts(call, Object.fromEntries(taken)));
+  return own === homeFor(said, home) || (!!first && own === homeFor(said, withFacts(first, facts)));
+}
+/** A household with a calculation's facts on top. Where that one leaves out an age or the size, nobody knows whose own facts it has, so only those of the household count. */
+function onTop(home: BuildOptions, call: BuildOptions): BuildOptions {
+  const { inputs, primary_entity } = call.program;
+  const people = (one: BuildOptions) => memberFacts(one).sort((a, b) => (statedAge(a) ?? -1) - (statedAge(b) ?? -1));
+  const [whole, later] = [homeKey(home) === homeKey(call), people(call)];
+  const shared = Object.fromEntries(Object.entries(call.facts ?? {}).filter(([name]) => whole || inputs[primary_entity]?.some((slot) => slot.name === name)));
+  return { ...home, facts: { ...home.facts, ...shared }, members: people(home).map((own, i) => ({ facts: { ...own, ...(whole ? later[i] : shared) } })) };
+}
+/** The answers after a calculation: each counts for the first one of its household, and ends with one that says something else. */
+export function answersAfter(history: ReadyHistory, given: BuildOptions): ReadyHistory {
+  const call = asKnown(given, history).options;
+  const answers = history.answers.flatMap((said): Said[] => {
+    if (said.waits) return [sameHome(said.home, call) ? { ...said, home: withFacts(onTop(said.home, call), factsOf(said)), waits: false, first: call } : said];
+    return homeKey(said.home) !== homeKey(call) || holds(said, call) ? [said] : [];
+  });
+  return { ...history, answers };
+}
 
 /** Whether a call says nothing on homelessness of a household that the chat knows as homeless. */
-const leavesOut = (options: BuildOptions, { homeless }: Known) =>
+const leavesOut = (options: BuildOptions, { homeless }: Pick<ReadyHistory, "homeless">) =>
   !memberFacts(options).some((own) => typeof own[HOMELESS] === "boolean") && homeless.some((call) => sameHome(call, options));
 /** Whether that call names a rent: then the household can have a home now. */
-const mayHaveHome = (options: BuildOptions, history: Known) =>
-  leavesOut(options, history) && paysRent(options) && !history.answers.some((one) => one.latest && one.form === PLACE_TO_STAY && sameHome(one.call, options));
+const mayHaveHome = (options: BuildOptions, history: Pick<ReadyHistory, "homeless">) => leavesOut(options, history) && paysRent(options);
 /** A call for a full month. A household that's homeless stays so in a call that leaves it out. */
-function asKnown(given: BuildOptions, history?: Known) {
+function asKnown(given: BuildOptions, history?: Pick<ReadyHistory, "homeless">) {
   const { options, named } = forFullMonth(given);
   return { options: history && leavesOut(options, history) && !mayHaveHome(options, history) ? withFacts(options, { [HOMELESS]: true }) : options, named };
 }
@@ -94,7 +119,7 @@ const BACK = /\bback to (?:me|us|my|our)\b|\bother (?:household|family|case|pers
 
 /** A call that calculated nothing, for the assistant to correct, says nothing of the household. */
 const OPEN = ["fact_missing", "energy_aid_missing", "member_cannot_get_snap", "snap_not_determined"];
-const corrected = (result: unknown) => { const { error, kind } = (result ?? {}) as { error?: string; kind?: string }; return !!error && !OPEN.includes(kind ?? ""); };
+export const corrected = (result: unknown) => { const { error, kind } = (result ?? {}) as { error?: string; kind?: string }; return !!error && !OPEN.includes(kind ?? ""); };
 
 /** Reads it from the chat. Only a question that was shown takes the next reply, for the call that raised it. */
 export function readyHistory(chat: readonly ChatTurn[]): ReadyHistory {
@@ -103,19 +128,20 @@ export function readyHistory(chat: readonly ChatTurn[]): ReadyHistory {
   let answers: Said[] = [];
   let homeless: Call[] = [];
   let calls: NonNullable<ChatTurn["calls"]> = [];
-  const known = (call: Call) => asKnown(withSettledFacts({ ...call, program: getProgram(call.program)! }), { homeless, answers }).options;
+  const optionsOf = (call: Call) => withSettledFacts({ ...call, program: getProgram(call.program)! });
+  const known = (call: Call) => asKnown(optionsOf(call), { homeless }).options;
   for (const turn of chat) {
     if (turn.role === "user") {
       calls = [];
       raised ||= mentionsAid(turn.text);
       const answer = pending && readyAnswer(pending.form, turn.text);
-      // Who chooses an answer says nothing else, so the ones before it hold in this reply too.
-      answers = answers.map((one) => ({ ...one, latest: answer !== undefined && sameHome(one.call, pending!.call) }));
+      // Who chooses an answer says nothing else, so the ones before it count anew with it.
+      answers = answers.map((one) => ({ ...one, waits: one.waits || (answer !== undefined && sameHome(one.home, pending!.call)), first: undefined }));
       if (pending && answer !== undefined) {
         const { form, call } = pending;
-        answers = [...answers.filter((one) => one.form !== form || !sameHome(one.call, call)), { form, answer, call, homes: [homeWith({ form, answer }, known(call))], latest: true }];
+        answers = [...answers.filter((one) => one.form !== form || !sameHome(one.home, call)), { form, answer, home: known(call), waits: true }];
         pending = undefined;
-      } else if (SOMEBODY_ELSE.test(turn.text) || (BACK.test(turn.text) && new Set(answers.map(({ call }) => homeKey(call))).size < 2)) {
+      } else if (SOMEBODY_ELSE.test(turn.text) || (BACK.test(turn.text) && new Set(answers.map(({ home }) => homeKey(home))).size < 2)) {
         answers = [];
         homeless = [];
         pending = undefined;
@@ -128,12 +154,9 @@ export function readyHistory(chat: readonly ChatTurn[]): ReadyHistory {
       raised ||= namesAid(call);
       const program = getProgram(call.program);
       if (!program || corrected(one.result) || (call.output && isTableValue(program, call.output))) continue;
-      const own = known(call);
       if (says(memberFacts(call), HOMELESS, false)) homeless = homeless.filter((home) => !sameHome(home, call));
-      answers = answers.flatMap((said) => {
-        if (said.latest ? !sameHome(said.call, call) : homeKey(said.call) !== homeKey(call)) return [said];
-        return holds(said, own) ? [{ ...said, homes: [...said.homes, homeWith(said, own)] }] : [];
-      });
+      else if (says(memberFacts(call), HOMELESS, true) && asksIn(PLACE_TO_STAY).includes(call.program)) homeless = [...homeless, call];
+      answers = answersAfter({ raised, homeless, answers }, optionsOf(call)).answers;
       // An amount that was calculated later ends the question on the facts before.
       if (benefitsIn(one.result).length > 0) pending = undefined;
     }
@@ -144,7 +167,7 @@ export function readyHistory(chat: readonly ChatTurn[]): ReadyHistory {
     const asking = calls.flatMap(({ args, result }) => {
       const call = args as Call, reply = result as { error?: string; figure_only?: true; extra_outputs_errors?: { error?: string; figure_only?: true }[] };
       const item = asksIn(form).includes(call?.program) && [reply, ...(reply?.extra_outputs_errors ?? [])].find((one) => one?.error?.includes(form.question));
-      return item ? [{ call, figure: !!item.figure_only }] : [];
+      return item ? [{ call, figure: !!item.figure_only && calls.some((one) => benefitsIn(one.result).length > 0) }] : [];
     });
     if (asking.length === 0) {
       if (pending) pending = pending.form === form ? { ...pending, shown: pending.shown + 1 } : undefined;
@@ -156,7 +179,6 @@ export function readyHistory(chat: readonly ChatTurn[]): ReadyHistory {
     // The same question on the same facts counts on. With other facts it starts anew.
     const before = pending?.form === form && stated(known(pending.call)) === stated(known(one.call)) ? pending.shown : 0;
     pending = homes.size === 1 ? { form, ...one, shown: before, text: `${homeLabel(one.call)} — ${CHOOSE} ${form.question}` } : undefined;
-    if (form === PLACE_TO_STAY) homeless = [...homeless, ...[...homes.values()].map(({ call }) => call)];
   }
   return { raised, homeless, answers, pending };
 }

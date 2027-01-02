@@ -65,8 +65,8 @@ describe("the app writes the entire answer", () => {
       const calls = [at(one, compute(parent, held)), at(two, given)];
       expect(await show(swap ? calls.reverse() : calls), `${one} ${two}`).toBe(`${NY_SHELTER}\n\nColorado, 1 person, age 70 (2026-02) \u2014 SNAP benefit is $298 a month.`);
     }
-    // A call without a month is one for the usual month.
-    for (const [one, two] of [["2026-01", "2026-01"], [now, undefined], [undefined, now]]) expect(await show([at(one, compute(parent, held)), at(two, given)]), `${one} ${two}`).toBe(NY_SHELTER);
+    // A call without a month is one for the usual month, and a year stands for its month too.
+    for (const [one, two] of [["2026-01", "2026-01"], ["2026", "2026-01"], ["2026-01", "2026"], [now, undefined], [undefined, now]]) expect(await show([at(one, compute(parent, held)), at(two, given)]), `${one} ${two}`).toBe(NY_SHELTER);
   });
 
   it("keeps the tax year, basis and credits line in either call order, without the draft", async () => {
@@ -105,7 +105,7 @@ describe("the app writes the entire answer", () => {
     const text = await show(calls);
     expect(text).toBe(`Colorado, 1 person, age 70 — ${HELP.question}`);
     const chat = chatTurns([{ role: "assistant", content: text, toolInvocations: calls.reverse() }, { role: "user", content: HELP.yes }]);
-    expect(readyHistory(chat).answers).toMatchObject([{ call: parent, answer: HELP.yes }]);
+    expect(readyHistory(chat).answers).toMatchObject([{ home: { members: parent.members }, answer: HELP.yes }]);
     chat[1].text = "Over $20.";
     expect(await show([], chat)).toContain(HELP.question);
   });
