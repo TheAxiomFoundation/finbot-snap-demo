@@ -47,7 +47,7 @@ import { linesFor, sentencesUnder, withLines, type Line } from "./snap-cases";
 import { ageContradiction, careContradiction, isTableValue, questionBefore, type ChatTurn, type HouseholdQuestion } from "./snap-household";
 import { openNeeds, type Need } from "./snap-needs";
 import { CHOOSE } from "./copy";
-import { afterCall, counts, readyHistory, settle, stillHomeless } from "./snap-questions";
+import { afterCall, counts, missingAges, readyHistory, settle, stillHomeless, withAges } from "./snap-questions";
 import { isNamed, isOtherResult, misnamedFacts, states, underReadNames, type Misnamed } from "./snap-member-facts";
 import { besideNothing, CANNOT_TELL, homeKey, householdSize, leftOpen, memberRefusal, memberRules, monthKey, sameHome, saysAll, withSettledFacts, type MemberRefusal } from "./snap-members";
 import { disputedLimits, NY_LIMIT_NOTICE } from "./snap-rounding";
@@ -299,12 +299,15 @@ function engineFailure(err: unknown): { error: string; hint: string } {
   };
 }
 
+/** What a tool gets besides its arguments: the conversation as the assistant had it when it made the call. */
+type Step = { messages: readonly unknown[] };
+
 /** Wrap a tool executor so every object result carries `_ms` (execution time),
  *  which the tool cards show. */
-function timed<A, R>(execute: (args: A) => Promise<R>): (args: A) => Promise<R> {
-  return async (args: A) => {
+function timed<A, R>(execute: (args: A, step?: Step) => Promise<R>): (args: A, step?: Step) => Promise<R> {
+  return async (args: A, step?: Step) => {
     const started = Date.now();
-    const result = await withQuickRuns(() => execute(args));
+    const result = await withQuickRuns(() => execute(args, step));
     const ms = Date.now() - started;
     if (result && typeof result === "object" && !Array.isArray(result)) {
       return { ...(result as object), _ms: ms } as R;
@@ -337,11 +340,12 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
   let first: Promise<void> | undefined;
   /** What the chat holds goes on with each call that says something of its household. While an answer waits for its first
    *  calculation, the calls for its household go one after the other: one that the assistant has to correct doesn't use it up. */
-  const inTurn = <A extends { program: string; output?: string } & Pick<BuildOptions, "facts" | "members">, R>(execute: (args: A) => Promise<R>): ((args: A) => Promise<R>) => timed(async (args: A): Promise<R> => {
+  const inTurn = <A extends { program: string; output?: string } & Pick<BuildOptions, "facts" | "members">, R>(execute: (args: A, step?: Step) => Promise<R>): ((args: A, step?: Step) => Promise<R>) => timed(async (args: A, step?: Step): Promise<R> => {
     const program = getProgram(args.program);
+    if (program && readyChat) readyChat = withAges(readyChat, { program, facts: args.facts, members: args.members });
     const waits = () => !!program && !!readyChat?.answers.some((one) => one.waits && sameHome(one.home, { program, facts: args.facts, members: args.members }));
     while (first && waits()) await first;
-    const run = execute(args).then((result) => {
+    const run = execute(args, step).then((result) => {
       if (program && readyChat && counts(args, result)) readyChat = afterCall(readyChat, { program, facts: args.facts, members: args.members });
       return result;
     });
@@ -446,10 +450,18 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
   // A later lookup can ask for a different result. Compare that result on
   // the original facts too, even if the new call omitted the deciding fact.
   const waiting = new Map<string, { answer: HouseholdQuestion | MemberRefusal; options: BuildOptions; ready: readonly Need[] }>();
-  const askedFirst = async (options: BuildOptions, { tableValue = false, other = false } = {}) => {
+  /** How long the conversation was when the assistant was told that the ages are missing. A call in a later step comes after it has read that. */
+  const toldAt = new Map<string, number>();
+  const agesMissing = (options: BuildOptions, { messages }: Step = { messages: [] }) => {
+    const key = householdAgeKey(options);
+    const question = missingAges(options, readyChat, messages.length > (toldAt.get(key) ?? Infinity));
+    if (question && !toldAt.has(key)) toldAt.set(key, messages.length);
+    return question;
+  };
+  const askedFirst = async (options: BuildOptions, step?: Step, { tableValue = false, other = false } = {}) => {
     const renamed = tableValue || other ? null : await otherName(options);
     if (renamed) return renamed;
-    const question = beforeSnap(options, tableValue, chat) ?? (tableValue ? null : stillHomeless(options, readyChat));
+    const question = beforeSnap(options, tableValue, chat) ?? (tableValue ? null : (other ? null : agesMissing(options, step)) ?? stillHomeless(options, readyChat));
     const key = monthKey(options);
     if (chat && question?.kind === "care_costs_contradict_answer") waiting.set(key, { answer: question, options, ready: [] });
     const prior = waiting.get(key);
@@ -587,7 +599,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           .optional()
           .describe("Additional encoded output names to include in the same run (e.g. intermediate deductions for a breakdown)."),
       }),
-      execute: inTurn(async ({ program: slug, period, facts, members, extra_outputs }) => {
+      execute: inTurn(async ({ program: slug, period, facts, members, extra_outputs }, step) => {
         const program = programOr404(slug);
         if (isErr(program)) {
           // A paused cash program refuses the State's paused SNAP beside it.
@@ -642,7 +654,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
             const beside = await computeProgram({ ...options, extraOutputs: undefined, outputsOverride: others }).catch(() => null);
             return beside ? { ...refused, other_results: withoutWithheld(program, beside).outputs } : refused;
           };
-          const question = await askedFirst(options);
+          const question = await askedFirst(options, step);
           if (question) return question;
           const before = stillBarred(options) ?? notCorrected(options);
           if (before) return withOthers(before);
@@ -706,7 +718,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
         facts: FactsSchema.optional(),
         members: MembersSchema.optional(),
       }),
-      execute: inTurn(async ({ program: slug, output, period, facts, members }) => {
+      execute: inTurn(async ({ program: slug, output, period, facts, members }, step) => {
         const program = programOr404(slug, output);
         if (isErr(program)) return program;
         try {
@@ -721,7 +733,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           const sent: BuildOptions = { program, period, facts, members, outputsOverride: [meta.name] };
           const { options, ready, named } = settle(sent, readyChat);
           const other = isOtherResult(program, meta.name);
-          const question = await askedFirst(options, { tableValue, other });
+          const question = await askedFirst(options, step, { tableValue, other });
           if (question) return question;
           const before = tableValue ? undefined : stillBarred(options) ?? (other ? undefined : notCorrected(options));
           if (before && !(before.other_results_stand && other)) return before;

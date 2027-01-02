@@ -89,8 +89,10 @@ export function householdSize({ facts, members }: Pick<BuildOptions, "facts" | "
 type Home = Household & { program: string | CatalogProgram };
 export function homeOf(call: Home) {
   const program = typeof call.program === "string" ? call.program : call.program.slug;
-  const ages = memberFacts(call).map(statedAge).sort((a, b) => (a ?? -1) - (b ?? -1));
-  const size = householdSize(call) ?? (ages[0] !== null ? 1 : null);
+  const all = memberFacts(call).map(statedAge).sort((a, b) => (a ?? -1) - (b ?? -1));
+  // People without an age are no more than none: a call can leave out the ages in either way.
+  const ages = all.some((age) => age !== null) ? all : [];
+  const size = householdSize(call) ?? (ages.length > 0 ? 1 : null);
   return { program, size, ages };
 }
 export const homeKey = (call: Home) => JSON.stringify(homeOf(call));

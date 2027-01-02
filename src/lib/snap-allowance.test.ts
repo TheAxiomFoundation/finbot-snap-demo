@@ -12,7 +12,7 @@ import type { Given } from "./snap-given";
 import { SNAP_QUESTION, STATE_QUESTION, type ChatTurn } from "./snap-household";
 import { BILL, HELP, PLACE_TO_STAY } from "./copy";
 import { mentionsAid } from "./snap-allowance";
-import { readyAnswer, readyHistory, settle } from "./snap-questions";
+import { readyAnswer, readyHistory, settle, WITHOUT_AGES } from "./snap-questions";
 import { createTools } from "./tools";
 
 const [CA, CO, NY] = ["us-ca-snap", "us-co-snap", "us-ny-snap"];
@@ -162,8 +162,9 @@ describe("Colorado's two questions", () => {
     const open = (call: ReturnType<typeof people>) => settle({ ...call, program: getProgram(CO)! }, history).ready[0]?.says;
     expect(open(people(5, 40, 5))).toBeUndefined();
     for (const call of [people(22), people(40, 5), people(40, 40, 5)]) expect(open(call)).toBe(BILL.question);
-    // A call that leaves out the ages is about the same household.
-    expect(open({ ...args, members: [] })).toBeUndefined();
+    // So is a call that leaves out an age, but not one without any.
+    expect(open(people(40, 5, undefined as never))).toBeUndefined();
+    expect(open({ ...args, members: [] })).toBe(BILL.question);
     expect(readyHistory(reply({ ...args, program: NY }, BILL, BILL.no)).answers.length).toBe(0);
   });
 
@@ -277,8 +278,13 @@ describe.skipIf(!engineAvailable())("results that turn on a heating allowance, o
           expect(await compute(args, createTools(undefined, chat))).toMatchObject({ kind: ASK, error: BILL.question });
           chat.push(...reply(args, BILL, BILL.no));
         }
-        // A call that names no age is for the same people.
-        for (const members of [undefined, [{ facts: {} }]]) expect(benefit(await compute({ ...call(CO, RENT_CO, who), members } as ReturnType<typeof call>, createTools(undefined, chat)))).toBe(value ? 73 : 251);
+        // A call that names no age gives neither an amount nor a question, and the next one that does gives the amount: after the answer, and after something else.
+        const leap = { ...RENT_CO, [AID_CO]: form === HELP && !value };
+        for (const since of [chat, [...chat, { role: "assistant" as const, text: "$251", calls: [{ args: call(CO, leap, who), result: {} }] }, { role: "user" as const, text: "And in February?" }]]) for (const members of [undefined, [{ facts: {} }]]) {
+          const tools = createTools(undefined, since), bare = await compute({ ...call(CO, leap, who), members } as ReturnType<typeof call>, tools);
+          expect(bare).toMatchObject({ kind: "household_facts_missing", error: WITHOUT_AGES });
+          expect(benefit(await compute(call(CO, leap, who), tools))).toBe(value ? 73 : 251);
+        }
         // Without the rent and the income the call counts as it stands.
         expect(benefit(await compute(call(CO, {}, who), createTools(undefined, chat)))).toBe(298);
         for (const facts of [{ [HEAT_NY]: value, [AID_CO]: value }, {}] as Facts[]) {
@@ -291,6 +297,23 @@ describe.skipIf(!engineAvailable())("results that turn on a heating allowance, o
     }
     expect(benefit(await compute(call(CO, {}, adult), createTools(undefined, ASKED_CO)))).toBe(298);
   }, 120_000);
+
+  it("Colorado: a call without an age brings no amount for somebody older with LEAP, and the next one the right one", async () => {
+    // By hand: $1,400 less $209 is $1,191. Rent and the heating allowance are more than half of that by enough for $150, and with $20 less for $159.
+    const sent = (pension: number) => call(CO, { retirement_disability_payments: pension, household_shelter_costs_incurred: 700, [AID_CO]: true }, old);
+    const start: ChatTurn[] = [{ role: "user", text: "I'm 70, alone in Pueblo, $1,400 pension, rent $700 with heat, I got LEAP, $300 in the bank, over 60. How much SNAP?" }];
+    const clicked = [...start, ...reply(sent(1400), HELP, HELP.yes)];
+    const typed: ChatTurn[] = [...clicked, { role: "assistant", text: "$150", calls: [{ args: sent(1400), result: {} }] }, { role: "user", text: "And with $1,380?" }];
+    for (const [chat, pension, amount] of [[start, 1400, HELP.question], [clicked, 1400, 150], [typed, 1380, 159]] as const) {
+      for (const members of [undefined, [{ facts: {} }]]) {
+        const tools = createTools(undefined, chat);
+        // However often the age is missing.
+        for (const step of [1, 1, 3, 5]) expect(await tools.compute.execute!({ ...sent(pension), members }, { ...context, messages: Array(step) })).toMatchObject({ kind: "household_facts_missing", error: WITHOUT_AGES });
+        const result = await compute(sent(pension), tools);
+        expect(result.error ?? benefit(result)).toBe(amount);
+      }
+    }
+  }, 60_000);
 
   it("Colorado: asks on energy costs before it refuses for medical costs, and refuses only where that still matters", async () => {
     const MEDICAL = "For verified medical costs of this size, of somebody who is 60 or over or disabled, Colorado has a standard medical deduction. I can't count it in the benefit yet, so I can't give you an amount. Your county SNAP office can.";
