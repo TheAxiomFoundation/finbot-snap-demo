@@ -419,6 +419,18 @@ ${line(plain)}`);
       }
     });
 
+    it("holds nothing back any more for an answer without an age once an amount was calculated with one", async () => {
+      const { members: _ages, ...bare } = args, words = "The office has 30 days.";
+      const asked: ChatTurn[] = [{ role: "user", text: "I'm 40, no home. How much SNAP in Colorado?" }, { role: "assistant", text: `Colorado, 1 person, age unknown \u2014 ${copy.PLACE_TO_STAY.question}`, calls: [{ args: bare, result: { kind: "fact_missing", error: copy.PLACE_TO_STAY.question } }] }, { role: "user", text: copy.PLACE_TO_STAY.yes }];
+      const moved: ChatTurn[] = [...asked, { role: "assistant", text: "Thanks." }, { role: "user", text: "I have a flat now." }];
+      expect(await shown([text(words), ...END], moved)).toBe(NOT_YET);
+      const flat = { ...args, facts: { household_size: 1, all_household_members_experiencing_homelessness: false, household_shelter_costs_incurred: 450 } };
+      const after = (one: object): ChatTurn[] => [...moved, { role: "assistant", text: "$116", calls: [{ args: one, result: { outputs: [{ name: "snap_benefit", value: 116 }] } }] }, { role: "user", text: "How long does it take?" }];
+      expect(await shown([text(words), ...END], after(flat))).toBe(words);
+      // An amount for a household of two says nothing on it.
+      expect(await shown([text(words), ...END], after({ ...flat, facts: { ...flat.facts, household_size: 2 } }))).toBe(NOT_YET);
+    });
+
     it("leaves what the assistant says on something else where it calculates again, unless that has a number in it or puts the question", async () => {
       const again = result("us-co-snap", { error: `${copy.CHOOSE} ${copy.PLACE_TO_STAY.question}`, kind: "fact_missing", program: "us-co-snap" }, "compute", args);
       const words = "You can apply online, by mail or at your county office.";

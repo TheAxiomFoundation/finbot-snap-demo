@@ -88,14 +88,15 @@ engine.run = byHousehold(async (slug, request) => {
 });
 
 /** A household as the visitor last told it. `known`: one of its calls said that it's homeless. */
-interface Home { name: string; slug: string; ages: number[]; income: number; rent: number; homeless: boolean; pays: boolean; heat: boolean; aid: boolean; medical: number; known: boolean }
+interface Home { name: string; slug: string; ages: number[]; income: number; rent: number; homeless: boolean; pays: boolean; heat: boolean; aid: boolean; medical: number; known: boolean; ageless?: boolean }
 type Args = { program: string; period: string; facts: Facts; members?: Array<{ facts: Facts }> };
 interface Called { home: Home; tool: "compute" | "lookup_value"; args: Args & { output?: string; extra_outputs?: string[] } }
 type Result = { error?: string; kind?: string; figure_only?: boolean; extra_outputs_errors?: Array<{ error?: string; figure_only?: boolean }>; outputs?: Array<{ name: string; value: unknown }>; name?: string; value?: unknown };
-/** `held`: no amount was given beside it. `unknown`: it was for a household without ages. The same one with its ages is another one for the app, and can be asked too. */
+/** `held`: no amount was given beside it. `unknown`: the call left out the ages. The same household with its ages is another one for the app, and can be asked too.
+ *  `ageless` (Home): nobody knows the ages. That one is always without them. */
 interface Asked { home: Home; form: ReadyQuestion; held: boolean; unknown: boolean }
-/** `fresh`: the visitor has just chosen it. */
-interface Answered extends Asked { fact: boolean; fresh: boolean }
+/** `fresh`: the visitor has just chosen it. `free`: it holds nothing back any more. A new answer does again. */
+interface Answered extends Asked { fact: boolean; fresh: boolean; free?: boolean }
 
 type Message = Parameters<typeof chatTurns>[0][number];
 const START: Message[] = [{ role: "user", content: "SNAP? I have no savings and I'm not disabled." }, { role: "assistant", content: `${SNAP_QUESTION} ${STATE_QUESTION} ${CITY_QUESTION}` }];
@@ -154,6 +155,9 @@ async function talk(number: number) {
   let newest: Answered | undefined;
   /** What was calculated with an answer, by household and question. */
   const answered = new Map<string, string>();
+  /** How often a question was answered with the same facts, one click after the other. */
+  const clicks = new Map<string, number>();
+  const sizeOf = (home: Home) => `${home.slug} ${home.ages.length}`;
   const keyOf = (home: Home, form: ReadyQuestion) => `${home.name} ${form.question}`;
   /** What each household has answered. `touched`: the visitor has written about the home since, and no call has said the answer since. */
   const record = new Map<string, { fact: boolean; touched: boolean; unknown: boolean }>();
@@ -197,8 +201,8 @@ async function talk(number: number) {
     for (const home of homes) home.known = false;
   };
 
-  /** The households whose ages a call has named. */
-  const aged = new Set<string>();
+  /** Two people in the same position, one without an age: they're mostly asked about together, and the visitor mostly clicks. */
+  const pair = () => homes.some(({ ageless }) => ageless);
   for (let turn = 0; turn < 7; turn++) {
     // -- What the visitor writes ----------------------------------------------
     let message: string;
@@ -213,15 +217,25 @@ async function talk(number: number) {
       // A new answer ends one that nothing was calculated with.
       if (waits) record.delete(keyOf(waits.home, waits.form));
       record.set(keyOf(home, form), { fact: yes, touched: false, unknown });
-      // It ends the one that was given with the ages.
-      if (unknown) answered.delete(keyOf(home, form));
+      // An answer for a household without ages ends the one that was given with them, and the same question can come for that one again.
+      for (const one of homes) {
+        const own = record.get(keyOf(one, form));
+        if ((unknown || home.ageless) && !one.ageless && sizeOf(one) === sizeOf(home)) { answered.delete(keyOf(one, form)); if (own) own.unknown = true; }
+      }
       [about, open, waits, chooses] = [home, undefined, { home, form, held, unknown, fact: yes, fresh: true }, true];
       newest = waits;
       return sentence;
     };
     if (waits) waits.fresh = false;
     if (turn === 0) message = `${tell(about)}${spokenOfLeap ? " I got LEAP last winter." : ""} How much SNAP?`;
-    else if (open && chance(0.65)) { message = choose(open, pick(readyAnswers(open.form))); count("answers"); }
+    else if (open && chance(pair() ? 0.9 : 0.65)) {
+      const { home, form, unknown } = open;
+      message = choose(open, pick(readyAnswers(form)));
+      count("answers");
+      const facts = `${keyOf(home, form)} ${factsOf(home)}`;
+      if (!unknown) clicks.set(facts, (clicks.get(facts) ?? 0) + 1);
+      expect(clicks.get(facts) ?? 0, `chat ${number}, turn ${turn}\n${log.join("\n")}`).toBeLessThan(3);
+    }
     else if (waits && chance(0.4)) {
       message = choose(waits, waits.fact ? waits.form.no : waits.form.yes);
       count("two answers in a row");
@@ -251,6 +265,11 @@ async function talk(number: number) {
         forget();
         message = `And for my friend? ${tell(homes[1])}`;
         count("a friend of the same age");
+      } else if (chance(0.5)) {
+        homes.push({ ...make("Cody", about.slug, 40), ages: about.ages.map((_, i) => (i ? 6 : 40)), ageless: true });
+        if (about.homeless) Object.assign(homes[1], { homeless: true, rent: 0, heat: false, pays: chance(0.5) });
+        message = tell(homes[1]).replace(/^Cody is 40/, "I know somebody, Cody, age unknown, who lives").replace(" with a child of 6", " with a child");
+        count("somebody without an age");
       } else {
         homes.push(make("Ben", chance(0.7) ? about.slug : pick([CO, NY]), 30));
         message = `And somebody of 30? ${tell(homes[1])}`;
@@ -276,6 +295,7 @@ async function talk(number: number) {
       else message = "And in February?";
     }
     if (!chooses) {
+      clicks.clear();
       if (/\b(?:rent|home|flat|motel|heat|live|included|meant|wrong|more|same|never)\b/.test(message)) for (const one of record.values()) one.touched = true;
     }
     messages.push({ role: "user", content: message });
@@ -285,11 +305,10 @@ async function talk(number: number) {
     // -- What the assistant does ----------------------------------------------
     const calls: Array<Called & { result: Result }> = [];
     const parts: object[] = [];
-    const tools = createTools(undefined, chat), agedBefore = new Set(aged);
+    const tools = createTools(undefined, chat);
     const before = pick(["", "", "Psst, I'll look.", "Psst, still $298."]);
     if (before) parts.push({ type: "text-delta", textDelta: `${before}\n\n` });
     const nameless = ({ args }: { args: Args }) => !args.members?.some(({ facts }) => facts.member_age !== undefined);
-    const sizeOf = (home: Home) => `${home.slug} ${home.ages.length}`;
     /** The households that the assistant was told of in this answer, and the calls that it then made without an age all the same. */
     const told = new Set<string>(), ignored = new Set<string>();
     const counts = ({ result }: { result: Result }) => !result.error || !!result.figure_only || ON_HOUSEHOLD.includes(result.kind ?? "");
@@ -297,7 +316,8 @@ async function talk(number: number) {
     const together = async (all: Called[], again = false) => {
       // Any call can leave out the ages, and most of those that come after a word on it have them.
       const some = all.map((one) => {
-        if (!chance(again ? 0.1 : 0.15)) { if (again && told.has(sizeOf(one.home))) count("ages sent when told"); return one; }
+        // Beside somebody without an age they always have them: the app couldn't tell the two apart.
+        if (!one.home.ageless && (homes.some(({ ageless }) => ageless) || !chance(again ? 0.1 : 0.15))) { if (again && told.has(sizeOf(one.home))) count("ages sent when told"); return one; }
         count("ages left out");
         const { members, ...args } = one.args;
         return { ...one, args: chance(0.5) ? args : { ...args, members: members?.map(() => ({ facts: {} })) } };
@@ -305,21 +325,17 @@ async function talk(number: number) {
       const results = await Promise.all(some.map(({ tool, args }) => tools[tool].execute!(args as never, { toolCallId: "random", messages: [...messages, ...parts] as never }) as unknown as Promise<Result>));
       const earlier = new Set(told);
       some.forEach((one, i) => {
-        // Once a call has named the ages, one without them gets neither an amount nor a question, and the next one without them is for a household of its own.
+        // The visitor has said an age, so a call without any gets neither an amount nor a question. The next one without any is for a household of its own.
         const own = sizeOf(one.home);
-        if (!nameless(one)) aged.add(own);
-        else if (aged.has(own) && earlier.has(own)) ignored.add(own);
-        else if (aged.has(own) && one.args.output !== "snap_maximum_allotment") {
-          expect([benefitsIn(results[i]), !!readyQuestion(results[i].error ?? "")], log.join("\n")).toEqual([[], false]);
-        }
-        // Another call at the same moment can have named them, too.
+        if (nameless(one) && earlier.has(own)) ignored.add(own);
+        else if (nameless(one) && one.args.output !== "snap_maximum_allotment") expect([benefitsIn(results[i]), !!readyQuestion(results[i].error ?? ""), results[i].error ?? ""], `chat ${number}, turn ${turn}\n${log.join("\n")}`).toEqual([[], false, expect.not.stringContaining("homeless")]);
         if (nameless(one) && results[i].error === WITHOUT_AGES) { told.add(own); count("told to send the ages"); }
         calls.push({ ...one, result: results[i] });
         parts.push({ type: "tool-result", toolName: one.tool, args: one.args, result: results[i] });
         log.push(`  ${one.home.name} ${one.tool} ${JSON.stringify(one.args)} -> ${results[i].error ?? JSON.stringify(benefitsIn(results[i]))}`);
         if (!counts({ result: results[i] }) || one.args.output === "snap_maximum_allotment") return;
         // What a call without an age says of the home is a word on a household of its own.
-        const word = nameless(one) ? undefined : one.args.facts[HOMELESS];
+        const word = nameless(one) && !one.home.ageless ? undefined : one.args.facts[HOMELESS];
         // After a change of home every answer on it can be asked for once more. The visitor has always written about it.
         if (typeof word === "boolean" && word !== !!one.home.known) for (const form of [PLACE_TO_STAY, BILL, HELP]) if (!(waits?.fresh && waits.home === one.home && waits.form === form)) record.delete(keyOf(one.home, form));
         if (typeof word === "boolean") one.home.known = word;
@@ -355,7 +371,7 @@ async function talk(number: number) {
         else some.unshift(call);
         count("with and without");
       }
-      if (homes.length > 1 && homes[1].name !== "Friend" && chance(0.25)) some.push(compute(homes.find((one) => one !== about)!, ordinary(homes.find((one) => one !== about)!), period));
+      if (homes.length > 1 && homes[1].name !== "Friend" && chance(pair() ? 0.8 : 0.25)) some.push(compute(homes.find((one) => one !== about)!, ordinary(homes.find((one) => one !== about)!), period));
       await together(some);
       const again = calls.filter((one) => !counts(one) && one.tool === "compute");
       if (again.length > 0 && chance(0.85)) {
@@ -389,9 +405,9 @@ async function talk(number: number) {
     const settled = (one: Called & { result: Result }, later: Array<Called & { result: Result }>) => one.result.kind === "household_facts_missing"
       && later.some((next) => next.home === one.home && monthOf(next) === monthOf(one) && !next.result.error && next.args.output !== "snap_maximum_allotment" && (nameless(one) || !nameless(next)));
     const refused = calls.some((one, i) => !!one.result.error && REFUSED.includes(one.result.kind ?? "") && !settled(one, calls.slice(i + 1)));
-    const unsent = calls.some((one, i) => one.result.error === WITHOUT_AGES && !calls.slice(i + 1).some((next) => next.home === one.home && monthOf(next) === monthOf(one) && !nameless(next) && counts(next) && next.args.output !== "snap_maximum_allotment"));
+    const unsent = calls.some((one, i) => one.result.error === WITHOUT_AGES && !calls.slice(i + 1).some((next) => next.home === one.home && monthOf(next) === monthOf(one) && !nameless(next) && counts(next) && !next.result.figure_only && next.args.output !== "snap_maximum_allotment"));
     if (!unsent) expect(shown, where).not.toContain(WITHOUT_AGES);
-    if ((open?.held || waits?.held || refused) && !gave) {
+    if ((open?.held || (waits?.held && !waits.free) || refused) && !gave) {
       expect(shown.replace(/988|911|2-1-1|1-800-799-7233|741741.*?p\.m\./g, ""), where).not.toMatch(/Psst[^\n]*(?:\d|dollars)/);
       if (/\d|dollars/.test(own)) count("a number held back");
     }
@@ -405,7 +421,7 @@ async function talk(number: number) {
       count("a call for help");
     }
     const partly = calls.some(({ result }) => [result, ...(result.extra_outputs_errors ?? [])].some((one) => one.error && ("figure_only" in one || REFUSED.includes((one as Result).kind ?? ""))));
-    if (!refused && !partly && (gave || !(open?.held || waits?.held))) {
+    if (!refused && !partly && (gave || !(open?.held || (waits?.held && !waits.free)))) {
       for (const text of [before, help, own]) expect(shown, where).toContain(text);
       count("a text as it is");
     }
@@ -424,6 +440,8 @@ async function talk(number: number) {
     const correct = given.map(({ result }) => String(benefitsIn(result)[0]));
     for (const [, amount] of shown.matchAll(/(?:benefit is|gets) \$([\d,]+)/gi)) expect(correct, where).toContain(amount.replaceAll(",", ""));
 
+    // An amount for a household with ages also ends the waiting for one of the same size without them.
+    if (waits && (waits.unknown || waits.home.ageless) && given.some((one) => !nameless(one) && sizeOf(one.home) === sizeOf(waits!.home))) waits.free = true;
     if (waits) {
       const { home, form, fact } = waits;
       if (calls.some((one) => one.home === home && counts(one) && one.args.output !== "snap_maximum_allotment")) {
@@ -442,12 +460,14 @@ async function talk(number: number) {
     const raised = asked.find(({ args }) => line!.startsWith(`${homeLabel(args)} \u2014 `));
     if (form) expect(shown.split(form.question), where).toHaveLength(2);
     if (form && raised) {
-      if (!line!.includes("unknown")) expect(answered.get(keyOf(raised.home, form)), where).not.toBe(factsOf(raised.home));
-      else expect(ignored.has(sizeOf(raised.home)) || !agedBefore.has(sizeOf(raised.home)), where).toBe(true);
+      const unknown = line!.includes("unknown") && !raised.home.ageless;
+      if (!unknown) expect(answered.get(keyOf(raised.home, form)), where).not.toBe(factsOf(raised.home));
+      else expect([...ignored], where).toContain(sizeOf(raised.home));
       // A new question ends an answer that still waits.
       if (waits) record.delete(keyOf(waits.home, waits.form));
-      [open, waits] = [{ home: raised.home, form, held: !gave || asked.some(({ figure }) => !figure), unknown: line!.includes("unknown") }, undefined];
-      if (line!.includes("unknown")) count("a question without ages");
+      [open, waits] = [{ home: raised.home, form, held: !gave || asked.some(({ figure }) => !figure), unknown }, undefined];
+      if (unknown) count("a question without ages");
+      if (raised.home.ageless) count("a question on somebody without an age");
       count("questions");
     } else if (gave) open = undefined;
     // With other facts the answers to the ones before are gone.
@@ -505,7 +525,7 @@ it.each(Array.from({ length: BLOCKS }, (_, block) => block))("holds the six sent
 it("has come across everything that the chats are for", () => {
   console.info(JSON.stringify(seen));
   for (const what of [
-    "answers", "two answers in a row", "an answer without a calculation", "calculated with an answer", "opposite of the answer", "another name for the income", "facts left out", "an answer left out", "a change left out", "ages left out", "two months", "with and without", "a correction", "an answer in own words", "a call for help", "a text as it is", "everything answered", "a question without ages", "ages sent when told", "told to send the ages",
+    "answers", "two answers in a row", "an answer without a calculation", "calculated with an answer", "opposite of the answer", "another name for the income", "facts left out", "an answer left out", "a change left out", "ages left out", "two months", "with and without", "a correction", "an answer in own words", "a call for help", "a text as it is", "everything answered", "a question without ages", "ages sent when told", "told to send the ages", "somebody without an age", "a question on somebody without an age",
     "calls at the same moment", "a call to correct", "a second try", "a second person", "a friend of the same age", "a number held back", "amounts", "questions", "changes: income", "changes: home", "changes: costs",
   ]) expect(seen[what] ?? 0, what).toBeGreaterThan(0);
 });

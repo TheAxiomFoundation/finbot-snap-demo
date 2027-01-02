@@ -83,7 +83,7 @@ describe("the question before the first SNAP calculation", () => {
 
   it("asks for the State once when a paused State is named, for a table value too", async () => {
     const facts = "No savings, nobody is disabled.";
-    for (const text of ["I moved from New York to Georgia. SNAP?", "I live in New York, my sister in north carolina.", "My daughter Georgia is 5."]) {
+    for (const text of ["I moved from New York to Georgia. SNAP?", "I live in New York, my sister in north carolina.", "My daughter Georgia is in school."]) {
       await asks(STATE_QUESTION, chat(`${text} ${facts}`));
       await calculates(chat(`${text} ${facts}`, STATE_QUESTION, "New York"));
     }

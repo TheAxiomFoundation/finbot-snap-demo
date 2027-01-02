@@ -8,11 +8,11 @@
  * question goes out again.
  * A homeless household also stays so. Nothing else is filled in: every call counts
  * as it stands.
- * Once a call has named the ages of a household, a later one for it has to name
- * them too. Without any age it gets neither a result nor a question, and the
- * assistant is told to call again. If that call has none either, it is for a
- * household of its own. In Colorado every call needs the ages once somebody has
- * spoken of help with energy costs.
+ * Once somebody has said an age, typed or in a call, every call has to name the
+ * ages. Without any it gets neither a result nor a question, and the assistant is
+ * told to call again. If that call has none either, it is for a household of its
+ * own. In Colorado a call always needs them once somebody has spoken of help with
+ * energy costs.
  *
  * - Help with energy costs in Colorado (snap-allowance.ts).
  * - Homeless households in Colorado and New York. The standard amount for
@@ -39,8 +39,8 @@ interface Asked { form: ReadyQuestion; call: Call; home: BuildOptions; shown: nu
 /** An answer and the household of its question. `waits`: there was no calculation yet. `first`: the call for it, in this reply. `over`: a call of this reply has said the opposite.
  *  `typed`: the visitor has written something else since. `told`: that can be on what the question asks. `figure`: as for the question. */
 interface Said { form: ReadyQuestion; answer: string; home: BuildOptions; waits: boolean; first?: BuildOptions; over: boolean; typed: boolean; told: boolean; figure: boolean }
-/** What the chat holds on these questions: whether somebody has spoken of help with energy costs, whether an age was said or asked for, the households whose ages a call has named, those that are homeless, the answers, and the question that's open. */
-export interface ReadyHistory { raised: boolean; ages?: boolean; aged?: BuildOptions[]; homeless: BuildOptions[]; answers: Said[]; pending?: Asked }
+/** What the chat holds on these questions: whether somebody has spoken of help with energy costs, whether an age was said or asked for, the households that are homeless, the answers, and the question that's open. */
+export interface ReadyHistory { raised: boolean; ages?: boolean; homeless: BuildOptions[]; answers: Said[]; pending?: Asked }
 
 const normalized = (text: string) => text.trim().replace(/\.$/, "").trim().replaceAll("\u2019", "'").replace(/\s+/g, " ").toLowerCase();
 /** The ready answer that a reply is, or undefined. */
@@ -133,18 +133,21 @@ export const stillHomeless = (options: BuildOptions, history?: ReadyHistory): Ho
   } : null;
 
 /** What the chat knows of the ages after a call, also after one that calculated nothing. */
-export const withAges = (history: ReadyHistory, call: BuildOptions): ReadyHistory => (withoutAges(call) ? history : { ...history, ages: true, aged: [...(history.aged ?? []), call] });
+export const withAges = (history: ReadyHistory, call: BuildOptions): ReadyHistory => (withoutAges(call) ? history : { ...history, ages: true });
 export const ASK_AGES = "How old is everybody in your household?";
 /** In place of the question once somebody has said an age, or was asked for it. */
-export const WITHOUT_AGES = "I can't give an amount of SNAP yet, because the calculation still needs the age of everybody in your household.";
-/** A number that can be an age: no money, no time and no size of a household. */
-const AN_AGE = /(?<![$\d.,:/-]|(?:family|household) of )\b(?:\d{1,2}|1[01]\d)\b(?![.,:/-]?\d|\s*(?:%|\/|(?:dollars?|bucks|hours?|hrs?|days?|weeks?|months?|people|persons?|kids?|children|of us|or over|or older|(?:a|per|an) (?:hour|day|week|month))\b))/i;
-/** What stands in place of a result and of every question for a call without any age, or null: if an earlier call named the ages of such a household, unless the
+export const WITHOUT_AGES = "I can't give every result yet, because the calculation still needs the age of everybody in the household.";
+/** An age as people write it: "I'm 40", "Anna is 70 with a child of 6", "ages 45, 14", "40 years old". A number on its own can be money, hours or people. */
+const AN_AGE = new RegExp([
+  String.raw`\b(?:i['\u2019]?m|i am|s?he['\u2019]?s|(?<!\b(?:size|nobody|no one|none of us) )is|age[ds]?|(?<!\b(?:family|household|group) )of|(?:we['\u2019]re|are)(?= (?:1[3-9]|[2-9]\d)\b)) \d{1,2}\b(?![.,:/-]?\d|\s*(?:%|/|(?:or|dollars?|bucks|hours?|hrs?|days?|weeks?|months?|people|persons?|kids?|children|of us|(?:a|per|an) (?:hour|day|week|month))\b))`,
+  String.raw`\b\d{1,2}(?:[- ]years?[- ]old|[- ]?yrs?[- ]old| ?y/?o| años)(?![a-z])`,
+].join("|"), "i");
+/** What stands in place of a result and of every question for a call without any age, or null: if somebody has said an age, unless the
  *  assistant was `told` in this reply, and in Colorado after a word on help with energy costs. That brings the heating allowance only to somebody who is 60 or
  *  over or disabled, and such a call doesn't say whether there is one. */
 export function missingAges(options: BuildOptions, history?: ReadyHistory, told = false): HouseholdQuestion | null {
   if (!history || options.program.program_id !== "snap" || !withoutAges(options)) return null;
-  const known = !told && !!history.aged?.some((home) => sameHome(home, options));
+  const known = !told && history.ages;
   if (!known && !(options.program.slug === CO && (history.raised || namesAid(options)))) return null;
   return {
     error: history.ages ? WITHOUT_AGES : ASK_AGES, kind: "household_facts_missing", program: options.program.slug,
@@ -190,7 +193,8 @@ export function readyHistory(chat: readonly ChatTurn[]): ReadyHistory {
       if (open && answer !== undefined) {
         const { form, home, figure } = open;
         // Only the newest answer waits. The others of this household are facts of it, and stay. An earlier one to the same question doesn't, also where a call left out an age.
-        now.answers = [...now.answers.filter((one) => !one.waits && !(one.form === form && (sameHome(one.home, home) || sameHome(home, one.home)))), { form, answer, home, waits: true, over: false, typed: false, told: false, figure }];
+        // One without any age can be for somebody else, and stays beside one with the age.
+        now.answers = [...now.answers.filter((one) => !one.waits && !(one.form === form && (sameHome(one.home, home) || (!withoutAges(one.home) && sameHome(home, one.home))))), { form, answer, home, waits: true, over: false, typed: false, told: false, figure }];
         [chosen, pending] = [open, undefined];
       } else if (SOMEBODY_ELSE.test(turn.text) || (BACK.test(turn.text) && new Set(now.answers.map(({ home }) => homeKey(home))).size < 2)) {
         [now.answers, now.homeless, pending] = [[], [], undefined];
@@ -207,8 +211,11 @@ export function readyHistory(chat: readonly ChatTurn[]): ReadyHistory {
       calls.push({ call, result: one.result, home: taken(options, now).near?.home ?? options });
       if (!counts(call, one.result)) continue;
       now = afterCall(now, options);
-      // An amount that was calculated later ends the question on the facts before.
-      if (benefitsIn(one.result).length > 0) pending = undefined;
+      // An amount that was calculated later ends the question on the facts before. An answer for a household without ages that it fits holds nothing back any more.
+      if (benefitsIn(one.result).length > 0) {
+        pending = undefined;
+        now.answers = now.answers.map((answer) => (answer.waits && sameHome(options, answer.home) ? { ...answer, figure: true } : answer));
+      }
     }
     now.ages ||= turn.text.includes(ASK_AGES);
     const form = readyQuestion(turn.text);

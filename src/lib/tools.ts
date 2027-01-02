@@ -455,13 +455,13 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
   const agesMissing = (options: BuildOptions, step?: Step) => {
     const key = householdAgeKey(options), now = step?.messages?.length ?? 0;
     const question = missingAges(options, readyChat, now > (toldAt.get(key) ?? Infinity));
-    if (question && !toldAt.has(key)) toldAt.set(key, now);
+    if (question) toldAt.set(key, now);
     return question;
   };
   const askedFirst = async (options: BuildOptions, { tableValue = false, other = false } = {}) => {
     const renamed = tableValue || other ? null : await otherName(options);
     if (renamed) return renamed;
-    const question = beforeSnap(options, tableValue, chat) ?? (tableValue ? null : stillHomeless(options, readyChat));
+    const question = beforeSnap(options, tableValue, chat);
     const key = monthKey(options);
     if (chat && question?.kind === "care_costs_contradict_answer") waiting.set(key, { answer: question, options, ready: [] });
     const prior = waiting.get(key);
@@ -658,8 +658,8 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           if (question) return question;
           const before = stillBarred(options) ?? notCorrected(options);
           if (before) return withOthers(before);
-          const ages = agesMissing(options, step);
-          if (ages) return ages;
+          const missing = agesMissing(options, step) ?? stillHomeless(options, readyChat);
+          if (missing) return missing;
           const open = undeterminedFor(options, ready);
           const under = linesFor(withoutUnaskedNo(options, chat));
           for (const one of [open, under]) one.catch(() => {}); // They're read below; the refusal doesn't hang on their runs.
@@ -739,8 +739,8 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           if (question) return question;
           const before = tableValue ? undefined : stillBarred(options) ?? (other ? undefined : notCorrected(options));
           if (before && !(before.other_results_stand && other)) return before;
-          const ages = tableValue || other ? null : agesMissing(options, step);
-          if (ages) return ages;
+          const missing = tableValue ? null : (other ? null : agesMissing(options, step)) ?? stillHomeless(options, readyChat);
+          if (missing) return missing;
           const personal = memberRules(program).some((rule) => rule.name === meta.name);
           const open = tableValue ? Promise.resolve(null) : undeterminedFor(options, ready, personal);
           const under = tableValue ? Promise.resolve([]) : linesFor(withoutUnaskedNo(options, chat));
