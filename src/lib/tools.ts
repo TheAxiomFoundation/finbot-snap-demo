@@ -44,7 +44,7 @@ import {
 import { FIRST_MONTH, resultOf, takenAsGiven, type Given } from "./snap-given";
 import { withoutIdleAid, withoutUnaskedNo } from "./snap-allowance";
 import { linesFor, sentencesUnder, withLines, type Line } from "./snap-cases";
-import { ageContradiction, careContradiction, questionBefore, SNAP_TABLE_VALUES, type ChatTurn, type HouseholdQuestion } from "./snap-household";
+import { ageContradiction, careContradiction, isTableValue, questionBefore, SNAP_TABLE_VALUES, type ChatTurn, type HouseholdQuestion } from "./snap-household";
 import { openNeeds } from "./snap-needs";
 import { isNamed, isOtherResult, misnamedFacts, states, underReadNames, type Misnamed } from "./snap-member-facts";
 import { besideNothing, CANNOT_TELL, householdSize, leftOpen, memberRefusal, memberRules, saysAll, withSettledFacts, type MemberRefusal } from "./snap-members";
@@ -411,10 +411,10 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
    *  back: the visitor answers it. */
   const waiting = new Map<string, HouseholdQuestion>();
   /** What is asked for before anything is calculated, or null. */
-  const askedFirst = async (options: BuildOptions, { tableValue = false, other = false } = {}) => {
+  const askedFirst = async (options: BuildOptions, { tableValue = false, other = false, conditional = false } = {}) => {
     const { program } = options;
     const waits = waiting.get(program.slug);
-    if (waits && !tableValue) return waits;
+    if (waits && (!tableValue || conditional)) return waits;
     const renamed = tableValue || other ? null : await otherName(options);
     if (renamed) return renamed;
     const question = beforeSnap(options, tableValue, chat);
@@ -660,8 +660,10 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           const sent = { program, period, facts, members };
           const options = withoutIdleAid(withSettledFacts({ ...sent, outputsOverride: [meta.name] }), chat);
           const tableValue = SNAP_TABLE_VALUES.has(meta.name);
+          // An allowance with a condition of its own goes through the questions for it, as in a calculation.
+          const conditional = tableValue && !isTableValue(program, meta.name);
           const other = isOtherResult(program, meta.name);
-          const question = await askedFirst(options, { tableValue, other });
+          const question = await askedFirst(options, { tableValue, other, conditional });
           if (question) return question;
           const before = tableValue ? undefined : stillBarred(options) ?? (other ? undefined : notCorrected(options));
           if (before && !(before.other_results_stand && other)) return before;
@@ -673,7 +675,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           const undetermined = await open;
           if (undetermined?.kind === "snap_not_determined") return undetermined;
           const whole = withoutWithheld(program, full);
-          const allowance = tableValue ? null : await allowanceFor(options, whole, undetermined);
+          const allowance = tableValue && !conditional ? null : await allowanceFor(options, whole, undetermined);
           if (allowance?.differ.has(meta.name)) return allowance.instead;
           const lines = tableValue ? [] : await linesFor(withoutUnaskedNo(options, chat));
           const shaped = allowance ? withoutFigures(whole, allowance.differ) : whole;

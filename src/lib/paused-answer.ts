@@ -39,7 +39,7 @@ import { isPaused, isSnapSlug, PAUSED_PROGRAMS, pausedReply, pausedSnapOf, pause
 import { THE_BENEFIT } from "./snap-cases";
 import { givenLines, type Given } from "./snap-given";
 import { isOtherResult } from "./snap-member-facts";
-import { SNAP_TABLE_VALUES, type ChatTurn } from "./snap-household";
+import { isTableValue, SNAP_TABLE_VALUES, type ChatTurn } from "./snap-household";
 import { STATE_NAMES } from "./state-names";
 import { creditsLine, incomeLine, REASONS, withoutWithheldResult } from "./withheld-results";
 
@@ -123,9 +123,27 @@ function messageText(m: ChatMessage): string {
   return partsOf(m).flatMap((part) => (typeof part.text === "string" ? [part.text] : [])).join(" ");
 }
 
-/** What the visitor and the app wrote, as they stood on the page. */
-export const chatTurns = (messages: readonly ChatMessage[]): ChatTurn[] =>
-  messages.flatMap((m) => (m.role === "user" || m.role === "assistant" ? [{ role: m.role, text: messageText(m) }] : []));
+/** The tool calls of an assistant's message. A core message has their results in another one. */
+const callsIn = (message: ChatMessage, results: ReadonlyMap<unknown, unknown>) =>
+  [
+    ...list(message.toolInvocations),
+    ...partsOf(message).flatMap((part) => {
+      if (part.type === "tool-invocation") return [fields(part.toolInvocation)];
+      return part.type === "tool-call" ? [{ ...part, result: results.get(part.toolCallId) }] : [];
+    }),
+  ].map((call) => ({ toolCallId: call.toolCallId, toolName: String(call.toolName), args: call.args, result: call.result }));
+const resultsIn = (messages: readonly ChatMessage[]) =>
+  new Map(messages.filter((m) => m.role === "tool").flatMap(partsOf).map((part) => [part.toolCallId, part.result] as const));
+
+/** What the visitor and the app wrote, as they stood on the page, and the SNAP calls behind it. */
+export function chatTurns(messages: readonly ChatMessage[]): ChatTurn[] {
+  const results = resultsIn(messages);
+  return messages.flatMap((m): ChatTurn[] => {
+    if (m.role !== "user" && m.role !== "assistant") return [];
+    const calls = m.role === "user" ? [] : callsIn(m, results).filter(({ args }) => getProgram(String(fields(args).program))?.program_id === "snap").map(({ args, result }) => ({ args, result }));
+    return [{ role: m.role, text: messageText(m), ...(calls.length > 0 && { calls }) }];
+  });
+}
 
 /** The paused program an earlier call gave a result for, or null. */
 function pausedResult(outcome: ToolOutcome): string | null {
@@ -214,21 +232,13 @@ function withParts<M extends ChatMessage>(message: M, part: (one: Record<string,
  *  without a calculation of their own repeat it, and go too. */
 export function withoutPausedResults<M extends ChatMessage>(open: readonly M[]): { messages: M[]; outcomes: ToolOutcome[] } {
   const messages = withoutWithheld(withoutCash(open));
-  const results = new Map(
-    messages.filter((m) => m.role === "tool").flatMap(partsOf).map((part) => [part.toolCallId, part.result] as const)
-  );
+  const results = resultsIn(messages);
   const dropped = new Set<unknown>();
   const outcomes: ToolOutcome[] = [];
   let reply: string | null = null;
   const cleaned = messages.map((message): M => {
     if (message.role !== "assistant") return message;
-    const calls = [
-      ...list(message.toolInvocations),
-      ...partsOf(message).flatMap((part) => {
-        if (part.type === "tool-invocation") return [fields(part.toolInvocation)];
-        return part.type === "tool-call" ? [{ ...part, result: results.get(part.toolCallId) }] : [];
-      }),
-    ].map((call) => ({ toolCallId: call.toolCallId, toolName: String(call.toolName), args: call.args, result: call.result }));
+    const calls = callsIn(message, results);
     const calculated = calls.some(calculatedFor);
     if (calculated) reply = [...new Set(calls.flatMap((call) => pausedResult(call) ?? []))].map(pausedReply).join("\n\n") || null;
     if (reply === null || !(calculated || DOLLARS.test(messageText(message)))) {
@@ -364,7 +374,10 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
     };
     /** Whether a result of the answer goes with one of them. */
     const goesWith = (one: ToolOutcome, refused: readonly ToolOutcome[]) => {
-      const slug = snapResultFor(one);
+      const program = calculatedFor(one);
+      const name = String(fields(one.result).name);
+      // An allowance with a condition of its own is no table value, and waits for the question too.
+      const slug = snapResultFor(one) ?? (program && SNAP_TABLE_VALUES.has(name) && !isTableValue(program, name) ? program.slug : null);
       if (!slug) return false;
       if (asked.has(slug)) return true;
       return !isOtherResult(getProgram(slug)!, String(fields(one.result).name)) && !isFigure(one, refused) && refused.some((other) => saysNoMore(one, other));

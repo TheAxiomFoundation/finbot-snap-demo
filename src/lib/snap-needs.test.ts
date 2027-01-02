@@ -36,9 +36,9 @@ describe.skipIf(!engineAvailable())("facts that count only together with another
   /** The benefit, or the kind of what stands in its place. */
   const said = (result: Result) => result.kind ?? result.outputs?.find(({ name }) => name === "snap_benefit")?.value;
   /** What the visitor reads after these results if the assistant adds only this. */
-  const read = async (results: Array<{ args: object; result: object }>, text = "Here is the result.") => {
+  const read = async (results: Array<{ args: object; result: object }>, text = "Here is the result.", visitor = "How much SNAP?") => {
     const parts = [...results.map((one) => ({ type: "tool-result", toolName: "compute", ...one })), { type: "step-finish", finishReason: "tool-calls" }, { type: "text-delta", textDelta: text }, { type: "step-finish", finishReason: "stop" }, { type: "finish" }];
-    const stream = answerStream([{ role: "user", text: "How much SNAP?" }])({ tools: {}, stopStream() {} } as never) as unknown as TransformStream<object, { type: string; textDelta?: string }>;
+    const stream = answerStream([{ role: "user", text: visitor }])({ tools: {}, stopStream() {} } as never) as unknown as TransformStream<object, { type: string; textDelta?: string }>;
     let all = "";
     for await (const part of convertArrayToReadableStream<object>(parts).pipeThrough(stream) as unknown as AsyncIterable<{ type: string; textDelta?: string }>) if (part.type === "text-delta") all += part.textDelta;
     return all;
@@ -165,6 +165,21 @@ describe.skipIf(!engineAvailable())("facts that count only together with another
       // Another household's amount stays, and only what it gives.
       const beside = await read([refused, another], "With $600 of income, somebody of 40 would get $180. You'd get $80. Ask your county.");
       expect(beside.startsWith(`${STANDARD}\n\nWith $600 of income, somebody of 40 would get $180. Ask your county.\n\n`)).toBe(true);
+      // An age, an income or a cost that the visitor has named is no benefit.
+      for (const amount of [80, 100, 1000]) {
+        const mixed = await read([refused, another], `Your son would get $180. You'd get $${amount.toLocaleString("en-US")}.`, "How much SNAP? I'm 80, get $1,000 a month and have $100 medical expenses. My son gets $600.");
+        expect(mixed.startsWith(`${STANDARD}\n\nYour son would get $180.\n\n`), `${amount}`).toBe(true);
+        expect(mixed).not.toContain("You'd get");
+      }
+      // A count that was looked up for the same facts stays one.
+      const two = call(CO, bills(100, { household_pays_electricity_utility_cost: true, household_pays_water_utility_cost: true }), older);
+      const COUNT = "snap_non_heating_cooling_utility_expense_count";
+      const count = await lookup(COUNT, two, createTools(undefined, ASKED));
+      expect(count.value).toBe(2);
+      const counted = await read([{ toolName: "compute", args: two, result: await compute(two, createTools(undefined, ASKED)) } as never, { toolName: "lookup_value", args: two, result: count } as never], "You'd get $80.");
+      expect(counted.startsWith(`${STANDARD}\n\nSNAP non heating cooling utility expense count for 1 person: 2.\n\n`)).toBe(true);
+      expect(counted.split("expense count")).toHaveLength(2);
+      expect(counted).not.toMatch(/\$2\b|\$80/);
     }, 60_000);
 
     it("holds for the rest of the answer, and goes before a question", async () => {

@@ -521,6 +521,19 @@ describe("the history of an open chat", () => {
     expect(withoutPausedResults(open).messages).toEqual(open);
     expect(chatTurns(open)).toEqual(chat("How much tax in Georgia?", "**Estimated tax: $280/month.**", "And on $40,000?", "Your tax is $2,650."));
   });
+
+  it("gives the SNAP calls of a turn with it, in each form of a message", () => {
+    const args = { program: "us-co-snap", facts: { household_size: 1 } };
+    const result = { error: "Do you pay?", kind: "energy_aid_missing", program: "us-co-snap" };
+    const [question, answer] = [user("SNAP?"), user("No.")];
+    const wanted = [{ role: "user", text: "SNAP?" }, { role: "assistant", text: "Do you pay?", calls: [{ args, result }] }, { role: "user", text: "No." }];
+    const call = { state: "result", toolCallId: "a", toolName: "compute", args, result };
+    for (const messages of [
+      [question, { role: "assistant", content: "Do you pay?", toolInvocations: [call] }, answer],
+      [question, { role: "assistant", content: "Do you pay?", parts: [{ type: "tool-invocation", toolInvocation: call }, { type: "text", text: "Do you pay?" }] }, answer],
+      [question, { role: "assistant", content: [{ type: "text", text: "Do you pay?" }, { type: "tool-call", toolCallId: "a", toolName: "compute", args }] }, { role: "tool", content: [{ type: "tool-result", toolCallId: "a", toolName: "compute", result }] }, answer],
+    ]) expect(chatTurns(messages)).toEqual(wanted as never);
+  });
 });
 
 // The real routes, with the model replaced. Each inner array is one step.

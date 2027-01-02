@@ -18,7 +18,7 @@ import { askFor, personNeeds, WEEKS_PAY, WEEKS_PAY_HINT, weeksPayOpen, withWeeks
 export interface Need {
   programs: readonly string[];
   /** Whether the first one is stated and the second isn't. */
-  open: (everyone: readonly Facts[], chat?: readonly ChatTurn[]) => boolean;
+  open: (everyone: readonly Facts[], chat: readonly ChatTurn[] | undefined, options: BuildOptions) => boolean;
   /** The same call with the second one at its other end. */
   other: (options: BuildOptions) => BuildOptions;
   /** And with it in between, where the result can differ there alone. */
@@ -132,7 +132,7 @@ export async function openNeeds(given: BuildOptions, names: readonly string[], m
   const { program } = given;
   // In a chat that hasn't come to energy assistance yet, a "no" on it isn't the visitor's, so the app asks all the same.
   const options = withoutUnaskedNo(given, chat);
-  const open = [...NEEDS.filter((need) => need.programs.includes(program.slug) && need.open(memberFacts(options), chat)), ...personNeeds(options)];
+  const open = [...NEEDS.filter((need) => need.programs.includes(program.slug) && need.open(memberFacts(options), chat, options)), ...personNeeds(options)];
   const personal = (name: string) => program.outputs.find((output) => output.name === name)?.entity === program.member_entity;
   const results = [...new Set([...names, ...main])].filter((name) => program.outputs.some((output) => output.name === name) && (!personal(name) || memberFacts(options).length === 1));
   if (open.length === 0 || results.length === 0) return null;
