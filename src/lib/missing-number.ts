@@ -3,7 +3,7 @@
  * them:
  * - the share of SNAP's first month, when a household may get only a part. An
  *   amount of SNAP is always the one for a full month, and says so. In
- *   California and New York the share is an input.
+ *   California and New York the share is an input, and isn't used.
  * - the taxable income of the federal and New York's income tax. The rules don't
  *   work it out from other incomes, so the app asks for it. A stated $0 counts.
  *
@@ -34,19 +34,22 @@ const FIRST_MONTH = {
 const COLORADO = {
   flag: "initial_application_month",
   days: ["application_date", "application_for_initial_month_benefits_day_of_month"],
+  /** Whether it's that month. Asked for by themselves they go by what the call says, and without a word on it they have no value. */
+  rules: ["household_initial_month", "snap_initial_month_proration_applies"],
   /** What is about the first month by its name. */
   share: ["snap_initial_month_prorated_allotment", "snap_initial_month_allotment_after_minimum_issuance", "snap_initial_month_proration_days", "snap_initial_month_proration_factor"],
 };
 
-/** A call about SNAP as one for a full month, and whether it named the first one or its day. What the amount reads of them
- *  is left out. A share that somebody states stays with its month, and so does a flag that is neither yes nor no: that's a mistake. */
+/** A call about SNAP as one for a full month, and whether it named the first one, its day or its share. What the amount reads
+ *  of them is left out. A flag that is neither yes nor no stays: that's a mistake. */
 export function forFullMonth(options: BuildOptions): { options: BuildOptions; named: boolean } {
-  const { program: { slug }, facts = {} } = options;
+  const { program: { slug }, facts = {}, outputsOverride } = options;
   const colorado = slug === "us-co-snap";
-  if (!colorado && !(FIRST_MONTH.programs.includes(slug) && missingShare(facts))) return { options, named: false };
-  const flag = colorado ? COLORADO.flag : FIRST_MONTH.flag, days = colorado ? COLORADO.days : [FIRST_MONTH.day];
+  if (!colorado && !FIRST_MONTH.programs.includes(slug)) return { options, named: false };
+  if (colorado && outputsOverride?.every((name) => COLORADO.rules.includes(name))) return { options, named: false };
+  const flag = colorado ? COLORADO.flag : FIRST_MONTH.flag, days = colorado ? COLORADO.days : [FIRST_MONTH.day, FIRST_MONTH.share];
   if (facts[flag] !== true && !days.some((name) => facts[name] != null)) return { options, named: false };
-  const out = [...(typeof facts[flag] === "boolean" ? [flag] : []), ...(colorado ? days : [])];
+  const out = [...(typeof facts[flag] === "boolean" ? [flag] : []), ...(colorado ? days : [FIRST_MONTH.share])];
   return { options: { ...options, facts: Object.fromEntries(Object.entries(facts).filter(([name]) => !out.includes(name))) }, named: true };
 }
 
@@ -84,7 +87,7 @@ function firstMonthGap(slug: string, facts: Facts, { outputs }: ShapedResult): G
   const { programs, share, own } = FIRST_MONTH;
   const eligible = outputs.find((o) => o.name === "snap_eligible");
   if (eligible && eligible.value !== "holds") return null;
-  const open = slug === "us-co-snap" ? COLORADO.share
+  const open = slug === "us-co-snap" ? [...COLORADO.share, ...([COLORADO.flag, ...COLORADO.days].every((name) => facts[name] == null) ? COLORADO.rules : [])]
     : programs.includes(slug) && missingShare(facts) ? Object.entries(OUTPUTS[slug]).flatMap(([input, names]) => (input === own || (amount(facts[input]) ?? -1) < 0 ? names : [])) : [];
   const names = outputs.filter((o) => o.name !== "snap_benefit" && open.includes(o.name) && (o.value === 0 || slug === "us-co-snap")).map((o) => o.name);
   if (names.length === 0) return null;
@@ -104,9 +107,14 @@ export const restsOnTaxableIncome = (slug: string, name: string) =>
 
 /** The amounts of SNAP that a household gets in a full month. What the rules work out on the way to them isn't one. */
 const MONTHLY = ["snap_benefit", "snap_allotment", "snap_monthly_allotment", "snap_regular_month_allotment"];
-/** Whether the sentence on a full month goes under a result: not under a first month's own amount. */
-export const isFullMonth = ({ program, facts = {} }: BuildOptions, name: string, value: unknown): boolean =>
-  program.program_id === "snap" && typeof value === "number" && value > 0 && MONTHLY.includes(name) && !(name === "snap_benefit" && facts[FIRST_MONTH.flag] === true);
+/** Whether the sentence on a full month goes under a result. */
+export const isFullMonth = ({ program }: BuildOptions, name: string, value: unknown): boolean =>
+  program.program_id === "snap" && typeof value === "number" && value > 0 && MONTHLY.includes(name);
+/** The amounts of SNAP for a household that a tool's result gives, $0 too. */
+export function benefitsIn(result: unknown): number[] {
+  const { error, outputs, name, value } = (result ?? {}) as Partial<ShapedResult> & { error?: string; name?: string; value?: unknown };
+  return error ? [] : [...(outputs ?? []), { name, value }].flatMap((one) => (MONTHLY.includes(one.name ?? "") && typeof one.value === "number" ? [one.value] : []));
+}
 
 /** An income tax, and what else rests on a taxable income that nobody stated. */
 function taxableIncomeGap(slug: string, facts: Facts, { outputs, period }: ShapedResult): Gap | null {

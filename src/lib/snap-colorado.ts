@@ -13,7 +13,7 @@
 import type { BuildOptions } from "./request-builder";
 import { withFacts } from "./snap-allowance";
 import { memberFacts } from "./snap-household";
-import { isAllotment, readResults } from "./snap-members";
+import { isAllotment, readResults, Unchecked } from "./snap-members";
 
 const NONE: ReadonlySet<string> = new Set();
 /** The facts that say that something is out of reach (10 CCR 2506-1, 4.410(F)), besides what its sale would bring. */
@@ -28,10 +28,10 @@ export async function turnOnResources(options: BuildOptions): Promise<ReadonlySe
   const RESULTS = ["snap_eligible", "snap_monthly_allotment"];
   const now = (await readResults(options, [INCOME, LIMIT, LAND, GOODS, ...RESULTS]))?.values;
   const held = new Set(program.outputs.filter(({ name }) => name === "snap_eligible" || isAllotment(program, name)).map(({ name }) => name));
-  if (!now || !Number.isFinite(now[INCOME]) || !Number.isFinite(now[LIMIT])) return held;
+  if (!now || !Number.isFinite(now[INCOME]) || !Number.isFinite(now[LIMIT])) return new Unchecked(held);
   if (Number(now[INCOME]) <= Number(now[LIMIT])) return NONE;
   if (![LAND, GOODS, "snap_monthly_allotment"].every((name) => Number.isFinite(now[name])) ||
-      (now.snap_eligible !== "holds" && now.snap_eligible !== "not_holds")) return held;
+      (now.snap_eligible !== "holds" && now.snap_eligible !== "not_holds")) return new Unchecked(held);
   const everyone = memberFacts(options);
   const amount = (name: string) => Math.max(0, ...everyone.map((own) => Number(own[name]) || 0));
   const shown = everyone.some((own) => OUT_OF_REACH.some((name) => own[name] === true));
@@ -40,8 +40,8 @@ export async function turnOnResources(options: BuildOptions): Promise<ReadonlySe
     ...(!shown && { [INACCESSIBLE]: 0, [OTHER]: amount(OTHER) + amount(INACCESSIBLE) }),
   });
   const then = (await readResults(counted, RESULTS))?.values;
-  if (then && RESULTS.every((name) => then[name] === now[name])) return NONE;
-  return held;
+  if (RESULTS.some((name) => then?.[name] === undefined)) return new Unchecked(held);
+  return RESULTS.every((name) => then![name] === now[name]) ? NONE : held;
 }
 
 /** The results of the second way to the net income. */
@@ -51,5 +51,6 @@ export const SECOND_WAY = ["snap_net_income_pre_shelter", "snap_net_income", "sn
 export async function turnOnSecondWay(options: BuildOptions): Promise<ReadonlySet<string>> {
   const PAIRS = [["snap_net_income_pre_shelter", "snap_net_income_before_shelter"], ["snap_net_income", "snap_net_monthly_income"]];
   const values = (await readResults(options, PAIRS.flat()))?.values;
-  return values && PAIRS.every(([one, two]) => Math.abs(Number(values[one]) - Number(values[two])) < 1) ? NONE : new Set(SECOND_WAY);
+  if (!PAIRS.flat().every((name) => Number.isFinite(values?.[name]))) return new Unchecked(SECOND_WAY);
+  return PAIRS.every(([one, two]) => Math.abs(Number(values![one]) - Number(values![two])) < 1) ? NONE : new Set(SECOND_WAY);
 }

@@ -24,15 +24,18 @@ const runs = () => vi.mocked(runCompiled).mock.calls.map(([, request]) => reques
 const values = ({ results }: ExecutionResponse) =>
   results.filter((one) => one.entity_id === "household:1").map((one) => Object.fromEntries(Object.entries(one.outputs).map(([key, output]) => [key.split("#").pop(), output.kind === "scalar" ? Number(output.value.value) : output.outcome])));
 
-beforeEach(() => vi.mocked(runCompiled).mockReset());
+beforeEach(() => {
+  vi.mocked(runCompiled).mockReset();
+});
 
 describe("the quick calculations of one call", () => {
-  /** An engine that answers with each household's own pay. */
+  /** An engine that answers with each household's own pay. Its net income is $1 more, so that no result passes for another one. */
+  const payOf = ({ dataset }: ExecutionRequest, id: string) => Number(dataset.inputs.find((one) => one.entity_id === id && one.name.endsWith(`#input.${PAY}`))!.value.value);
   const pays = async (_slug: string, request: ExecutionRequest) => ({
     metadata: { requested_mode: "fast", actual_mode: "fast", fallback_reason: null },
     results: request.queries.map((query) => ({
       entity_id: query.entity_id, period: query.period,
-      outputs: Object.fromEntries(query.outputs.map((id) => [id, { kind: "scalar", id, name: id, dtype: "decimal", value: request.dataset.inputs.find((one) => one.entity_id === query.entity_id && one.name.endsWith(`#input.${PAY}`))!.value }])),
+      outputs: Object.fromEntries(query.outputs.map((id) => [id, { kind: "scalar", id, name: id, dtype: "decimal", value: { kind: "decimal", value: String(payOf(request, query.entity_id) + (id.endsWith("snap_net_income") ? 1 : 0)) } }])),
     })),
   }) as unknown as ExecutionResponse;
   const adult = { member_age: 40 };
@@ -41,7 +44,8 @@ describe("the quick calculations of one call", () => {
   it("go out in one run if they're asked for at the same moment, and each gets its own household's values", async () => {
     vi.mocked(runCompiled).mockImplementation(pays);
     const found = await withQuickRuns(() => Promise.all([read(one, "snap_benefit"), read(two, "snap_benefit"), read(one, "snap_net_income")]));
-    expect(found.map((response) => values(response)[0].snap_benefit ?? values(response)[0].snap_net_income)).toEqual([100, 200, 100]);
+    // Each one what it asked for, and nothing else.
+    expect(found.map(values)).toEqual([[{ snap_benefit: 100 }], [{ snap_benefit: 200 }], [{ snap_net_income: 101 }]]);
     expect(runs()).toHaveLength(1);
     // The same people with another pay are a household of their own here.
     const paid = await withQuickRuns(() => Promise.all([read(one, "snap_benefit"), read(home({ [PAY]: 300 }, adult), "snap_benefit")]));
@@ -71,6 +75,33 @@ describe("the quick calculations of one call", () => {
     expect(runs()).toHaveLength(5);
   });
 
+  it("stay apart for two calls at the same time", async () => {
+    vi.mocked(runCompiled).mockImplementation(pays);
+    const call = (home: BuildOptions) => withQuickRuns(() => Promise.all([read(home, "snap_benefit"), read(home, "snap_net_income")]));
+    const found = await Promise.all([call(one), call(two)]);
+    expect(found.map((some) => some.map(values))).toEqual([[[{ snap_benefit: 100 }], [{ snap_net_income: 101 }]], [[{ snap_benefit: 200 }], [{ snap_net_income: 201 }]]]);
+    expect(runs().map(({ queries }) => queries.map(({ entity_id }) => entity_id))).toEqual([["household:1"], ["household:1"]]);
+  });
+
+  it("take a household's results by its id and month, and go one by one where a run leaves one out", async () => {
+    type Results = ExecutionResponse["results"];
+    const changed = (change: (results: Results) => Results) => async (slug: string, request: ExecutionRequest) => {
+      const response = await pays(slug, request);
+      return request.queries.length > 1 ? { ...response, results: change(response.results) } : response;
+    };
+    const without = ({ outputs, ...one }: Results[number]) => ({ ...one, outputs: {} });
+    for (const [change, count] of [
+      [(all: Results) => [...all].reverse(), 1], [(all: Results) => all.slice(1), 3], [(all: Results) => [without(all[0]), ...all.slice(1)], 3],
+      [(all: Results) => all.map((some) => ({ ...some, period: { ...some.period, start: "2020-01-01" } })), 3], [(all: Results) => [all[0], all[0]], 3],
+    ] as Array<[(all: Results) => Results, number]>) {
+      vi.mocked(runCompiled).mockReset();
+      vi.mocked(runCompiled).mockImplementation(changed(change));
+      const found = await withQuickRuns(() => Promise.all([read(one, "snap_benefit"), read(two, "snap_benefit")]));
+      expect(found.map(values), String(change)).toEqual([[{ snap_benefit: 100 }], [{ snap_benefit: 200 }]]);
+      expect(runs(), String(change)).toHaveLength(count);
+    }
+  });
+
   it("go one by one where the run of several fails, so that an error stays with its own household", async () => {
     vi.mocked(runCompiled).mockImplementation(async (slug, request) => {
       if (request.dataset.inputs.some((input) => input.name.endsWith(`#input.${PAY}`) && Number(input.value.value) === 200)) throw new EngineError("axiom-engine 500");
@@ -84,7 +115,9 @@ describe("the quick calculations of one call", () => {
 });
 
 describe.skipIf(!engineAvailable())("on the compiled rules", () => {
-  beforeEach(() => vi.mocked(runCompiled).mockImplementation(runEngine));
+  beforeEach(() => {
+    vi.mocked(runCompiled).mockImplementation(runEngine);
+  });
   const names = ["snap_monthly_allotment", "snap_eligible", "snap_net_income", "snap_total_gross_income"];
   const homes = [
     home({ [PAY]: 900, household_shelter_costs_incurred: 800 }, { member_age: 40 }),

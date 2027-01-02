@@ -57,9 +57,11 @@ it("takes a call about SNAP for one on a full month, and says whether it named t
   for (const [slug, facts] of [[CA, { [FLAG]: false }], [CO, { [FIRST]: false }], [NY, {}]] as Array<[string, Facts]>) expect(month(slug, facts), JSON.stringify(facts)).toEqual([{ household_size: 2, ...facts }, false]);
   // California's amount doesn't read the day, and a formula for the first month does.
   expect(month(CA, { [FLAG]: false, application_date_day_of_month: 16 })).toEqual([{ household_size: 2, application_date_day_of_month: 16 }, true]);
-  // A share that somebody states goes with its month.
-  const own = { [FLAG]: true, snap_initial_month_prorated_allotment: 105 };
-  expect(month(CA, own)).toEqual([{ household_size: 2, ...own }, false]);
+  // A share that somebody states goes too.
+  for (const slug of [CA, NY]) for (const own of [{ [FLAG]: true }, {}]) expect(month(slug, { ...own, snap_initial_month_prorated_allotment: 105 })).toEqual([{ household_size: 2 }, true]);
+  // Whether it's the first month goes by what the call says, where nothing else is asked for.
+  const looked = (...outputsOverride: string[]) => forFullMonth({ program: getProgram(CO)!, facts: { [FIRST]: true }, outputsOverride }).options.facts;
+  expect([looked(FLAG), looked("snap_initial_month_proration_applies"), looked("snap_benefit"), looked(FLAG, "snap_benefit")]).toEqual([{ [FIRST]: true }, { [FIRST]: true }, {}, {}]);
   expect(month("us-fiit", { [FLAG]: true })).toEqual([{ household_size: 2, [FLAG]: true }, false]);
 });
 
@@ -116,18 +118,16 @@ describe.skipIf(!hasEngine)("SNAP for the first month, on the compiled rules", (
     }
   }, 60_000);
 
-  it.each(STATES)("%s: keeps the $0 of one that isn't eligible, and a stated share, $0 too", async (slug) => {
+  it.each(STATES)("%s: keeps the $0 of one that isn't eligible, and gives the full month's amount beside a stated share", async (slug) => {
     const facts = { ...answers(slug).facts, ...FLAG };
     for (const more of [{ snap_gross_monthly_earned_income: 9_000 }, { household_lives_in_application_state: false }] as Facts[]) expect(outputOf(await snap(slug, { ...facts, ...more }), "snap_benefit")?.value, JSON.stringify(more)).toBe(0);
-    for (const [more, value] of [
-      [{ [SHARE]: 0 }, 0], [{ [SHARE]: "0" }, 0], [{ [SHARE]: 153 }, 153], [{ [SHARE]: "153" }, 153],
-    ] as const) {
-      const live = await before(slug, { ...facts, ...more });
-      expect(live.outputs.find((o) => o.name === "snap_benefit")!.value, JSON.stringify(more)).toBe(value);
-      expect(await snap(slug, { ...facts, ...more }), JSON.stringify(more)).toEqual(live);
-      const looked = await look(slug, "snap_benefit", { ...facts, ...more });
-      expect(looked.value, JSON.stringify(more)).toBe(value);
-      expect(looked, JSON.stringify(more)).not.toHaveProperty("not_calculated");
+    const month = await before(slug, answers(slug).facts, undefined, undefined, true);
+    for (const [share, flag] of [[0, FLAG], ["153", FLAG], [8, {}]] as const) {
+      const stated = { ...answers(slug).facts, ...flag, [SHARE]: share };
+      expect(await snap(slug, stated), JSON.stringify(stated)).toEqual(month);
+      const looked = await look(slug, "snap_benefit", stated);
+      expect(looked, JSON.stringify(stated)).toMatchObject({ value: 298, taken_as_given: { full_month: fullMonthNotice(slug, true) } });
+      expect(looked, JSON.stringify(stated)).not.toHaveProperty("not_calculated");
     }
     for (const [output, value] of [["snap_eligible", "holds"], ["snap_maximum_allotment", 298]] as const) {
       const looked = await look(slug, output, facts);
@@ -169,18 +169,12 @@ describe.skipIf(!hasEngine)("SNAP for the first month, on the compiled rules", (
     }
   }, 60_000);
 
-  it.each(STATES)("%s: uses a share that is stated for them too, $8 and $0 as well", async (slug) => {
-    for (const [share, paid] of [[202, 202], [8, 0], [0, 0]]) {
+  it.each(STATES)("%s: has no value for them with a stated share either, and takes what else they rest on", async (slug) => {
+    for (const share of [202, 8, 0]) {
       const facts = { ...answers(slug).facts, ...FLAG, [SHARE]: share };
-      for (const output of ["snap_benefit", "snap_initial_month_issued_allotment"]) {
-        const looked = await look(slug, output, facts);
-        expect([looked.value, looked.not_calculated], `${output} ${share}`).toEqual([paid, undefined]);
-      }
-      // Beside the benefit nothing says that the first month can't be calculated, whatever else is asked for.
       const beside = await snap(slug, facts, undefined, DOORS[slug]);
-      expect(beside).toEqual(await before(slug, facts, undefined, DOORS[slug]));
-      expect([outputOf(beside, "snap_benefit")?.value, outputOf(beside, DOORS[slug][0])?.value]).toEqual([paid, paid]);
-      for (const door of DOORS[slug]) expect(await look(slug, door, facts), door).not.toHaveProperty("not_calculated");
+      expect([outputOf(beside, "snap_benefit")?.value, ...DOORS[slug].map((door) => outputOf(beside, door)?.value)]).toEqual([298, ...DOORS[slug].map(() => null)]);
+      for (const door of DOORS[slug]) expect(await look(slug, door, facts), door).toMatchObject({ value: null, not_calculated: { outputs: [door] } });
     }
     if (slug === "us-ca-snap") {
       for (const [stated, rounded, paid] of [[202.7, 202, 202], [8, 8, 0], [0, 0, 0]]) {
@@ -206,6 +200,13 @@ describe.skipIf(!hasEngine)("SNAP for the first month, on the compiled rules", (
       expect(result.applied.disclosures).toContain(REASON);
       for (const output of ["snap_initial_month_prorated_allotment", "snap_initial_month_proration_factor"]) expect(await look(CO, output, { ...facts, ...more }), output).toMatchObject({ value: null, not_calculated: { outputs: [output] } });
       for (const output of ["snap_benefit", "snap_allotment", "snap_monthly_allotment"]) expect((await look(CO, output, { ...facts, ...more })).value, output).toBe(298);
+    }
+    // Whether it's the first month goes by the call's own word, and beside the amount of a full month it has no value.
+    for (const output of ["household_initial_month", "snap_initial_month_proration_applies"]) {
+      expect((await look(CO, output, { ...facts, [FIRST]: true, [DATE]: "2026-01-16" })).value, output).toBe("holds");
+      expect((await look(CO, output, { ...facts, [FIRST]: false })).value, output).toBe("not_holds");
+      expect(await look(CO, output, facts), output).toMatchObject({ value: null, not_calculated: { outputs: [output] } });
+      expect(outputOf(await compute(CO, { ...facts, [FIRST]: true, [DATE]: "2026-01-16" }, output), output)?.value, output).toBeNull();
     }
     // Somebody who can't get SNAP has $0 in any month, also in a lookup.
     for (const output of ["snap_benefit", "snap_allotment"]) {

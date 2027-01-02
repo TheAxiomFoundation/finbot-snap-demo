@@ -16,7 +16,7 @@
 import type { BuildOptions, Facts } from "./request-builder";
 import { withFacts } from "./snap-allowance";
 import { memberFacts } from "./snap-household";
-import { isAllotment, readResults } from "./snap-members";
+import { isAllotment, readResults, Unchecked } from "./snap-members";
 
 const NONE: ReadonlySet<string> = new Set();
 const EARNED = "snap_gross_monthly_earned_income";
@@ -106,7 +106,7 @@ export async function turnOnLimits(options: BuildOptions): Promise<ReadonlySet<s
   const numbers = [...new Set([...STEPS, ...gross, ...TABLE.map(([, name]) => name)])];
   const found = (await readResults(options, [...judgments, ...numbers]))?.values;
   const turns = new Set(program.outputs.filter(({ name }) => name === "snap_eligible" || isAllotment(program, name)).map(({ name }) => name));
-  if (!found || judgments.some((name) => !verdict(found[name])) || numbers.some((name) => !Number.isFinite(found[name]))) return turns;
+  if (!found || judgments.some((name) => !verdict(found[name])) || numbers.some((name) => !Number.isFinite(found[name]))) return new Unchecked(turns);
   const { snap_eligible, snap_standard_net_income_eligible: passes } = found;
   const step = found as Record<string, number>;
   const everyone = memberFacts(options);
@@ -126,8 +126,8 @@ export async function turnOnLimits(options: BuildOptions): Promise<ReadonlySet<s
       ...(unearned < 0 && { [EARNED]: Math.max(0, Math.round(stated(everyone, EARNED)) + unearned) }),
     });
     const other = (await readResults(changed, ["snap_eligible", "snap_total_gross_income", name]))?.values;
-    if (!other || !Number.isFinite(other.snap_total_gross_income) || !Number.isFinite(other[name]) ||
-        (Number(other.snap_total_gross_income) <= Number(other[name])) === (income <= step[name]) ||
+    if (!other || !Number.isFinite(other.snap_total_gross_income) || !Number.isFinite(other[name]) || !verdict(other.snap_eligible)) return new Unchecked(turns);
+    if ((Number(other.snap_total_gross_income) <= Number(other[name])) === (income <= step[name]) ||
         other.snap_eligible !== snap_eligible) return turns;
   }
   return NONE;

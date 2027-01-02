@@ -267,7 +267,7 @@ describe.skipIf(!engineAvailable())("results that turn on a heating allowance, o
     for (const [who, form] of [[adult, BILL], [old, HELP], [ill, HELP]] as const) {
       for (const value of [false, true]) {
         const args = aid({ [AID_CO]: value, [HEAT_NY]: true }, who);
-        expect(await compute(args, createTools(undefined, PLAIN_CO))).toMatchObject({ kind: ASK, error: form.question });
+        expect(await compute(args, createTools(undefined, PLAIN_CO))).toMatchObject({ kind: ASK, error: form.question, hint: expect.stringContaining(`Send the same as \`${form === HELP ? AID_CO : HEAT_NY}\``) });
         expect(await compute(call(CO, RENT_CO, who), createTools(undefined, ASKED_CO))).toMatchObject({ kind: ASK, error: form.question });
         const chat = [...PLAIN_CO, ...reply(args, form, value ? form.no : form.yes)];
         if (form === HELP && value) {
@@ -309,9 +309,11 @@ describe.skipIf(!engineAvailable())("results that turn on a heating allowance, o
       if (form === HELP) chat.push(...reply(one, BILL, BILL.no));
       expect(await compute(two, createTools(undefined, chat))).toMatchObject({ kind: ASK, error: form.question });
       chat.push(...reply(two, form, form.yes));
-      for (const args of [one, two, one, two]) {
+      // The calls after the answers say what was answered.
+      const [none, paid] = [aid({ [AID_CO]: form === BILL }, one.members[0].facts), aid({ [HEAT_NY]: form === BILL }, two.members[0].facts)];
+      for (const args of [none, paid, none, paid]) {
         const result = await compute(args, createTools(undefined, chat));
-        expect(benefit(result)).toBe(args === one ? 73 : 251);
+        expect(benefit(result)).toBe(args === none ? 73 : 251);
         chat.push({ role: "assistant", text: "Done.", calls: [{ args, result }] }, { role: "user", text: "Back to the other household." });
       }
     }

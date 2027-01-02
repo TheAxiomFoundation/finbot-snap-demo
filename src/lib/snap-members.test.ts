@@ -3,14 +3,15 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mockRun, passing } from "../../scripts/mock-engine";
 import { answers } from "../../scripts/snap-scenarios";
 import { getCatalog, getProgram } from "./catalog";
-import { EngineError, runCompiled } from "./engine";
+import { EngineError, runCompiled, type ExecutionRequest, type ExecutionResponse } from "./engine";
 import type { Facts } from "./request-builder";
 import { MEMBER_FACTS } from "./snap-member-facts";
-import { householdSize, isAllotment, leftOpen, MEMBER_CANNOT_GET_SNAP, memberRefusal, memberRules, readStrictly, withSettledFacts } from "./snap-members";
+import { householdSize, isAllotment, leftOpen, MEMBER_CANNOT_GET_SNAP, memberRefusal, memberRules, NOT_CHECKED, readStrictly, withSettledFacts } from "./snap-members";
 import { turnOnResources, turnOnSecondWay } from "./snap-colorado";
 import { settle } from "./snap-questions";
-import { openNeeds } from "./snap-needs";
+import { openNeeds, SAVINGS_COLORADO, STANDARD_MEDICAL, ZERO_NEW_YORK } from "./snap-needs";
 import { disputedLimits, turnOnLimits } from "./snap-rounding";
+import { undeterminedSnap } from "./snap-undetermined";
 import { createTools } from "./tools";
 
 vi.mock("./engine", async (importOriginal) => ({
@@ -67,6 +68,63 @@ it("holds dependent outputs when a comparison fails or omits an answer", async (
     expect(await disputedLimits(three, [{ name: limit, value: 4442 }])).toEqual(new Set([limit]));
     for (const slug of ["us-ca-snap", "us-ny-snap"]) expect(await turnOnLimits({ program: getProgram(slug)!, ...answers(slug) })).toContain("snap_benefit");
   }
+});
+
+describe("a comparison that fails", () => {
+  /** An engine that gives every result a value, but for some. */
+  const giving = (values: Record<string, number | "holds" | "not_holds">, missing: (name: string, request: ExecutionRequest) => boolean = () => false) => async (_slug: string, request: ExecutionRequest) => ({
+    metadata: { requested_mode: request.mode, actual_mode: request.mode, fallback_reason: null },
+    results: request.queries.map(({ entity_id, period, outputs }) => ({ entity_id, period, outputs: Object.fromEntries(outputs.flatMap((id) => {
+      const name = id.split("#").pop()!, value = values[name] ?? 500;
+      if (missing(name, request)) return [];
+      return [[id, typeof value === "number" ? { kind: "scalar", name, id, dtype: "decimal", value: { kind: "decimal", value: String(value) } } : { kind: "judgment", name, id, outcome: value }]];
+    })) })),
+  }) as unknown as ExecutionResponse;
+  const answer = async (slug: string, facts: Facts, size: number) => {
+    const program = getProgram(slug)!;
+    const given = answers(slug);
+    return (await openNeeds({ program, facts: { ...given.facts, household_size: size, ...facts } }, ["snap_benefit", "snap_eligible"], program.certified_outputs))?.answer.error;
+  };
+  // Three people with $500: far under every limit, as USDA and New York round them.
+  const NEW_YORK = {
+    snap_eligible: "holds", snap_standard_net_income_eligible: "holds", snap_income_limit_exemption_for_categorically_eligible_household: "holds", snap_household_has_elderly_or_disabled_member: "not_holds",
+    snap_net_income_limit_100_percent_fpl_48_states_dc: 2221, snap_gross_income_limit_130_percent_fpl_48_states_dc: 2888, snap_gross_income_limit_165_percent_fpl_48_states_dc: 3665,
+    ny_snap_categorical_gross_income_limit_130_percent_fpl: 2888, ny_snap_categorical_gross_income_limit_150_percent_fpl: 3332, ny_snap_categorical_gross_income_limit_200_percent_fpl: 4442,
+  } as const;
+
+  it("has a sentence of its own, and never the reason of one that found something", async () => {
+    const york = () => answer("us-ny-snap", { snap_total_monthly_unearned_income: 500 }, 3);
+    vi.mocked(runCompiled).mockImplementation(giving(NEW_YORK));
+    expect(await york()).toBeUndefined();
+    vi.mocked(runCompiled).mockImplementation(giving({ ...NEW_YORK, snap_monthly_allotment: 0 }));
+    expect(await york()).toBe(ZERO_NEW_YORK);
+    // One number is missing at a time: the amount for the household of three, and one that only the limits read.
+    for (const name of ["snap_monthly_allotment", "snap_standard_deduction"]) {
+      vi.mocked(runCompiled).mockImplementation(giving(NEW_YORK, (one) => one === name));
+      expect(await york(), name).toBe(NOT_CHECKED);
+    }
+    // Colorado's medical deduction, where only the second calculation fails.
+    const colorado = () => answer("us-co-snap", { total_medical_expenses: 50 }, 1);
+    const second = ({ dataset }: ExecutionRequest) => dataset.inputs.some((one) => one.name.endsWith("#input.total_medical_expenses") && Number(one.value.value) === 200);
+    vi.mocked(runCompiled).mockImplementation(async (slug, request) => giving({ snap_eligible: "holds", snap_benefit: second(request) ? 90 : 80 })(slug, request));
+    expect(await colorado()).toBe(STANDARD_MEDICAL);
+    vi.mocked(runCompiled).mockImplementation(giving({ snap_eligible: "holds" }, (name, request) => name === "snap_benefit" && second(request)));
+    expect(await colorado()).toBe(NOT_CHECKED);
+    // And its limit on savings.
+    const savings = () => answer("us-co-snap", { snap_member_is_elderly_or_disabled: true, home_and_surrounding_property_value: 9000 }, 1);
+    for (const [missing, error] of [["", SAVINGS_COLORADO], ["snap_real_property_resource_value", NOT_CHECKED]]) {
+      vi.mocked(runCompiled).mockImplementation(async (slug, request) => giving({ snap_eligible: request.dataset.inputs.some((one) => one.name.endsWith("#input.home_and_surrounding_property_value") && Number(one.value.value) === 9000) ? "holds" : "not_holds", snap_gross_monthly_income: 3000 }, (name) => name === missing)(slug, request));
+      expect(await savings(), missing).toBe(error);
+    }
+  });
+
+  it("holds a result that is there without its amount", async () => {
+    vi.mocked(runCompiled).mockImplementation(mockRun());
+    const colorado = { program: getProgram("us-co-snap")!, facts: { household_size: 1 } };
+    expect(await undeterminedSnap(colorado)).toBeNull();
+    vi.mocked(runCompiled).mockImplementation(giving({ snap_eligible: "holds" }, (name) => name === "snap_benefit"));
+    expect(await undeterminedSnap(colorado)).toMatchObject({ kind: "snap_not_determined", error: NOT_CHECKED });
+  });
 });
 
 describe("a household in which somebody can't get SNAP", () => {

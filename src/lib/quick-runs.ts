@@ -3,7 +3,8 @@
  * the main one. What is asked for at the same moment goes to the engine in one
  * run: a household once, with everything that is read from it, and several
  * households side by side. The same one never runs twice in a call. Where a run
- * of several fails, each goes by itself, so that an error stays with its own.
+ * of several fails or leaves somebody out, each goes by itself, so that an error
+ * stays with its own.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 
@@ -57,6 +58,15 @@ async function runTogether(slug: string, some: readonly Quick[]): Promise<Execut
       return [...queries.keys()].indexOf(key);
     });
   });
-  const { metadata, results } = await runCompiled(slug, { mode: "fast", dataset: { inputs: [...inputs.values()], relations: [...relations.values()] }, queries: [...queries.values()] });
-  return asked.map((found, i) => ({ metadata, results: found.map((at, j) => ({ ...results[at], entity_id: some[i].request.queries[j].entity_id })) }));
+  const sent = [...queries.values()];
+  const { metadata, results } = await runCompiled(slug, { mode: "fast", dataset: { inputs: [...inputs.values()], relations: [...relations.values()] }, queries: sent });
+  return asked.map((found, i) => ({
+    metadata,
+    results: found.map((at, j) => {
+      const { entity_id, period, outputs } = some[i].request.queries[j];
+      const [own, ...more] = results.filter((one) => one.entity_id === sent[at].entity_id && one.period.start === period.start && one.period.end === period.end);
+      if (!own || more.length > 0 || outputs.some((id) => !own.outputs[id])) throw new Error("A result is missing from the run.");
+      return { ...own, entity_id, outputs: Object.fromEntries(outputs.map((id) => [id, own.outputs[id]])) };
+    }),
+  }));
 }

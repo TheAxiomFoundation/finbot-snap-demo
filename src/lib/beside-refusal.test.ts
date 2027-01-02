@@ -1,13 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { resultLines } from "./beside-refusal";
+import { getProgram } from "./catalog";
 import { BILL, HELP } from "./copy";
 import { yearSentence } from "./last-year";
 import { fullMonthNotice } from "./missing-number";
 import { answerStream, chatTurns, type ToolOutcome } from "./paused-answer";
+import { defaultPeriodFor } from "./request-builder";
 import type { ChatTurn } from "./snap-household";
 import { homeKey, MEMBER_CANNOT_GET_SNAP } from "./snap-members";
 import { MONTHS_EARNINGS, STANDARD_MEDICAL } from "./snap-needs";
-import { readyHistory } from "./snap-questions";
+import { NY_SHELTER, readyHistory } from "./snap-questions";
 import { creditsLine } from "./withheld-results";
 
 const program = "us-co-snap";
@@ -53,6 +55,18 @@ describe("the app writes the entire answer", () => {
     for (const calls of [[other, table, amount(parent, 60), refusal], [refusal, other, table, table]]) expect(await show(calls)).toBe(expected.join("\n\n"));
     const tax = compute({ ...son, program: "us-oasdi-wage-tax" }, { outputs: [{ name: "oasdi_wage_tax", value: 3360 }] });
     expect(await show([refusal, tax])).toBe(`${STANDARD_MEDICAL}\n\nUnited States, 1 person, age 40 — OASDI wage tax is $3,360 a year.`);
+  });
+
+  it("keeps the amount of another month beside a refusal, and none of the same month", async () => {
+    const at = (period: string | undefined, one: ToolOutcome) => compute({ ...one.args as object, period }, one.result as object);
+    const now = defaultPeriodFor(getProgram(program)!);
+    const [held, given] = [{ program, kind: "member_cannot_get_snap", error: NY_SHELTER, withheld_outputs: ["snap_benefit"] }, amount(parent, 298)];
+    for (const [one, two] of [["2026-01", "2026-02"], [now, "2026-02"], [undefined, "2026-02"]]) for (const swap of [false, true]) {
+      const calls = [at(one, compute(parent, held)), at(two, given)];
+      expect(await show(swap ? calls.reverse() : calls), `${one} ${two}`).toBe(`${NY_SHELTER}\n\nColorado, 1 person, age 70 (2026-02) \u2014 SNAP benefit is $298 a month.`);
+    }
+    // A call without a month is one for the usual month.
+    for (const [one, two] of [["2026-01", "2026-01"], [now, undefined], [undefined, now]]) expect(await show([at(one, compute(parent, held)), at(two, given)]), `${one} ${two}`).toBe(NY_SHELTER);
   });
 
   it("keeps the tax year, basis and credits line in either call order, without the draft", async () => {

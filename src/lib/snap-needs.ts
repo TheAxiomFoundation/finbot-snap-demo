@@ -14,7 +14,7 @@ import { RENT, RENT_COSTS, RENT_MANAGING } from "./snap-added-facts";
 import { HEATING, withFacts, withoutUnaskedNo } from "./snap-allowance";
 import { DOUBTFUL_RESOURCES, SECOND_WAY, turnOnResources, turnOnSecondWay } from "./snap-colorado";
 import { memberFacts, type ChatTurn, type HouseholdQuestion } from "./snap-household";
-import { householdSize, isAllotment, isNumber, readResults, WEEKLY_PAY, type MemberRefusal } from "./snap-members";
+import { householdSize, isAllotment, isNumber, NOT_CHECKED, readResults, Unchecked, WEEKLY_PAY, type MemberRefusal } from "./snap-members";
 import { turnOnLimits } from "./snap-rounding";
 import { askFor, personNeeds, WEEKS_PAY, WEEKS_PAY_HINT, weeksPayOpen, withWeeksPay, wordsOf } from "./snap-undetermined";
 
@@ -171,7 +171,7 @@ const zeroNewYork: Need = {
     const month = (await readResults(options, ["snap_eligible", "snap_monthly_allotment"]))?.values;
     if (month?.snap_eligible === "not_holds") return new Set<string>();
     if (month?.snap_eligible !== "holds" || !Number.isFinite(month.snap_monthly_allotment)) {
-      return new Set(options.program.outputs.filter(({ name }) => name === "snap_eligible" || isAllotment(options.program, name)).map(({ name }) => name));
+      return new Unchecked(options.program.outputs.filter(({ name }) => name === "snap_eligible" || isAllotment(options.program, name)).map(({ name }) => name));
     }
     return new Set(month.snap_monthly_allotment === 0 ? ["snap_eligible"] : []);
   },
@@ -237,14 +237,19 @@ export async function openNeeds(given: BuildOptions, names: readonly string[], m
   };
   // What each one changes by itself, and beside all the others: one can matter only once another is known.
   const byItself = new Map<Need, (name: string) => boolean>();
+  // And what it's known to change: a comparison that failed shows no reason.
+  const shown = new Map<Need, (name: string) => boolean>();
   const differ = await Promise.all(open.map(async (need) => {
     if (need.turns) {
       const found = await need.turns(options);
+      shown.set(need, () => !(found instanceof Unchecked));
       return results.filter((name) => found.has(name));
     }
     const [now, alone, all, without, between] = await Promise.all([...[[], [need], open, open.filter((one) => one !== need)].map(run), need.between ? readAll(need.between(options)) : run([])]);
     // Two calculations without an answer don't agree on one.
-    const turns = (name: string) => [[now, alone], [all, without], [now, between]].some(([one, two]) => !one || !two || one[name] == null || one[name] !== two[name]);
+    const pairs = [[now, alone], [all, without], [now, between]];
+    const turns = (name: string) => pairs.some(([one, two]) => !one || !two || one[name] == null || one[name] !== two[name]);
+    shown.set(need, (name) => pairs.some(([one, two]) => one?.[name] != null && two?.[name] != null && one[name] !== two[name]));
     byItself.set(need, (name) => [[now, alone], [all, without]].every(([one, two]) => !one || !two || one[name] == null || one[name] !== two[name]));
     // No allotment is given while it's open who gets SNAP, also if both calculations agree on it.
     const held = (name: string) => need.besides?.includes(name) || isAllotment(program, name);
@@ -258,7 +263,8 @@ export async function openNeeds(given: BuildOptions, names: readonly string[], m
   const rank = (need: Need) => (need.answer === "ask" ? 1 : on.some((name) => results.includes(name) && byItself.get(need)?.(name)) ? 0 : 2);
   const [first, ...more] = turning(on).sort((one, two) => rank(one) - rank(two));
   if (!first) return null;
-  const same = first.answer === "ask" ? [first] : [first, ...more.filter((need) => need.answer === first.answer)];
+  const same = (first.answer === "ask" ? [first] : [first, ...more.filter((need) => need.answer === first.answer)])
+    .map((need): Need => (need.answer === "ask" || on.some(shown.get(need)!) ? need : { ...need, says: NOT_CHECKED, figure: NOT_CHECKED }));
   return {
     differ: new Set(differ.flat()),
     figure: [...new Set(same.map(({ says, figure }) => figure ?? says))].join(" "),

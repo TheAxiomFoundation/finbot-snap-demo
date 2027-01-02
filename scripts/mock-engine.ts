@@ -30,7 +30,7 @@ export const byHousehold = (run: (slug: string, request: ExecutionRequest) => Pr
 };
 
 /** `outcome` gives a rule's result for one entity ("person:2"); undefined
- *  leaves it out of the response. */
+ *  leaves it out of the response. Who can get SNAP gets $100. */
 export function mockRun(outcome: (name: string, entity: string) => Outcome = passing) {
   return async (_slug: string, request: ExecutionRequest): Promise<ExecutionResponse> => ({
     metadata: { requested_mode: request.mode, actual_mode: request.mode, fallback_reason: null },
@@ -40,6 +40,7 @@ export function mockRun(outcome: (name: string, entity: string) => Outcome = pas
       outputs: Object.fromEntries(
         query.outputs.flatMap((key): Array<[string, OutputValue]> => {
           const name = key.split("#").pop()!;
+          if (name === "snap_benefit" && outcome("snap_eligible", query.entity_id) === "holds") return [[key, { kind: "scalar", name, id: key, dtype: "decimal", value: { kind: "decimal", value: "100" } }]];
           const result = outcome(name, query.entity_id);
           return result ? [[key, { kind: "judgment", name, id: key, outcome: result }]] : [];
         })

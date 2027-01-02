@@ -7,12 +7,12 @@ import { resultValue, type Given } from "./snap-given";
 import { EXCESS_HEAT, WITH_ENERGY_AID } from "./snap-allowance";
 import { isTableValue, SNAP_TABLE_VALUES, type Household } from "./snap-household";
 import { isOtherResult } from "./snap-member-facts";
-import { homeKey, homeLabel, isAllotment } from "./snap-members";
+import { homeLabel, isAllotment, monthKey } from "./snap-members";
 import { STANDARD_MEDICAL } from "./snap-needs";
 
 type Call = Household & { program: string; period?: string };
 export const callOf = (one: ToolOutcome) => one.args as Call;
-export const keyOf = (one: ToolOutcome) => homeKey(callOf(one));
+export const keyOf = (one: ToolOutcome) => monthKey(callOf(one));
 
 /** Comparisons share the member error kind, but withhold only the affected
  * household's figures. Older results can lack the list of those figures. */

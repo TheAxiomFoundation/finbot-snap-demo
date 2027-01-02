@@ -15,10 +15,10 @@
  * SNAP: the rules read few of these facts, so only a $0 of theirs goes out.
  */
 import { STATE_NAMES } from "./state-names";
-import type { CatalogOutput, CatalogProgram } from "./catalog";
+import { getProgram, type CatalogOutput, type CatalogProgram } from "./catalog";
 import { EngineError, readOutput, type ExecutionRequest } from "./engine";
 import { quickRun } from "./quick-runs";
-import { buildRequest, FEDERAL_WAGE, federalWage, GENERAL_WAGE, isMemberCountSlot, queryKey, type BuildOptions, type Facts, type MemberSpec } from "./request-builder";
+import { buildRequest, defaultPeriodFor, FEDERAL_WAGE, federalWage, GENERAL_WAGE, isMemberCountSlot, queryKey, type BuildOptions, type Facts, type MemberSpec } from "./request-builder";
 import { RENT_MANAGING, statedInstead } from "./snap-added-facts";
 import { memberFacts, statedAge, type Household } from "./snap-household";
 import { hasUnlistedFact, isOtherResult, keepsZero, liftedBy, meets, readName, statedFacts, states, stoppedBy, zeroCauses, type Says } from "./snap-member-facts";
@@ -94,6 +94,11 @@ export function homeOf(call: Home) {
   return { program, size, ages };
 }
 export const homeKey = (call: Home) => JSON.stringify(homeOf(call));
+/** The household and the month: what is refused for January says nothing of February. */
+export function monthKey(call: Home & { period?: string }): string {
+  const program = typeof call.program === "string" ? getProgram(call.program) : call.program;
+  return homeKey(call) + (call.period ?? (program ? defaultPeriodFor(program) : ""));
+}
 /** Whether a later call is about the same household. It can leave out the size, or somebody's age. */
 export function sameHome(first: Home, later: Home): boolean {
   if (homeKey(first) === homeKey(later)) return true;
@@ -333,6 +338,10 @@ function stoppedByFacts({ program, facts, members }: BuildOptions, alone: boolea
   if (says.length === 0) return statedInstead(program.slug, [facts ?? {}, ...everyone]).map(({ instead }) => instead).join(" ") || null;
   return SENTENCES[says.includes("cannot_tell") ? "cannot_tell" : says[0]];
 }
+
+/** What a check gives that couldn't read what it compares: all that it decides on. No reason of its own is known to hold then. */
+export class Unchecked extends Set<string> {}
+export const NOT_CHECKED = "I couldn't check this result just now, so it isn't given. Please ask again in a few minutes, or ask your State's SNAP office.";
 
 /** Results of the rules on the facts as sent, by name, those about a person for
  *  the first one: a judgment's outcome or a number. Null when the engine gives none. */

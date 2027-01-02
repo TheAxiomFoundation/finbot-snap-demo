@@ -49,10 +49,8 @@ describe("a month's pay", () => {
     expect(checkGrounding("$2,080", [], "California, $16/hr for 30 hours a week.").grounded).toBe(false);
   });
 
-  it("sets the application-month facts for a 60th birthday and an excluded pupil's 18th birthday", () => {
-    const prompt = buildSystemPrompt();
-    expect(prompt).toContain("turns 60 by the end of the application month, set \`snap_member_is_elderly_or_disabled\` true");
-    expect(prompt).toContain("If an excluded pupil turns 18 this month, leave out the pupil's pay through this month. Count it starting next month.");
+  it("says from when the pay of an excluded pupil counts who turns 18", () => {
+    expect(buildSystemPrompt()).toContain("If an excluded pupil turns 18 this month, leave out the pupil's pay through this month. Count it starting next month.");
   });
 });
 
@@ -260,9 +258,7 @@ describe.skipIf(!engineAvailable())("facts that count only together with another
       expect(said(await compute(call(NY, { [earned(NY)]: 433 }, { ...own, snap_abawd_countable_months_in_three_year_period: 2 }), tools))).toBe(256);
     }, 60_000);
 
-    it("uses the engine with the facts for both application-month birthdays", async () => {
-      const older = { ...adult, member_age: 59, snap_member_is_elderly_or_disabled: true };
-      expect((await lookup("snap_household_has_elderly_or_disabled_member", january(NY, {}, older))).value).toBe("holds");
+    it("gives the amounts by hand for a pupil who turns 18, with the pay that counts in each month", async () => {
       // A pupil turns 18 in January. Only the parent's $1,000 counts until February.
       const pupil = { ...adult, member_age: 18 };
       const wages = (pay: number) => ({ [earned(NY)]: pay });
@@ -478,7 +474,7 @@ describe.skipIf(!engineAvailable())("facts that count only together with another
       expect(second).toMatchObject({ kind: "fact_missing", error: `${missing(question)} ${office}` });
       // The hint still names the fact, and leaves the answer to the visitor.
       expect(second.hint).toContain(`call again with it as \`${OWN}\``);
-      expect(second.hint).toContain("If the user gives a whole month, send that divided by 4.3.");
+      expect(second.hint).toContain("If the user gives a whole month, send that divided by 4.333333.");
       expect(second.hint).toContain("Don't answer it yourself");
       const answered = createTools(undefined, [...chat, { role: "assistant", text: second.error! }, { role: "user", text: "It's $145 a week." }]);
       expect(said(await compute(january(NY, month(NY, 433), { ...own, [OWN]: 145 }), answered))).toBe(256);

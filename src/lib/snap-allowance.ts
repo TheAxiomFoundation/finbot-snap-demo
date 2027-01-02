@@ -32,6 +32,10 @@ export const FIGURE_WITH_EXCESS_HEAT =
 /** And for a question with ready answers. */
 export const figureAsks = (question: string) => `I leave out the figures that change with one more answer. The amount of SNAP is the same either way. ${question}`;
 
+/** What the assistant does after such a question. `name` is the fact that it's about. */
+export const repeat = (name: string) =>
+  `Repeat this call after the user's next message, unless that asks something else: answer that without this call. Send the same household with every fact, including everyone's ages. The app reads the chosen answer. Send the same as \`${name}\`, in every later call too.`;
+
 const CA_HEATING = "household_has_heating_and_cooling_costs_separate_from_rent_or_mortgage";
 /** The name in Colorado and New York. */
 export const OWN_HEATING = "household_incurred_or_anticipated_heating_or_cooling_costs_separate_from_rent_or_mortgage";
@@ -92,7 +96,7 @@ export function coloradoEnergy(options: BuildOptions, raised: boolean, answerTo:
       programs: ["us-co-snap"], open: () => true,
       other: (one) => withFacts(one, { [form === HELP ? CO_AID : OWN_HEATING]: true }),
       answer: "ask", kind: "energy_aid_missing", says: form.question, figure: figureAsks(form.question),
-      hint: "After the next message repeat this call with the same household, including everyone's ages. The app reads the chosen answer. Send the same in the call.",
+      hint: repeat(form === HELP ? CO_AID : OWN_HEATING),
     },
   };
 }

@@ -11,9 +11,9 @@ import type { StreamTextTransform, TextStreamPart, ToolSet } from "ai";
 import { callOf, keyOf, refusedProgram, resultLines } from "./beside-refusal";
 import { getProgram } from "./catalog";
 import { readyQuestion } from "./copy";
-import { dollarsIn, numbersInResults } from "./grounding";
+import { numbersInResults } from "./grounding";
 import { withYearSentence, yearSentence } from "./last-year";
-import { FIRST_MONTH_OFFICE, FIRST_MONTH_REASON, restsOnTaxableIncome, TAXABLE_INCOME_MISSING } from "./missing-number";
+import { benefitsIn, FIRST_MONTH_OFFICE, FIRST_MONTH_REASON, restsOnTaxableIncome, TAXABLE_INCOME_MISSING } from "./missing-number";
 import { isPaused, isSnapSlug, pausedReply, pausedSnapOf, pausedStatesIn } from "./paused-programs";
 import { THE_BENEFIT } from "./snap-cases";
 import { givenLines, type Given } from "./snap-given";
@@ -31,8 +31,28 @@ const CASH_NAMES = /\b(tanf|calworks|cash (assistance|aid)|temporary family assi
 const FIRST_MONTH_RESULT = /(initial_month|first_month|prorated).*(allotment|benefit_level)/;
 const FIRST_MONTH_FACT = /initial (application )?month: yes/;
 const DOLLARS = /\$\s?\d|\b\d[\d,.]*\s?(dollars|usd|bucks)\b/i;
-/** An amount, also without its unit: "298 a month". */
-const AMOUNT = new RegExp(`${DOLLARS.source}|\\b\\d[\\d,.]* (?:a|per|each) (?:week|month|year)\\b`, "i");
+
+/** An amount of SNAP for the household, in the assistant's words: "you'd get about $298", "SNAP: 298/month", "$298 in food stamps". Only plain words
+ *  stand between it and what gives it. A limit, an income, a cost or another program's amount isn't one. Without such a word it's a `BARE_AMOUNT`: "Yes, $298 a month." */
+const PER = String.raw`(?:\s?\/\s?|\s(?:a|per|each|every)\s)(?:week|month|mo|year)\b`;
+const NUMBER = String.raw`(\d[\d,]*(?:\.\d+)?)(?![\d,.]*\d)`;
+const AMOUNT = String.raw`(?:\$\s?${NUMBER}|\b${NUMBER}(?:\s?(?:dollars|usd|bucks)\b|(?=${PER})))(?:${PER})?`;
+const PLAIN = String.raw`(?:[\s,:;=~|()\u2013\u2014-]|\b(?:yes|no|so|right|ok(?:ay)?|that(?:'s|'d)?|it(?:'s|'d)?|this|is|are|be|would|will|could|should|might|may|can|still|now|also|about|around|roughly|approximately|approx|likely|probably|maybe|perhaps|somewhere|between|of|at|to|a|an|the|as|much|maximum|most|full|whole|all|in|and|or|pays?|comes?|amounts?|payment|benefits?|allotment|snap|food stamps?|calfresh|assistance|estimated?|monthly|month|exactly|only|just)\b)*`;
+const SNAP_NAME = String.raw`\b(?:snap|food stamps?|calfresh|(?:your|the|monthly) (?:benefits?|allotment))\b`;
+const GIVES = String.raw`(?:\b(?:get|gets|getting|receives?|receiving|qualify for|eligible for|entitled to|(?:gives?|giving|pays?|paying) (?:you|them|her|him|us|me))\b|${SNAP_NAME})`;
+const NOT_SNAP = String.raw`(?!(?:${PER})?\s(?:(?:standard |earned.income )?(?:deduction|allowance|credit|limit)|(?:from|in|as) (?:your )?(?:work|job|wages|pay|income))\b)`;
+const SNAP_AMOUNTS = [`${GIVES}${PLAIN}${AMOUNT}${NOT_SNAP}`, String.raw`${AMOUNT}(?:\s(?:in|of|as))?(?:\s(?:monthly|estimated|total))?\s${SNAP_NAME}`];
+const BARE_AMOUNT = [`^${PLAIN}(?:${AMOUNT}${PLAIN})+[.!?]*$`];
+/** The law's own amounts, and sentences on another program alone. */
+const NOT_THIS = /^\W*(?:the )?(?:most|maximum|largest|highest|smallest|minimum)\b|^(?!.*\b(?:snap|food stamps?|calfresh)\b).*\b(?:leap|l?iheap|heap|energy|social security|ssi|tanf|tax\w*)\b/i;
+const amountsIn = (text: string, kinds: readonly string[]): number[] =>
+  text.replace(/[*_]{1,2}/g, "").replaceAll("\u2019", "'").replace(/\bapprox\./gi, "about").split(/(?<=[.!?])\s+|\n/).map((one) => one.trim()).filter((one) => !NOT_THIS.test(one))
+    .flatMap((one) => kinds.flatMap((kind) => [...one.matchAll(new RegExp(kind, "gi"))].map(([, sign, word]) => Number((sign ?? word).replaceAll(",", "")))));
+/** Whether a text names an amount of SNAP that no calculation gave. `found` are the numbers of the running answer's other results: one that stands by itself can be theirs. */
+export const namesOwnAmount = (text: string, given: ReadonlySet<number>, found: ReadonlySet<number> = given): boolean =>
+  amountsIn(text, SNAP_AMOUNTS).some((one) => !given.has(one)) || amountsIn(text, BARE_AMOUNT).some((one) => !given.has(one) && !found.has(one));
+/** In place of a third time the same question. */
+export const UNANSWERED = "I can't give an amount of SNAP for this household yet. The question above still needs one of its answers.";
 
 /** What California's rules here leave out: the limited and the telephone utility
  *  allowance (MPP 63-502.363(d) and (e)). */
@@ -267,8 +287,8 @@ const SNAP_REFUSALS = new Set([
   "household_facts_missing", "age_contradicts_answer", "care_costs_contradict_answer", "energy_aid_missing", "fact_missing", "student_facts_missing", "members_missing", "snap_not_determined",
 ]);
 const MEMBER_REFUSAL = "member_cannot_get_snap";
-/** The question on an age or a disability, for the assistant to correct or for the visitor to answer. */
-const AGE = "age_contradicts_answer";
+/** The questions on the household, an age or a disability, for the assistant to correct or for the visitor to answer. */
+const CORRECTS = new Set(["household_facts_missing", "age_contradicts_answer"]);
 const WAITS = new Set(["care_costs_contradict_answer", "energy_aid_missing", "fact_missing"]);
 
 /** Disclosures use the order in REASONS, independent of tool completion order.
@@ -383,7 +403,8 @@ function ordinaryAnswer<TOOLS extends ToolSet>() {
  * even after a successful calculation for another household. */
 export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], history: ToolOutcome[] = []): StreamTextTransform<TOOLS> {
   const last = chat.findLast((turn) => turn.role === "user");
-  const { pending } = readyHistory(chat);
+  const { pending: open } = readyHistory(chat);
+  const pending = open?.figure ? undefined : open;
   return () => {
     type Part = TextStreamPart<TOOLS>;
     type Out = TransformStreamDefaultController<Part>;
@@ -407,10 +428,12 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
       const key = keyOf(one);
       if (kind === MEMBER_REFUSAL) {
         const scope = refusedProgram(one) ?? key;
+        // The assistant has corrected the call, and that one is refused for another reason.
+        if (CORRECTS.has(String(fields(questions.get(key)?.result).kind))) questions.delete(key);
         if (!result.until_corrected || !barred.has(scope)) barred.set(scope, one);
       }
       if (SNAP_REFUSALS.has(String(kind))) {
-        if (kind === "household_facts_missing" || kind === AGE) calculated.delete(key);
+        if (CORRECTS.has(String(kind))) calculated.delete(key);
         if (!WAITS.has(String(fields(questions.get(key)?.result).kind))) questions.set(key, one);
       }
       for (const skipped of [result, ...list(result.extra_outputs_errors)]) {
@@ -428,6 +451,12 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
       if ([{ name, value }, ...list(outputs)].some((o) => FIRST_MONTH_RESULT.test(String(o.name)) && typeof o.value === "number")) month.first = true;
       const { result: amount = "", facts = "", full_month } = (taken_as_given ?? {}) as Partial<Given>;
       if (!full_month && amount.startsWith("$") && FIRST_MONTH_FACT.test(facts)) month.first = true;
+    };
+    /** What the assistant wrote, or nothing where it names an amount of SNAP that no calculation gave: a part of it could mislead. */
+    const words = () => {
+      const given = new Set([...history, ...outcomes].filter(snapResultFor).flatMap(({ result }) => benefitsIn(result)));
+      const text = draft.join("").trim();
+      return namesOwnAmount(text, given, numbersInResults(outcomes.map(({ result }) => result))) ? "" : text;
     };
     const fixedAnswer = () => {
       const waiting = [...questions].flatMap(([key, one]) => WAITS.has(String(fields(one.result).kind)) || !calculated.has(key) ? [one] : []);
@@ -447,18 +476,16 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[], h
         if (missing.length) fixed.push(`${FIRST_MONTH_REASON} ${FIRST_MONTH_OFFICE}`);
         const { replies, reasons, taxQuestions, credits, income } = disclosures(outcomes);
         const lines = resultLines(outcomes, refused);
-        const parts = [year, ...fixed, ...replies, ...(!asked ? taxQuestions : []), ...lines, income, credits, ...reasons];
+        // The assistant calculated again while the question is open. What it says on something else stays, unless it asks a question of its own.
+        const again = pending && !figures.size && !missing.length && !paused && refused.every((one) => readyQuestion(String(fields(one.result).error)) === pending.form);
+        const beside = again && !draft.join("").includes("?") ? words() : "";
+        const parts = [year, beside, ...fixed, ...replies, ...(!asked ? taxQuestions : []), ...lines, income, credits, ...reasons];
         return [...new Set(parts.filter(Boolean))].join("\n\n");
       }
-      // An open question holds back the amount, never the conversation. It stands under one other answer. The next calculation asks again.
-      if (pending && !pending.figure && !outcomes.some((one) => fields(one.result).taken_as_given)) {
-        const found = numbersInResults(outcomes.map(({ result }) => result));
-        const isGiven = (words: string) => !AMOUNT.test(words) || (dollarsIn(words).length > 0 && dollarsIn(words).every((one) => found.has(one)));
-        const kept = draft.join("").split("\n").flatMap((line) => {
-          const some = line.split(/(?<=[.!?]) /).filter(isGiven);
-          return some.length ? [some.join(" ")] : [];
-        }).join("\n").trim();
-        return pending.shown < 2 || !kept ? [kept, pending.text].filter(Boolean).join("\n\n") : kept;
+      // An open question holds back the amount, never the conversation. It stands under two other answers at most. The next calculation asks again.
+      if (pending && !outcomes.some(({ result }) => benefitsIn(result).length > 0)) {
+        const text = words();
+        return pending.shown < 2 ? [text, pending.text].filter(Boolean).join("\n\n") : text || UNANSWERED;
       }
       return null;
     };

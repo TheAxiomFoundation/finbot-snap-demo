@@ -47,9 +47,9 @@ import { linesFor, sentencesUnder, withLines, type Line } from "./snap-cases";
 import { ageContradiction, careContradiction, isTableValue, questionBefore, type ChatTurn, type HouseholdQuestion } from "./snap-household";
 import { openNeeds, type Need } from "./snap-needs";
 import { CHOOSE } from "./copy";
-import { readyHistory, settle } from "./snap-questions";
+import { readyHistory, settle, stillHomeless } from "./snap-questions";
 import { isNamed, isOtherResult, misnamedFacts, states, underReadNames, type Misnamed } from "./snap-member-facts";
-import { besideNothing, CANNOT_TELL, homeKey, householdSize, leftOpen, memberRefusal, memberRules, sameHome, saysAll, withSettledFacts, type MemberRefusal } from "./snap-members";
+import { besideNothing, CANNOT_TELL, homeKey, householdSize, leftOpen, memberRefusal, memberRules, monthKey, sameHome, saysAll, withSettledFacts, type MemberRefusal } from "./snap-members";
 import { disputedLimits, NY_LIMIT_NOTICE } from "./snap-rounding";
 import { undeterminedSnap } from "./snap-undetermined";
 import { withQuickRuns } from "./quick-runs";
@@ -436,8 +436,8 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
   const askedFirst = async (options: BuildOptions, { tableValue = false, other = false } = {}) => {
     const renamed = tableValue || other ? null : await otherName(options);
     if (renamed) return renamed;
-    const question = beforeSnap(options, tableValue, chat);
-    const key = homeKey(options);
+    const question = beforeSnap(options, tableValue, chat) ?? (tableValue ? null : stillHomeless(options, readyChat));
+    const key = monthKey(options);
     if (chat && question?.kind === "care_costs_contradict_answer") waiting.set(key, { answer: question, options, ready: [] });
     const prior = waiting.get(key);
     if (question || tableValue || !prior) return question;
@@ -472,7 +472,7 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
     // verdict beside the same amount, unless the visitor's answer can settle it.
     if (!benefit.some((name) => differ.has(name)) || (answer.kind === "member_cannot_get_snap" && !differ.has(program.primary_output))) return { differ, instead: { figure_only: true, error: !asked.length ? figure : figure === questions.join(" ") ? again("that figure") : figure + OFFICE, hint: "This figure turns on it, so it isn't given. Say so with the sentences in `error`, word for word. What else was calculated stands." } };
     const instead = chat ? { ...answer, withheld_outputs: [...differ] } : answer;
-    if (chat && names.some((name) => differ.has(name))) waiting.set(homeKey(options), { answer: instead, options, ready });
+    if (chat && names.some((name) => differ.has(name))) waiting.set(monthKey(options), { answer: instead, options, ready });
     return { differ, instead };
   };
   /** What a SNAP result took as given, for the line under the answer. */
