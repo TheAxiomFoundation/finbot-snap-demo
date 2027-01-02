@@ -78,6 +78,8 @@ export const GLOBAL_DEFAULT_OVERRIDES: Record<string, boolean | number | string>
   member_accepted_offer_of_suitable_employment: true,
 };
 
+export const OASDI_LIMIT_2026 = 184_500;
+
 export const CATALOG_OVERLAY: Record<string, ProgramOverlay> = {
   "us-ca-snap": {
     default_overrides: {
@@ -129,7 +131,7 @@ export const CATALOG_OVERLAY: Record<string, ProgramOverlay> = {
   },
   "us-oasdi-wage-tax": {
     // 26 USC 3121(a)(1) stops taxable wages at the contribution and benefit
-    // base, which SSA set at $184,500 for 2026 (90 FR 49047). The limit applies
+    // base, which SSA set for 2026 in 90 FR 49047. The limit applies
     // to each employer's wages, and an employer who takes over the business
     // during the year counts what the earlier one paid. Its rule is encoded for
     // single payments, and 3101(a) doesn't read it (rulespec-us#951), so
@@ -139,7 +141,7 @@ export const CATALOG_OVERLAY: Record<string, ProgramOverlay> = {
     // exclusively to the other country's social security system. The program
     // has no input for that.
     notes: [
-      "Axiom doesn't apply the wage limit on Social Security tax yet. Usually, count wages from each employer only up to the annual limit for the year you ask about. In 2026 that limit is $184,500. If the business got a new owner during the year, what the old owner paid you may count toward the same limit.",
+      `Axiom doesn't apply the wage limit on Social Security tax yet. Usually, count wages from each employer only up to the annual limit for the year you ask about. In 2026 that limit is $${OASDI_LIMIT_2026.toLocaleString("en-US")}. If the business got a new owner during the year, what the old owner paid you may count toward the same limit.`,
       "Axiom doesn't check whether an agreement with another country covers your job. If your pay is under that country's social security system instead of the US one, this tax may not be due.",
     ],
   },

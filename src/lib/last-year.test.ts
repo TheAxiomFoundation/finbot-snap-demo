@@ -14,7 +14,7 @@ import { buildSystemPrompt } from "./prompts";
 import { defaultPeriodFor, type Facts } from "./request-builder";
 import type { ChatTurn } from "./snap-household";
 import { createTools } from "./tools";
-import { CREDITS_ANSWER, CREDITS_REPLY } from "./withheld-results";
+import { CREDITS_ANSWER, CREDITS_REPLY, REASONS } from "./withheld-results";
 
 const hasEngine = engineAvailable();
 if (process.env.REQUIRE_ENGINE === "1" && !hasEngine) throw new Error("REQUIRE_ENGINE=1 but no hosted or local engine is available");
@@ -171,13 +171,12 @@ describe.skipIf(!hasEngine)("the tools, on the engine", () => {
     }
   });
 
-  it("look up a single result for a later period only where it holds then", async () => {
-    const senior = { adjusted_gross_income: 100000, filing_status: 0, taxpayer_is_individual: true, is_taxpayer: true, age: 70, qualified_individual_social_security_number_included_on_return: true };
-    const look = (output: string, period?: string, facts: Facts = { filing_status: 0 }) => run("lookup_value", { program: "us-fiit", output, period, facts });
-    // 26 USC 151(d)(5)(C): $6,000 less 6% of the income above $75,000, for the years before 2029.
-    for (const [period, value] of [["2027", 4500], ["2028", 4500], ["2029", 0]] as const) {
-      const result = await look("senior_deduction", period, senior);
-      expect(result.value, period).toBe(value);
+  it("look up a single amount of 2026 for a later period, and no senior deduction for any", async () => {
+    const look = (output: string, period?: string) => run("lookup_value", { program: "us-fiit", output, period, facts: { filing_status: 0 } });
+    // It holds later by the catalog, but the tools don't give it yet.
+    for (const period of [undefined, "2026", "2027", "2029"]) {
+      const result = await look("senior_deduction", period);
+      expect(result, period).toMatchObject({ kind: "result_withheld", reason: "senior", error: REASONS.senior.reply });
       expect(result).not.toHaveProperty("calculated_year");
     }
     // The brackets change every year: the one of 2026, and it says so.
@@ -314,6 +313,18 @@ describe("the answer", () => {
         }
       }
     }
+  });
+
+  it("has it above the reply on the senior deduction and the question on the taxable income", async () => {
+    const senior = { name: "senior_deduction", kind: "result_withheld", reason: "senior", error: REASONS.senior.reply };
+    const not_calculated = { outputs: [TAXES[0][1]], missing_inputs: ["taxable_income"], question: "What's your taxable income for 2026? That's your income after deductions.", hint: "h" };
+    const outputs = [{ name: TAXES[0][1], value: null }, { name: "senior_deduction_phaseout_threshold", value: 75000 }];
+    const answer = (year: object) => [
+      call("us-fiit", { ...year, outputs, not_calculated, extra_outputs_errors: [senior], applied: { notes: [], facts_applied: {} } }), NEXT, text("It gets smaller above $75,000 of income."), ...LAST,
+    ];
+    const without = await shown(answer({}));
+    expect(without.startsWith(`${REASONS.senior.answer}\n\nBefore I calculate your federal income tax: what's your taxable income for 2026?`)).toBe(true);
+    expect(await shown(answer(YEAR))).toBe(`${SENTENCE}\n\n${without}`);
   });
 
   it("has it above the credits' reply, and above a tax beside SNAP", async () => {

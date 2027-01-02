@@ -389,6 +389,8 @@ export function queryKey(output: CatalogOutput): string {
 }
 
 export interface BuiltRequest {
+  /** For a result on the senior deduction: who files, or null where the call doesn't say it. */
+  senior?: ReturnType<typeof seniorFilers>;
   request: ExecutionRequest;
   queried: CatalogOutput[];
   /** The outputs among `queried` that the caller asked for or the program
@@ -562,6 +564,7 @@ const CITIZENSHIP_SLOT = "member_is_us_citizen" satisfies AssumedMemberSlot;
  *  member (or at the top level) disables the citizenship assumption. */
 const IMMIGRATION_STATUS_FACT =
   /citizen|national|alien|refugee|asylee|entrant|amerasian|immigra|lawful|parolee|compact|qualified_alien|qualifying_quarters|lawfully_residing/;
+export const SENIOR_SSN = "qualified_individual_social_security_number_included_on_return";
 /** Fact names about an SSN or TIN on the return. */
 const SSN_FACT = /(^|_)(ssn|tin)(_|$)|social_security_number/;
 /** A child's identification facts (us-fiit qualifying_child_*): what the
@@ -620,11 +623,11 @@ const MEMBER_ASSUMPTIONS: MemberAssumption[] = [
     // fact set false), keeps it off. A child's identification facts don't:
     // a top-level "the child's SSN isn't on the return" zeroed a 70-year-old
     // taxpayer's deduction.
-    slot: "qualified_individual_social_security_number_included_on_return",
+    slot: SENIOR_SSN,
     value: true,
     applies: (program) => program.slug === "us-fiit",
     stated: (facts) =>
-      "qualified_individual_social_security_number_included_on_return" in facts ||
+      SENIOR_SSN in facts ||
       Object.entries(facts).some(([n, v]) => SSN_FACT.test(n) && !isChildIdentificationFact(n) && v === false),
     gate: "senior_deduction_qualified_individual",
     why: "Nothing was said about this person's SSN, so it is assumed to be on the return, as the senior deduction requires. Say so in Assumptions and invite the user to correct it (someone filing with an ITIN doesn't qualify).",
@@ -668,6 +671,38 @@ export const PAYS_FOR_CARE = "household_has_out_of_pocket_dependent_care_expense
 const RETURN_SCOPED_MEMBER_FACTS: Record<string, { slots: string[]; filerRoles: string[] }> = {
   "us-fiit": { slots: ["filing_status"], filerRoles: ["is_taxpayer", "is_spouse_of_taxpayer"] },
 };
+
+/** The facts, and the link below, that make somebody the taxpayer's relative or dependent. */
+const RELATIVES = [
+  "individual_is_child_of_taxpayer_or_descendant_of_such_child", "taxpayer_is_parent_of_individual", "person_is_child_within_federal_tax_child_definition",
+  "individual_is_sibling_stepsibling_or_descendant_of_such_relative", "ctc_child_satisfies_dependency_rules", "ctc_person_satisfies_dependency_rules",
+  "ctc_child_deduction_allowed", "ctc_child_satisfies_subsection_c", "spouse_is_dependent_of_another_taxpayer",
+];
+
+const YEAR_END_AGE = "individual_age_at_close_of_calendar_year";
+
+/** Who files, as the call says it, or null: nobody is picked, added or counted twice.
+ *  Without a list the return is the taxpayer's own, and so is a list of one person
+ *  without a mark. In any other list one person has a mark of their own as the
+ *  taxpayer, and at most one other as the spouse. The age that counts is the one at
+ *  the end of the year (§151(d)(5)(C)(ii)), if the call says that one apart. */
+export function seniorFilers({ members = [], facts = {} }: BuildOptions) {
+  const { age: stated, [YEAR_END_AGE]: age = stated, is_taxpayer, is_spouse_of_taxpayer, ...shared } = facts;
+  const listed: MemberSpec[] = members.length ? members : [{ facts }];
+  const people: Facts[] = listed.map(({ facts: own = {} }) => ({ ...shared, ...own, ...(own[YEAR_END_AGE] != null && { age: own[YEAR_END_AGE] }) }));
+  if (people.length === 1 && people[0].is_spouse_of_taxpayer !== true) people[0].is_taxpayer ??= true;
+  const able = people.filter((p, i) => !RELATIVES.some((name) => p[name]) &&
+    !listed[i].relations?.some((r) => /(?:child|dependent)_of_tax_unit$/.test(shortName(r))));
+  const [taxpayer, another] = able.filter((p) => p.is_taxpayer === true);
+  const [spouse, third] = able.filter((p) => p.is_spouse_of_taxpayer === true);
+  if (!taxpayer || another || taxpayer.is_spouse_of_taxpayer === true || third) return null;
+  if (age != null && Number(taxpayer.age ??= age) !== Number(age)) return null;
+  for (const p of people) {
+    if (p !== taxpayer && p.is_taxpayer === true) delete p.is_taxpayer;
+    if ((p !== spouse || Number(facts.filing_status) !== 1) && p.is_spouse_of_taxpayer === true) delete p.is_spouse_of_taxpayer;
+  }
+  return { people, taxpayer, spouse };
+}
 
 export function buildRequest(given: BuildOptions): BuiltRequest {
   const { program } = given;
@@ -966,6 +1001,9 @@ export function buildRequest(given: BuildOptions): BuiltRequest {
   for (const ref of options.extraOutputs ?? []) addOutput(resolveOutput(program, ref));
 
   const requested = [...queried];
+  const shared = Object.fromEntries(Object.entries(facts).filter(([name]) => memberSlotNames.has(name)));
+  const senior = program.slug === "us-fiit" && requested.some((o) => o.name.startsWith("senior_deduction"))
+    ? seniorFilers({ ...options, facts: shared }) : undefined;
 
   // Member checks: the judgments that gate whether a member counts inside
   // relation aggregators (e.g. ctc_qualifying_child, snap_member_eligible).
@@ -1153,24 +1191,24 @@ export function buildRequest(given: BuildOptions): BuiltRequest {
       }
       return spokenTo;
     };
+    let member1Facts: Facts = {};
     for (let i = 0; i < memberCount; i++) {
       const memberId = instanceId(memberEntity, i + 1);
       const spec = options.members?.[i];
-      const base = explicitMembers || i === 0 ? topLevelMemberFacts() : {};
-      if (returnScoped) {
-        const own = { ...base, ...(spec?.facts ?? {}) };
-        if (!returnScoped.filerRoles.some((role) => own[role] === true)) {
-          for (const slot of returnScoped.slots) {
-            if (!(slot in base)) continue;
-            delete base[slot];
-            if (spec?.facts?.[slot] !== undefined) continue; // the member's own value applies
-            if (!withheld.has(slot)) withheld.set(slot, []);
-            withheld.get(slot)!.push(i + 1);
-          }
+      const memberFacts: Facts = senior?.people[i] ?? { ...(explicitMembers || i === 0 ? shared : {}), ...spec?.facts };
+      if (returnScoped && !returnScoped.filerRoles.some((role) => memberFacts[role] === true)) {
+        for (const slot of returnScoped.slots) {
+          if (!(slot in shared) || spec?.facts?.[slot] !== undefined) continue;
+          delete memberFacts[slot];
+          if (!withheld.has(slot)) withheld.set(slot, []);
+          withheld.get(slot)!.push(i + 1);
         }
       }
-      const memberFacts: Facts = { ...base, ...(spec?.facts ?? {}) };
       const spokenTo = applyAssumptions(memberFacts, i + 1);
+      // A related SSN denial can keep the assumption off. Use the same
+      // default for the question as for the engine in that case.
+      if (senior && memberFacts[SENIOR_SSN] === undefined) memberFacts[SENIOR_SSN] = defaultFor(slotsByName.get(SENIOR_SSN)!) as FactScalar;
+      if (i === 0 || memberFacts === senior?.taxpayer) member1Facts = memberFacts;
       for (const slot of memberSlots) {
         record(slot, memberEntity, memberId, memberFacts[slot.name]);
       }
@@ -1181,7 +1219,8 @@ export function buildRequest(given: BuildOptions): BuiltRequest {
         stated: [...new Set([...Object.keys(memberFacts), ...spokenTo])],
       };
       memberLinks.push(links);
-      const wanted = spec?.relations;
+      // The senior deduction counts its people through a relation of its own.
+      const wanted = [senior?.taxpayer, senior?.spouse].includes(memberFacts) ? undefined : spec?.relations;
       for (const relation of memberRelations) {
         if (
           wanted &&
@@ -1203,32 +1242,15 @@ export function buildRequest(given: BuildOptions): BuiltRequest {
       );
     }
 
-    function topLevelMemberFacts(): Facts {
-      const out: Facts = {};
-      const memberSlotNames = new Set(memberSlots.map((s) => s.name));
-      for (const [name, value] of Object.entries(facts)) {
-        // Only divert facts that are exclusively member-scoped; shared-scope
-        // facts already landed on the non-member instances above.
-        if (memberSlotNames.has(name)) out[name] = value;
-      }
-      return out;
-    }
-
     // The reverse direction: a non-member rule can read a member-entity rule
     // directly, without a relation aggregator (us-fiit's senior-deduction
     // MAGI, a TaxUnit rule, adds the §911 exclusion, a Person rule). The
     // engine then evaluates that rule at the query instance itself, so its
     // member-scope inputs must resolve there. Mirror member 1's values — the
-    // primary filer/applicant — onto every non-member query instance; slots
-    // that already have a non-member-scope record keep it. The records keep
-    // the slot's own entity: the engine resolves inputs by entity_id only.
-    const member1Facts: Facts = {
-      ...topLevelMemberFacts(),
-      ...(options.members?.[0]?.facts ?? {}),
-    };
-    for (const [assumption, members] of assumedMembers) {
-      if (members.includes(1)) member1Facts[assumption.slot] = assumption.value;
-    }
+    // primary filer/applicant, or the taxpayer that the call names — onto every
+    // non-member query instance; slots that already have a non-member-scope
+    // record keep it. The records keep the slot's own entity: the engine
+    // resolves inputs by entity_id only.
     for (const entityId of queryInstances.values()) {
       for (const slot of memberSlots) {
         if (nonMemberSlots.has(slot.name)) continue;
@@ -1285,6 +1307,7 @@ export function buildRequest(given: BuildOptions): BuiltRequest {
     },
     queried,
     requested,
+    ...(senior !== undefined && { senior }),
     memberCheckNames,
     memberCheckIds,
     memberChecksScope,
@@ -1658,7 +1681,7 @@ export interface ShapedResult {
   primary_output: string;
   outputs: ShapedOutput[];
   /** Outputs without a value, and why (missing-number.ts). */
-  not_calculated?: { outputs: string[]; missing_inputs: string[]; question?: string; hint: string };
+  not_calculated?: { outputs: string[]; missing_inputs: string[]; question?: string; questions?: Array<{ result: string; question: string }>; hint: string };
   /** Per member, the judgments gating whether that member counts inside
    *  relation aggregators, with `requires` (the facts to set) and
    *  `failed_because` attached on failure. */
@@ -2115,8 +2138,7 @@ function amendedEntries(outputs: ShapedOutput[], memberChecks: MemberChecks[] = 
 
 /** End-to-end compute: build → run → shape, then the unstated-age check
  *  (a compute) or the member checks (a lookup with a members list). */
-export async function computeProgram(options: BuildOptions): Promise<ShapedResult> {
-  const built = buildRequest(options);
+export async function computeProgram(options: BuildOptions, built = buildRequest(options)): Promise<ShapedResult> {
   const response = await runCompiled(options.program.slug, built.request);
   const shaped = shapeResult(options.program, built, response);
   if (!options.outputsOverride) await checkUnstatedAges(options, response, shaped, built);
