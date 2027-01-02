@@ -1,8 +1,8 @@
 /** Made-up chats on SNAP in Colorado and New York, with an engine whose amount goes by every fact that they change.
  *
  *  The visitor tells things, changes them, chooses an answer, chooses another one, or writes something else. The assistant
- *  calculates or doesn't. It calls for two months, for a second person or twice at the same moment, leaves out facts, sends
- *  a call that has to be corrected, and writes numbers of its own. Three sentences hold in every chat:
+ *  calculates or doesn't. It calls for two months, for a second person or twice at the same moment, leaves out facts and
+ *  answers, sends a call that has to be corrected, and writes numbers of its own. Three sentences hold in every chat:
  *  - While an amount is held back and the reply calculated none, no number of the assistant's own is shown.
  *  - Each amount comes from a calculation with the household's facts as they were last said.
  *  - A question doesn't come again once something was calculated with its answer, unless a fact has changed.
@@ -36,6 +36,7 @@ const [LEAP, MEDICAL, OLDER] = ["household_received_leap_or_e_ebt_payment_within
 /** The names that a call can have for the same income. */
 const INCOME: Record<string, string[]> = { [CO]: ["other_gain_or_benefit_payments", "retirement_disability_payments", "snap_countable_earned_income"], [NY]: ["snap_total_monthly_unearned_income", "snap_gross_monthly_earned_income"] };
 const SETTLED = new Map<ReadyQuestion, string>([[PLACE_TO_STAY, COSTS], [BILL, HEATING], [HELP, LEAP]]);
+const ASKED_BY = new Map([...SETTLED].map(([form, fact]): [string, ReadyQuestion] => [fact, form]));
 
 /** An amount that every fact can change. It isn't the law's. */
 function amounts(one: { size: number; month: number; income: number; rent: number; homeless: boolean; pays: boolean; heat: boolean; aid: boolean; medical: number }) {
@@ -87,7 +88,7 @@ type Args = { program: string; period: string; facts: Facts; members?: Array<{ f
 interface Called { home: Home; tool: "compute" | "lookup_value"; args: Args & { output?: string } }
 type Result = { error?: string; kind?: string; figure_only?: boolean; extra_outputs_errors?: Array<{ error?: string; figure_only?: boolean }>; outputs?: Array<{ name: string; value: unknown }>; name?: string; value?: unknown };
 /** `held`: no amount was given beside the question. */
-interface Answered { home: Home; form: ReadyQuestion; fact: unknown; held: boolean }
+interface Answered { home: Home; form: ReadyQuestion; fact: boolean; held: boolean }
 
 const START: ChatTurn[] = [{ role: "user", text: "SNAP? I have no savings and I'm not disabled." }, { role: "assistant", text: `${SNAP_QUESTION} ${STATE_QUESTION} ${CITY_QUESTION}` }];
 /** What the tools answer in place of an amount: about the household, and for the assistant to correct. */
@@ -139,6 +140,16 @@ async function talk(number: number) {
   /** What was calculated with an answer, by household and question. */
   const answered = new Map<string, string>();
   const keyOf = (home: Home, form: ReadyQuestion) => `${home.name} ${form.question}`;
+  /** What each household has answered. `touched`: the visitor has written about the home since, and no call has said the answer since. */
+  const record = new Map<string, { fact: boolean; touched: boolean }>();
+  /** Whether a call can leave out what somebody has answered: while it's true and nobody has written about it, and after a yes that somebody has taken back. Undefined without an answer. */
+  const canLeaveOut = (home: Home, name: string) => {
+    const form = ASKED_BY.get(name), one = form && record.get(keyOf(home, form));
+    return form && one && (one.fact === factOf(home, form) ? !one.touched : one.fact);
+  };
+  const countLeftOut = (home: Home, facts: Facts) => {
+    for (const [name, form] of ASKED_BY) if (facts[name] === undefined && canLeaveOut(home, name)) count(record.get(keyOf(home, form))!.fact === factOf(home, form) ? "an answer left out" : "a change left out");
+  };
 
   /** Every fact of a household, in the words of a call. */
   const full = (home: Home): Facts => ({
@@ -147,20 +158,22 @@ async function talk(number: number) {
   });
   const people = (home: Home) => home.ages.map((age): { facts: Facts } => ({ facts: { member_age: age, member_is_us_citizen: true, ...(age >= 60 && { [OLDER]: true }) } }));
   const without = (facts: Facts, out: (name: string, value: unknown) => boolean): Facts => Object.fromEntries(Object.entries(facts).filter(([name, value]) => !out(name, value)));
-  /** A call as the assistant sends it: it can leave out what is the rules' own default and was never said otherwise, and that a household is homeless once it's known. */
+  /** A call as the assistant sends it: it can leave out what is the rules' own default and was never said otherwise, an answer, and that a household is homeless once it's known. */
   const ordinary = (home: Home): Args => {
-    const facts = without(full(home), (name, value) => (name !== "household_size" && !value && !home.stated[name] && chance(0.5)) || (name === HOMELESS && home.homeless && home.known && chance(0.4)));
+    const facts = without(full(home), (name, value) => (name !== "household_size" && !value && !home.stated[name] && chance(0.5)) || (name === HOMELESS && home.homeless && home.known && chance(0.4)) || (!!canLeaveOut(home, name) && chance(0.4)));
+    countLeftOut(home, facts);
     return { program: home.slug, period: "2026-01", facts, members: people(home) };
   };
   /** The first one after an answer: it can leave out all that is as in the question, and say the opposite of the answer. */
-  const first = ({ home, form, fact: said, fresh }: Answered & { fresh: boolean }): Args => {
+  const first = ({ home, form, fresh }: Answered & { fresh: boolean }): Args => {
     const fact = SETTLED.get(form)!;
-    const asBefore = (name: string, value: unknown) => (name === fact ? factOf(home, form) === said : value === (home.stated[name] ?? (typeof value === "boolean" ? false : 0)));
+    const asBefore = (name: string, value: unknown) => (name === fact ? !!canLeaveOut(home, name) : canLeaveOut(home, name) !== false && value === (home.stated[name] ?? (typeof value === "boolean" ? false : 0)));
     const facts = without(full(home), (name, value) => name !== "household_size" && asBefore(name, value) && chance(0.35));
     if (fresh && chance(0.15)) { facts[fact] = !factOf(home, form); count("opposite of the answer"); }
     const [usual, ...others] = INCOME[home.slug];
     if (facts[usual] !== undefined && chance(0.2)) { facts[pick(others)] = facts[usual]; delete facts[usual]; count("another name for the income"); }
     if (Object.keys(facts).length < Object.keys(full(home)).length) count("facts left out");
+    countLeftOut(home, facts);
     const args: Args = { program: home.slug, period: "2026-01", facts, members: people(home) };
     if (chance(0.25)) {
       count("ages left out");
@@ -171,6 +184,7 @@ async function talk(number: number) {
   };
   const forget = () => {
     answered.clear();
+    record.clear();
     [open, waits] = [undefined, undefined];
     for (const home of homes) home.known = false;
   };
@@ -178,7 +192,7 @@ async function talk(number: number) {
   for (let turn = 0; turn < 7; turn++) {
     // -- What the visitor writes ----------------------------------------------
     let message: string;
-    let asks = true;
+    let asks = true, chooses = false;
     const choose = ({ home, form, held }: Omit<Answered, "fact">, sentence: string) => {
       const yes = sentence === form.yes, facts = factsOf(home);
       if (form === PLACE_TO_STAY) home.pays = yes;
@@ -186,7 +200,10 @@ async function talk(number: number) {
       else home.aid = yes;
       // Who chooses an answer changes nothing else, so the answers before it stand.
       for (const one of [PLACE_TO_STAY, BILL, HELP]) if (answered.get(keyOf(home, one)) === facts) answered.set(keyOf(home, one), factsOf(home));
-      [about, open, waits] = [home, undefined, { home, form, fact: yes, held, fresh: true }];
+      // A new answer ends one that nothing was calculated with.
+      if (waits) record.delete(keyOf(waits.home, waits.form));
+      record.set(keyOf(home, form), { fact: yes, touched: false });
+      [about, open, waits, chooses] = [home, undefined, { home, form, fact: yes, held, fresh: true }, true];
       return sentence;
     };
     if (waits) waits.fresh = false;
@@ -226,6 +243,7 @@ async function talk(number: number) {
       else if (what === "medical" && about.medical) { about.medical = pick([0, 30, 250]); message = `Medicine is $${about.medical} now.`; }
       else message = "And in February?";
     }
+    if (!chooses && /\b(?:rent|home|flat|motel|heat)\b/.test(message)) for (const one of record.values()) one.touched = true;
     chat.push({ role: "user", text: message });
     log.push(`> ${message}`);
 
@@ -250,6 +268,11 @@ async function talk(number: number) {
         if (income) one.home.stated[INCOME[one.home.slug][0]] = one.args.facts[income];
         const word = one.args.facts[HOMELESS];
         if (typeof word === "boolean") one.home.known = word;
+        for (const [name, form] of ASKED_BY) {
+          const answer = record.get(keyOf(one.home, form));
+          if (answer && answer.fact !== factOf(one.home, form)) record.delete(keyOf(one.home, form));
+          else if (answer && one.args.facts[name] === answer.fact) answer.touched = false;
+        }
       });
       parts.push({ type: "step-finish", finishReason: "tool-calls" });
       if (some.length > 1) count("calls at the same moment");
@@ -322,6 +345,7 @@ async function talk(number: number) {
     if (form && raised) {
       expect(answered.get(keyOf(raised.home, form)), where).not.toBe(factsOf(raised.home));
       // A new question ends an answer that still waits.
+      if (waits) record.delete(keyOf(waits.home, waits.form));
       [open, waits] = [{ home: raised.home, form, held: !gave || asked.some(({ figure }) => !figure) }, undefined];
       count("questions");
     } else if (gave) open = undefined;
@@ -336,14 +360,16 @@ async function talk(number: number) {
 
 const BLOCKS = 12, AT_LEAST = 8, MILLISECONDS = (Number(process.env.RANDOM_CHATS_SECONDS ?? 90) * 1000) / BLOCKS, FROM = Number(process.env.RANDOM_CHATS_FROM ?? 0);
 it.each(Array.from({ length: BLOCKS }, (_, block) => block))("holds the three sentences in made-up chats, block %s", async (block) => {
-  const until = performance.now() + MILLISECONDS;
-  for (let i = 0; i < AT_LEAST || performance.now() < until; i++) await talk(FROM + block * 10_000 + i);
+  const until = performance.now() + MILLISECONDS, failures: string[] = [];
+  for (let i = 0; i < AT_LEAST || performance.now() < until; i++) await talk(FROM + block * 10_000 + i).catch((error: Error) => { failures.push(error.message); });
+  // All of them, so that one run shows everything.
+  if (failures.length > 0) throw new Error(`${failures.length} chats\n\n${failures.join("\n\n----\n\n")}`);
 }, 60_000 + MILLISECONDS);
 
 it("has come across everything that the chats are for", () => {
   console.info(JSON.stringify(seen));
   for (const what of [
-    "answers", "two answers in a row", "an answer without a calculation", "calculated with an answer", "opposite of the answer", "another name for the income", "facts left out", "ages left out", "two months",
+    "answers", "two answers in a row", "an answer without a calculation", "calculated with an answer", "opposite of the answer", "another name for the income", "facts left out", "an answer left out", "a change left out", "ages left out", "two months",
     "calls at the same moment", "a call to correct", "a second try", "a second person", "a friend of the same age", "a number held back", "amounts", "questions", "changes: income", "changes: home", "changes: costs",
   ]) expect(seen[what] ?? 0, what).toBeGreaterThan(0);
 });
