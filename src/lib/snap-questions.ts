@@ -6,8 +6,9 @@
  * until a call says the opposite or the home changes. Somebody who has written
  * about it since can have said so too: then a call has to say it, or the
  * question goes out again.
- * A homeless household also stays so. Nothing else is filled in: every call counts
- * as it stands.
+ * A homeless household also stays so, and in the reply to an answer a call without
+ * any age is for the same people. Nothing else is filled in: every call counts as it
+ * stands.
  *
  * - Help with energy costs in Colorado (snap-allowance.ts).
  * - Homeless households in Colorado and New York. The standard amount for
@@ -23,7 +24,7 @@ import { BILL, CHOOSE, HELP, PLACE_TO_STAY, readyAnswers, readyQuestion, type Re
 import { benefitsIn, forFullMonth } from "./missing-number";
 import type { BuildOptions, Facts } from "./request-builder";
 import { CO_AID, coloradoEnergy, figureAsks, mentionsAid, namesAid, OWN_HEATING, repeat, withFacts } from "./snap-allowance";
-import { isTableValue, memberFacts, type ChatTurn, type Household, type HouseholdQuestion } from "./snap-household";
+import { isTableValue, memberFacts, statedAge, type ChatTurn, type Household, type HouseholdQuestion } from "./snap-household";
 import { homeKey, homeLabel, householdSize, isAllotment, readResults, sameHome, Unchecked, withSettledFacts } from "./snap-members";
 import type { Need } from "./snap-needs";
 
@@ -87,6 +88,14 @@ function taken(call: BuildOptions, history: ReadyHistory): { answers: Said[]; ne
   const near = history.answers.find((one) => (one.waits || one.first) && sameHome(one.home, call));
   const key = homeKey(near?.home ?? call);
   return { near, answers: history.answers.filter((one) => !one.over && homeKey(one.home) === key && stands(one, call, history, near)) };
+}
+/** A call that names no age, in the reply to an answer: with the ages of the answer's household, and who of them is 60 or over or disabled. They say who it is, so they aren't over.
+ *  Once something else was typed, it can be for somebody else. */
+function withAges(call: BuildOptions, near?: Said): BuildOptions {
+  if (!near || near.typed || memberFacts(call).some((own) => statedAge(own) !== null)) return call;
+  const ages = (own: Facts = {}) => Object.fromEntries(Object.entries(own).filter(([name, value]) => name === "snap_member_is_elderly_or_disabled" || statedAge({ [name]: value }) !== null));
+  const members = (near.home.members ?? []).map(({ facts }, i) => ({ ...call.members?.[i], facts: { ...ages(facts), ...call.members?.[i]?.facts } }));
+  return { ...call, facts: { ...ages(near.home.facts), ...call.facts }, members: members.length > 0 ? members : call.members };
 }
 /** What the chat holds after a call that calculated something: who is homeless, and the answers. Each ends with a call that says the opposite. */
 export function afterCall(history: ReadyHistory, call: BuildOptions): ReadyHistory {
@@ -266,8 +275,9 @@ function placeToStay(options: BuildOptions, energy: readonly Need[], inChat: boo
 
 /** A call for a full month with what the ready answers say, and the questions that are still open, in the order in which they're asked.
  *  `named`: it named the month of the application, or its day. */
-export function settle(call: BuildOptions, history?: ReadyHistory): Settled & { named: boolean } {
-  const answers = history ? taken(call, history).answers : [];
+export function settle(given: BuildOptions, history?: ReadyHistory): Settled & { named: boolean } {
+  const { answers, near }: ReturnType<typeof taken> = history ? taken(given, history) : { answers: [] };
+  const call = withAges(given, near);
   const answerTo = (form: ReadyQuestion) => answers.find((one) => one.form === form)?.answer;
   const month = asKnown(withSettledFacts(call), history);
   const { options, energy } = coloradoEnergy(month.options, !!history?.raised, answerTo);

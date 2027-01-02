@@ -179,16 +179,42 @@ describe("questions with ready answers", () => {
     const second = [...clicked, thanks, { role: "user" as const, text: "And somebody of 30?" }, ...reply(two, PLACE_TO_STAY, PLACE_TO_STAY.no)];
     expect(said(readyHistory(second))).toEqual([[PLACE_TO_STAY, PLACE_TO_STAY.no]]);
     const run = (call: ReturnType<typeof people> | { program: string; facts: Facts; members?: Array<{ facts: Facts }> }, chat = clicked) => settle({ ...call, program: getProgram(CO)! }, readyHistory(chat));
-    // Nothing of the question's calculation comes back: what the call leaves out can be over.
+    // Only the ages come back, where the call names none. All else that it leaves out can be over.
     const calls: Array<Parameters<typeof run>[0]> = [one, { program: CO, facts: {} }, people(CO, {}, {}, {}), people(CO, {}, { member_age: 40 }, {}), { program: CO, facts: { household_size: 2, member_age: 40 } }, { program: CO, facts: { total_medical_expenses: 60 } }];
     for (const call of calls) {
-      const { options, ready } = run(call), own = (args: { facts?: Facts; members?: Array<{ facts?: Facts }> }) => [args.facts!.total_medical_expenses, args.facts!.snap_countable_earned_income, args.members?.map(({ facts }) => [facts!.member_age, facts!.member_is_us_citizen])];
-      expect([own(options), options.facts![COSTS], ready], JSON.stringify(call)).toEqual([own(call), true, []]);
+      const { options, ready } = run(call), own = (args: { facts?: Facts; members?: Array<{ facts?: Facts }> }) => [args.facts!.total_medical_expenses, args.facts!.snap_countable_earned_income, args.members?.map(({ facts }) => facts!.member_is_us_citizen)];
+      const ages = memberFacts(call).map(({ member_age }) => member_age), named = ages.some((age) => age !== undefined);
+      expect([own(options), memberFacts(options).map(({ member_age }) => member_age), options.facts![COSTS], ready], JSON.stringify(call)).toEqual([named || call.members ? own(call) : [...own(call).slice(0, 2), [undefined, undefined]], named ? ages : [40, 5], true, []]);
     }
     // After that reply a call without the ages can be another household's.
     const then = readyHistory([...clicked, { role: "assistant", text: "$270", calls: [{ args: { program: CO, facts: {} }, result: {} }] }, { role: "user", text: "And?" }]);
     expect(settle({ ...one, facts: { ...one.facts, [COSTS]: true }, program: getProgram(CO)! }, then).ready).toEqual([]);
     expect(settle({ program: getProgram(CO)!, facts: {} }, then).ready.map(({ says }) => says)).toEqual([PLACE]);
+  });
+
+  it("is for the same people where a call names no age, in the reply to it and not after something typed", () => {
+    const PENSION = "retirement_disability_payments", OLDER = "snap_member_is_elderly_or_disabled";
+    const args = people(CO, { [LEAP]: true, [RENT]: 700, [PENSION]: 1400 }, { member_age: 70, [OLDER]: true }), clicked = reply(args, HELP, HELP.yes);
+    const bare = (facts: Facts) => [{ program: CO, facts: { household_size: 1, ...facts } }, { program: CO, facts: { household_size: 1, ...facts }, members: [{ facts: {} }] }];
+    const read = (now: ReadyHistory, call: { program: string; facts: Facts }) => {
+      const { options, ready } = settle({ ...call, program: getProgram(CO)! }, now), [own] = memberFacts(options);
+      return [own.member_age, own[OLDER], own[PENSION], own[RENT], ready.map(({ says }) => says)];
+    };
+    const [now, without] = [{ [LEAP]: true, [RENT]: 700, [PENSION]: 1400 }, { [LEAP]: true, [RENT]: 700 }];
+    for (const cases of [[now, without], [without, now]] as Facts[][]) for (const form of [0, 1]) {
+      let history = readyHistory(clicked);
+      for (const facts of cases) {
+        const call = bare(facts)[form];
+        expect(read(history, call), JSON.stringify(call)).toEqual([70, true, facts[PENSION], 700, []]);
+        history = afterCall(history, { ...call, program: getProgram(CO)! });
+      }
+    }
+    // Another size is somebody else, and so can be anybody after a message.
+    expect(read(readyHistory(clicked), { program: CO, facts: { ...now, household_size: 2 } }).slice(0, 2)).toEqual([undefined, undefined]);
+    for (const since of [[{ role: "assistant", text: "Thanks." }], [{ role: "assistant", text: "$150", calls: [{ args, result: {} }] }]] as ChatTurn[][]) {
+      const history = readyHistory([...clicked, ...since, { role: "user", text: "And my neighbor, alone too, with $1,400?" }]);
+      for (const call of bare(now)) expect(read(history, call).slice(0, 2)).toEqual([undefined, undefined]);
+    }
   });
 
   it("keeps the household for the next question, also where the call that raised it left out the age", () => {

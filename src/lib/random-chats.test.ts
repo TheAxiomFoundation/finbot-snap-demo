@@ -183,15 +183,10 @@ async function talk(number: number) {
     countLeftOut(home, facts);
     return { program: home.slug, period: "2026-01", facts, members: people(home) };
   };
-  /** The first one after an answer. It can also say the opposite, which the answer goes before, or leave out the ages. */
+  /** The first one after an answer. It can also say the opposite, which the answer goes before. */
   const first = ({ home, form, fresh }: Answered): Args => {
     const args = ordinary(home);
     if (fresh && !compares && chance(0.15)) { args.facts[SETTLED.get(form)!] = !factOf(home, form); count("opposite of the answer"); }
-    if (chance(0.1)) {
-      count("ages left out");
-      if (chance(0.5)) args.members = home.ages.map(() => ({ facts: {} }));
-      else delete args.members;
-    }
     return args;
   };
   const forget = () => {
@@ -290,7 +285,14 @@ async function talk(number: number) {
     if (before) parts.push({ type: "text-delta", textDelta: `${before}\n\n` });
     const counts = ({ result }: { result: Result }) => !result.error || !!result.figure_only || ON_HOUSEHOLD.includes(result.kind ?? "");
     /** Calls at the same moment. */
-    const together = async (some: Called[]) => {
+    const together = async (all: Called[]) => {
+      // In the reply to an answer any call can leave out the ages.
+      const some = all.map((one) => {
+        if (!chosen?.fresh || one.home !== chosen.home || !chance(0.25)) return one;
+        count("ages left out");
+        const { members, ...args } = one.args;
+        return { ...one, args: chance(0.5) ? args : { ...args, members: members?.map(() => ({ facts: {} })) } };
+      });
       const results = await Promise.all(some.map(({ tool, args }) => tools[tool].execute!(args as never, { toolCallId: "random", messages: [] }) as unknown as Promise<Result>));
       some.forEach((one, i) => {
         calls.push({ ...one, result: results[i] });
@@ -320,7 +322,7 @@ async function talk(number: number) {
       const period = pick(["2026-01", "2026-01", "2026-02", "2026"]);
       const some = [compute(about, args, period)];
       if (chance(0.15)) some[0].args.extra_outputs = ["snap_excess_shelter_deduction"];
-      // Only the first one can say the opposite of the answer, or leave out the ages.
+      // Only the first one can say the opposite of the answer.
       const next = chosen?.home === about ? ordinary(about) : args;
       if (chance(0.25)) { some.push(compute(about, next, period === "2026-02" ? "2026-01" : "2026-02")); count("two months"); }
       if (chance(0.25)) some.push(lookup(about, { ...next, period }, pick(["snap_benefit", "snap_excess_shelter_deduction", "snap_maximum_allotment"])));

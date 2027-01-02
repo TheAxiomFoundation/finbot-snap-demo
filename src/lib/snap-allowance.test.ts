@@ -277,6 +277,8 @@ describe.skipIf(!engineAvailable())("results that turn on a heating allowance, o
           expect(await compute(args, createTools(undefined, chat))).toMatchObject({ kind: ASK, error: BILL.question });
           chat.push(...reply(args, BILL, BILL.no));
         }
+        // A call that names no age is for the same people.
+        for (const members of [undefined, [{ facts: {} }]]) expect(benefit(await compute({ ...call(CO, RENT_CO, who), members } as ReturnType<typeof call>, createTools(undefined, chat)))).toBe(value ? 73 : 251);
         // Without the rent and the income the call counts as it stands.
         expect(benefit(await compute(call(CO, {}, who), createTools(undefined, chat)))).toBe(298);
         for (const facts of [{ [HEAT_NY]: value, [AID_CO]: value }, {}] as Facts[]) {
