@@ -21,6 +21,7 @@ import * as prefetch from "./prefetch";
 import * as prompts from "./prompts";
 import { CANNOT_TELL, MEMBER_CANNOT_GET_SNAP } from "./snap-members";
 import { CITY_QUESTION, SNAP_QUESTION, STATE_QUESTION, type ChatTurn } from "./snap-household";
+import { ASK_AGES, WITHOUT_AGES } from "./snap-questions";
 import { UNDETERMINED } from "./snap-undetermined";
 import { createTools } from "./tools";
 import { REASONS } from "./withheld-results";
@@ -436,6 +437,19 @@ ${line(plain)}`);
       // Only a result answers it.
       expect(await shown([...still, ...refused, text("No amount."), ...END], asked)).toBe(`Is your household still homeless?\n\n${CANNOT_TELL}`);
       expect(await shown([...still, ...given, text("You'd get $298."), ...END], asked)).toBe("You'd get $298.");
+    });
+
+    it("says that the ages are missing only where the assistant's next call doesn't name them", async () => {
+      for (const error of [ASK_AGES, WITHOUT_AGES]) {
+        const { members: _ages, ...bare } = args;
+        const missing = result("us-co-snap", { error, kind: "household_facts_missing", program: "us-co-snap" }, "compute", bare);
+        const refused = result("us-co-snap", { error: CANNOT_TELL, kind: "member_cannot_get_snap", program: "us-co-snap", withheld_outputs: ["snap_benefit"] }, "compute", args);
+        const asked = ["SNAP in Colorado?"];
+        expect(await shown([...missing, text("You'd get $298."), ...END], asked)).toBe(error);
+        expect(await shown([...missing, ...refused, text("No amount."), ...END], asked)).toBe(CANNOT_TELL);
+        const question = result("us-co-snap", { error: copy.PLACE_TO_STAY.question, kind: "fact_missing", program: "us-co-snap" }, "compute", args);
+        expect(await shown([...missing, ...question, text("Which one?"), ...END], asked)).toBe(`Colorado, 1 person, age 40 \u2014 ${copy.PLACE_TO_STAY.question}`);
+      }
     });
 
     it("lets a question on an amount that came later alone", async () => {

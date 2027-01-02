@@ -19,7 +19,7 @@ import { givenLines, type Given } from "./snap-given";
 import { isOtherResult } from "./snap-member-facts";
 import { isTableValue, type ChatTurn } from "./snap-household";
 import { homeLabel, sameHome } from "./snap-members";
-import { readyHistory } from "./snap-questions";
+import { ASK_AGES, readyHistory, WITHOUT_AGES } from "./snap-questions";
 import { STATE_NAMES } from "./state-names";
 import { creditsLine, gaveCredit, incomeLine, REASONS, SHORT_REPLIES, withoutWithheldResult } from "./withheld-results";
 
@@ -434,6 +434,8 @@ export function answerStream<TOOLS extends ToolSet>(chat: readonly ChatTurn[]): 
       snapResult ||= calculatedFor(one) !== null;
       const { kind, taken_as_given, not_calculated, name, value, outputs, after_refusal } = result;
       const key = keyOf(one);
+      // Another refusal or question for the household comes after the ages were sent, so they aren't missing any more.
+      if (kind === MEMBER_REFUSAL || SNAP_REFUSALS.has(String(kind))) questions.splice(0, questions.length, ...questions.filter((was) => ![ASK_AGES, WITHOUT_AGES].includes(String(fields(was.result).error)) || !sameCase(one, was)));
       if (kind === MEMBER_REFUSAL) {
         barred.set(JSON.stringify([refusedProgram(one) ?? key, result.error, !!result.until_corrected]), one);
       }

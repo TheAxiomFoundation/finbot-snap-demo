@@ -300,7 +300,7 @@ function engineFailure(err: unknown): { error: string; hint: string } {
 }
 
 /** What a tool gets besides its arguments: the conversation as the assistant had it when it made the call. */
-type Step = { messages: readonly unknown[] };
+type Step = { messages?: readonly unknown[] };
 
 /** Wrap a tool executor so every object result carries `_ms` (execution time),
  *  which the tool cards show. */
@@ -452,16 +452,16 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
   const waiting = new Map<string, { answer: HouseholdQuestion | MemberRefusal; options: BuildOptions; ready: readonly Need[] }>();
   /** How long the conversation was when the assistant was told that the ages are missing. A call in a later step comes after it has read that. */
   const toldAt = new Map<string, number>();
-  const agesMissing = (options: BuildOptions, { messages }: Step = { messages: [] }) => {
-    const key = householdAgeKey(options);
-    const question = missingAges(options, readyChat, messages.length > (toldAt.get(key) ?? Infinity));
-    if (question && !toldAt.has(key)) toldAt.set(key, messages.length);
+  const agesMissing = (options: BuildOptions, step?: Step) => {
+    const key = householdAgeKey(options), now = step?.messages?.length ?? 0;
+    const question = missingAges(options, readyChat, now > (toldAt.get(key) ?? Infinity));
+    if (question && !toldAt.has(key)) toldAt.set(key, now);
     return question;
   };
-  const askedFirst = async (options: BuildOptions, step?: Step, { tableValue = false, other = false } = {}) => {
+  const askedFirst = async (options: BuildOptions, { tableValue = false, other = false } = {}) => {
     const renamed = tableValue || other ? null : await otherName(options);
     if (renamed) return renamed;
-    const question = beforeSnap(options, tableValue, chat) ?? (tableValue ? null : (other ? null : agesMissing(options, step)) ?? stillHomeless(options, readyChat));
+    const question = beforeSnap(options, tableValue, chat) ?? (tableValue ? null : stillHomeless(options, readyChat));
     const key = monthKey(options);
     if (chat && question?.kind === "care_costs_contradict_answer") waiting.set(key, { answer: question, options, ready: [] });
     const prior = waiting.get(key);
@@ -654,10 +654,12 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
             const beside = await computeProgram({ ...options, extraOutputs: undefined, outputsOverride: others }).catch(() => null);
             return beside ? { ...refused, other_results: withoutWithheld(program, beside).outputs } : refused;
           };
-          const question = await askedFirst(options, step);
+          const question = await askedFirst(options);
           if (question) return question;
           const before = stillBarred(options) ?? notCorrected(options);
           if (before) return withOthers(before);
+          const ages = agesMissing(options, step);
+          if (ages) return ages;
           const open = undeterminedFor(options, ready);
           const under = linesFor(withoutUnaskedNo(options, chat));
           for (const one of [open, under]) one.catch(() => {}); // They're read below; the refusal doesn't hang on their runs.
@@ -733,10 +735,12 @@ export function createTools(onProvenance?: (event: ProvenanceAnnotation) => void
           const sent: BuildOptions = { program, period, facts, members, outputsOverride: [meta.name] };
           const { options, ready, named } = settle(sent, readyChat);
           const other = isOtherResult(program, meta.name);
-          const question = await askedFirst(options, step, { tableValue, other });
+          const question = await askedFirst(options, { tableValue, other });
           if (question) return question;
           const before = tableValue ? undefined : stillBarred(options) ?? (other ? undefined : notCorrected(options));
           if (before && !(before.other_results_stand && other)) return before;
+          const ages = tableValue || other ? null : agesMissing(options, step);
+          if (ages) return ages;
           const personal = memberRules(program).some((rule) => rule.name === meta.name);
           const open = tableValue ? Promise.resolve(null) : undeterminedFor(options, ready, personal);
           const under = tableValue ? Promise.resolve([]) : linesFor(withoutUnaskedNo(options, chat));

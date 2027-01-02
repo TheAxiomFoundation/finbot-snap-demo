@@ -24,6 +24,7 @@ import { answerStream, chatTurns } from "./paused-answer";
 import { evaluationMonth, type Facts } from "./request-builder";
 import { CITY_QUESTION, SNAP_QUESTION, STATE_QUESTION } from "./snap-household";
 import { homeLabel, isAllotment } from "./snap-members";
+import { WITHOUT_AGES } from "./snap-questions";
 import { createTools } from "./tools";
 
 type Run = (slug: string, request: ExecutionRequest) => Promise<ExecutionResponse>;
@@ -310,8 +311,9 @@ async function talk(number: number) {
         else if (aged.has(own) && earlier.has(own)) ignored.add(own);
         else if (aged.has(own) && one.args.output !== "snap_maximum_allotment") {
           expect([benefitsIn(results[i]), !!readyQuestion(results[i].error ?? "")], log.join("\n")).toEqual([[], false]);
-          if (results[i].kind === "household_facts_missing") { told.add(own); count("told to send the ages"); }
         }
+        // Another call at the same moment can have named them, too.
+        if (nameless(one) && results[i].error === WITHOUT_AGES) { told.add(own); count("told to send the ages"); }
         calls.push({ ...one, result: results[i] });
         parts.push({ type: "tool-result", toolName: one.tool, args: one.args, result: results[i] });
         log.push(`  ${one.home.name} ${one.tool} ${JSON.stringify(one.args)} -> ${results[i].error ?? JSON.stringify(benefitsIn(results[i]))}`);
@@ -387,6 +389,8 @@ async function talk(number: number) {
     const settled = (one: Called & { result: Result }, later: Array<Called & { result: Result }>) => one.result.kind === "household_facts_missing"
       && later.some((next) => next.home === one.home && monthOf(next) === monthOf(one) && !next.result.error && next.args.output !== "snap_maximum_allotment" && (nameless(one) || !nameless(next)));
     const refused = calls.some((one, i) => !!one.result.error && REFUSED.includes(one.result.kind ?? "") && !settled(one, calls.slice(i + 1)));
+    const unsent = calls.some((one, i) => one.result.error === WITHOUT_AGES && !calls.slice(i + 1).some((next) => next.home === one.home && monthOf(next) === monthOf(one) && !nameless(next) && counts(next) && next.args.output !== "snap_maximum_allotment"));
+    if (!unsent) expect(shown, where).not.toContain(WITHOUT_AGES);
     if ((open?.held || waits?.held || refused) && !gave) {
       expect(shown.replace(/988|911|2-1-1|1-800-799-7233|741741.*?p\.m\./g, ""), where).not.toMatch(/Psst[^\n]*(?:\d|dollars)/);
       if (/\d|dollars/.test(own)) count("a number held back");
